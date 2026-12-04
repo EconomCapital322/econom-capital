@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from examples.serve_demo import BUNDLE, restore_market
 from service import server
 from service.cash_details import calculate_cash_details
 from service.explanations import explain
@@ -130,6 +131,51 @@ class PipelineTest(unittest.TestCase):
             (folder / 'dataset.csv').write_text(text.replace(',2', ',3'))
             with self.assertRaisesRegex(ValueError, 'Таблица изменилась'):
                 server.analysis_task(settings)
+
+    def test_selection_reuse_is_bound_to_runtime_and_analysis_settings(self):
+        with TemporaryDirectory() as name, patch.object(server, 'DATA', Path(name)):
+            text = 'date,id,y,x,exposure,alternative\n' + '\n'.join(
+                f'2026-{month:02d}-25,{index},{(index + month) % 17 * 3 + .2 * (index % 5)},'
+                f'{(index + month) % 17},{index % 7 + 1},{index % 5 + 2}'
+                for month in range(1, 8) for index in range(28))
+            work = server.import_dataset(text, 'input.csv')
+            folder, panel = Path(name) / work['id'], server.extract_csv(text)
+            settings = {'dateColumn': 'date', 'idColumn': 'id', 'target': 'y', 'mode': 'ml', 'features': ['x'],
+                        'aggregation': 'weighted_mean', 'weightColumn': 'exposure'}
+            initial = server.compute(folder, panel, work, settings)
+            report = initial['report']
+            revision, canonical = report['analysisId'], report['settings']
+            for candidate, requested, ref, reused in [
+                (initial, canonical, revision, True),
+                (initial, {**canonical, 'weightColumn': 'alternative'}, revision, False),
+                (initial, {**canonical, 'before': '2026-05-25'}, revision, False),
+                ({**initial, 'report': {**report, 'selectionVersion': 'prior-runtime'}}, canonical, revision, False),
+                (initial, canonical, '0' * 32, False),
+            ]:
+                with self.subTest(settings=requested, revision=ref):
+                    result = server.compute(folder, panel, candidate, requested, revision=ref)['report']
+                    self.assertIs(result['selectionReused'], reused)
+
+    def test_demo_bundle_validates_digests_and_preserves_a_modified_local_file(self):
+        with TemporaryDirectory() as name:
+            folder = Path(name)
+            restore_market(folder, server.atomic_write)
+            self.assertEqual(len(list(folder.glob('*.json'))), 7)
+            restore_market(folder, server.atomic_write)
+            saved = folder / '2026-10-30.json'
+            saved.write_bytes(b'local edits')
+            with self.assertRaisesRegex(ValueError, 'изменён'):
+                restore_market(folder, server.atomic_write)
+            self.assertEqual(saved.read_bytes(), b'local edits')
+            altered = folder / 'altered.zip'
+            with ZipFile(BUNDLE) as original, ZipFile(altered, 'w') as archive:
+                for member in original.namelist():
+                    content = original.read(member)
+                    archive.writestr(member, content + b'\n' if member == saved.name else content)
+            saved.unlink()
+            with self.assertRaisesRegex(ValueError, 'Контрольная сумма'):
+                restore_market(folder, server.atomic_write, altered)
+            self.assertFalse(saved.exists())
 
     def test_cash_details_replay_changed_contract_and_reconcile_base_and_stress(self):
         work = self.workspace

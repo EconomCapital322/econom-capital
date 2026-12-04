@@ -788,9 +788,16 @@ class Handler(BaseHTTPRequestHandler):
         filters = {field: args.get(field, [''])[0] for field in filter_fields}
         if any(len(value) > 100 for value in filters.values()):
             raise ValueError('Слишком длинное значение фильтра.')
+        order = args.get('sort', ['principal'])[0]
+        fields = {'principal': ('principal', -1), 'pv': ('npv', -1), 'term': ('term_years', 1)}
+        if order not in fields:
+            raise ValueError('Выберите доступную сортировку сделок.')
+        field, direction = fields[order]
         selected_rows = [row for row in date_rows if query in row[id_col].casefold()
                          and all(not value or row.get(field, '') == value for field, value in filters.items())]
-        selected_rows.sort(key=lambda row: (row[id_col].casefold() != query, -(number(row.get("principal", "")) or 0)))
+        selected_rows.sort(key=lambda row: (row[id_col].casefold() != query,
+                                            direction * (number(row.get(field, '')) or 0), row[id_col]))
+        index = min(index, max(0, (len(selected_rows) - 1) // 25))
         result = {"date": selected, "size": len(selected_rows), "page": index, "pageSize": 25,
                   "rows": selected_rows[index * 25:(index + 1) * 25], "facets": facets}
         if args.get('overview') == ['1'] and any(period['date'] == selected for period in workspace.get('periods', [])):
@@ -806,17 +813,21 @@ class Handler(BaseHTTPRequestHandler):
         LOG.debug(template, *args)
 
 
+def serve(bind, port):
+    DATA.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    available_backup()
+    with ThreadingHTTPServer((bind, port), Handler) as application:
+        print(f"Спектр открыт на http://127.0.0.1:{application.server_port}", flush=True)
+        application.serve_forever()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bind", choices=("127.0.0.1", "0.0.0.0"), default="127.0.0.1")
     parser.add_argument("--port", type=int, default=int(os.environ.get("SPECTRUM_PORT", "8780")))
     args = parser.parse_args()
-    DATA.mkdir(parents=True, exist_ok=True)
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    available_backup()
-    with ThreadingHTTPServer((args.bind, args.port), Handler) as application:
-        print(f"Спектр открыт на http://127.0.0.1:{application.server_port}", flush=True)
-        application.serve_forever()
+    serve(args.bind, args.port)
 
 
 if __name__ == "__main__":

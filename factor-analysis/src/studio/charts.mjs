@@ -1,6 +1,7 @@
 const numberFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
 const exactFormat = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const scaleFormat = new Intl.NumberFormat('ru-RU', { notation: 'compact', maximumFractionDigits: 1 });
+const headlineFormat = new Intl.NumberFormat('ru-RU', { notation: 'compact', maximumFractionDigits: 2 });
 const smallFormat = new Intl.NumberFormat('ru-RU', { notation: 'scientific', maximumFractionDigits: 2 });
 const unsignedZero = (value) => value === 0 ? 0 : value;
 let nextPlot = 0;
@@ -36,6 +37,10 @@ export function gapAmount(value, unit, decimal = value) {
 export function displayNumber(value, unit, format) {
   if (unit === ' ₽') unit = '\u00a0₽';
   if (format === 'signed') return signed(value, unit);
+  if (format === 'headline' && Number.isFinite(value) && Math.abs(value) >= .005) {
+    return (value > 0 ? '+' : '') + headlineFormat.format(unsignedZero(value)) + unit;
+  }
+  if (format === 'headline') return signed(value, unit);
   if (format === 'change') return (value > 0 ? '+' : '') + short(value, unit);
   return short(value, unit);
 }
@@ -66,12 +71,18 @@ export function waterfall({ start, end, bars, active, unit, changeUnit = unit })
     current += bar.value;
   }
   values.push({ key: 'end', label: 'Конец', value: end, total: true });
-  const extrema = [0, start, end, ...values.filter((v) => !v.total).flatMap((v) => [v.from, v.to])];
-  const low = Math.min(...extrema), high = Math.max(...extrema);
+  const extrema = [start, end, ...values.filter((v) => !v.total).flatMap((v) => [v.from, v.to])];
+  const observedLow = Math.min(...extrema), observedHigh = Math.max(...extrema);
+  const observedSpan = observedHigh - observedLow;
+  const zoom = (observedLow > 0 || observedHigh < 0) && observedSpan > 0
+    && observedSpan < 0.35 * Math.max(Math.abs(observedLow), Math.abs(observedHigh));
+  const low = zoom ? observedLow : Math.min(0, observedLow);
+  const high = zoom ? observedHigh : Math.max(0, observedHigh);
   const span = high - low || Math.max(1, Math.abs(high) * 0.03);
   const step = nice(span / 5, 1e-12);
   const min = low === 0 ? 0 : Math.floor((low - 0.07 * span) / step) * step;
   const max = high === 0 ? (min === 0 ? step : 0) : Math.ceil((high + 0.06 * span) / step) * step;
+  const baseline = zoom ? (observedLow > 0 ? min : max) : 0;
   const y = (a) => b - ((a - min) / (max - min)) * (b - t);
   const band = (w - l - r) / values.length;
   const barWidth = Math.min(66, band * 0.62);
@@ -91,8 +102,8 @@ export function waterfall({ start, end, bars, active, unit, changeUnit = unit })
   const drawings = values.map((entry, i) => {
     const id = `waterfall-${waterfallId}-wide-${i}`;
     const x = l + (i + 0.5) * band;
-    const top = y(entry.total ? Math.max(entry.value, 0) : Math.max(entry.from, entry.to));
-    const bottom = y(entry.total ? Math.min(entry.value, 0) : Math.min(entry.from, entry.to));
+    const top = y(entry.total ? Math.max(entry.value, baseline) : Math.max(entry.from, entry.to));
+    const bottom = y(entry.total ? Math.min(entry.value, baseline) : Math.min(entry.from, entry.to));
     const label = wrap(entry.chartLabel ?? entry.label, Math.max(6, Math.min(15, Math.floor(band / 6.5))));
     const tail = i < values.length - 1
       ? `<line class="connector" x1="${x + barWidth / 2}" x2="${x + band - barWidth / 2}" y1="${y(entry.total ? entry.value : entry.to)}" y2="${y(entry.total ? entry.value : entry.to)}"/>`
@@ -107,7 +118,7 @@ export function waterfall({ start, end, bars, active, unit, changeUnit = unit })
   const mobileWidth = 400, left = 151, right = 315, top = 27, rowHeight = 34;
   const plotEnd = top + values.length * rowHeight;
   const xAt = (value) => left + (value - min) / (max - min) * (right - left);
-  const zero = xAt(0);
+  const zero = xAt(baseline);
   const compactTicks = [[min, 'start'], [max, 'end']];
   if (zero - left > 56 && right - zero > 56) compactTicks.push([0, 'middle']);
   const compactAxis = compactTicks.map(([value, anchor]) =>
@@ -115,7 +126,7 @@ export function waterfall({ start, end, bars, active, unit, changeUnit = unit })
   const mobile = values.map((entry, index) => {
     const id = `waterfall-${waterfallId}-compact-${index}`;
     const y = top + index * rowHeight;
-    const x1 = xAt(entry.total ? 0 : entry.from), x2 = xAt(entry.total ? entry.value : entry.to);
+    const x1 = xAt(entry.total ? baseline : entry.from), x2 = xAt(entry.total ? entry.value : entry.to);
     const label = wrap(entry.chartLabel ?? entry.label, 15);
     return `${index === values.length - 1 ? '' : `<line class="connector" x1="${x2}" x2="${x2}" y1="${y + 6}" y2="${y + rowHeight - 6}"/>`}
       ${barControl(entry, id)}<rect class="bar-hit" x="1" y="${y - 16}" width="${mobileWidth - 2}" height="32" rx="4"/>
@@ -129,7 +140,8 @@ export function waterfall({ start, end, bars, active, unit, changeUnit = unit })
     <svg class="chart chart-waterfall-compact" data-chart-shape="compact" role="group" aria-label="${aria}" viewBox="0 0 ${mobileWidth} ${plotEnd + 7}">
       <line class="zero" x1="${zero}" x2="${zero}" y1="10" y2="${plotEnd - 13}"/>
       ${compactAxis}${mobile}</svg></div>
-    <p class="note waterfall-note">Итоги от нуля. Точки отмечают нулевые и малые вклады. Выберите столбец или точку для пояснения.</p>`;
+    <p class="note waterfall-note">${zoom ? `Увеличенная шкала от ${esc(short(min, unit))} до ${esc(short(max, unit))}.` : 'Итоги показаны от нуля.'}
+      Выберите столбец или точку для пояснения.</p>`;
 }
 
 export function bars(items, { unit = '', label = 'Вклады факторов', motionKey = '' } = {}) {

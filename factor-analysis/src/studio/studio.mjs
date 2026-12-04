@@ -27,7 +27,7 @@ installTooltips(document);
 
 const state = {
   workspace: null, route: 'analysis', tab: 'timeline', factor: null, effect: null, effectPlot: 'ale', scenarioCode: null,
-  scenarioDay: null, portfolioDay: null, dealQuery: '', dealFilters: {}, dealPage: 0, draft: null, answer: null,
+  scenarioDay: null, portfolioDay: null, dealQuery: '', dealFilters: {}, dealSort: 'principal', dealPage: 0, draft: null, answer: null,
   mapping: null, preview: null, comparison: null, pair: null, pairDeal: null, health: null, generating: false,
   chart: 'waterfall', research: false, portfolioTab: 'builder', portfolioJob: null, sourceFormat: 'csv',
   question: '', assistantFactor: null, allowExternal: false, asking: false, assistantMessage: '',
@@ -92,8 +92,13 @@ function curveRoute() {
   if (/^\d{4}-\d{2}-\d{2}$/.test(reportDate)) {
     return { reportDate, runId, workspaceId: /^[a-f0-9]{32}$/.test(workspaceId) ? workspaceId : undefined };
   }
+  const work = state.workspace;
+  const latest = work?.periods?.at(-1);
+  if (latest?.curveSource === 'saved') {
+    return { reportDate: latest.date, runId: latest.runId, workspaceId: work.id };
+  }
   return curveLocation ?? {
-    reportDate: state.workspace?.periods?.at(-1)?.date ??
+    reportDate: latest?.date ??
       new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(new Date()),
   };
 }
@@ -503,13 +508,17 @@ async function followJob(id, kind = 'report', portfolioSettings = null) {
           if (method) method.innerHTML = methodologyContent(latest);
           if (drawer.open) selectFactor(state.factor);
         } else {
+          const workspaceChanged = state.workspace?.id !== latest.id;
           swapWorkspace(latest);
-          state.scenarioCode = null;
-          state.scenarioDay = null;
-          state.portfolioDay = null;
-          state.dealPage = 0;
-          state.dealQuery = '';
-          state.dealFilters = {};
+          if (workspaceChanged) {
+            state.scenarioCode = null;
+            state.scenarioDay = null;
+            state.portfolioDay = null;
+            state.dealPage = 0;
+            state.dealQuery = '';
+            state.dealFilters = {};
+            state.dealSort = 'principal';
+          }
           if (kind === 'portfolio') {
             if (latest.periods.some((p) => p.date === state.curveSelection?.reportDate && p.runId === state.curveSelection.runId)) {
               state.portfolioDay = state.curveSelection.reportDate;
@@ -819,7 +828,7 @@ async function loadDeals() {
     panel.inert = true;
     panel.setAttribute('aria-busy', 'true');
   }
-  const params = new URLSearchParams({ date: selected, q: state.dealQuery, page: state.dealPage });
+  const params = new URLSearchParams({ date: selected, q: state.dealQuery, sort: state.dealSort, page: state.dealPage });
   for (const [key, value] of Object.entries(state.dealFilters)) if (value) params.set(key, value);
   if (dateChanged || !summary.children.length) params.set('overview', '1');
   try {
@@ -842,6 +851,7 @@ async function loadDeals() {
           `<option value="${esc(value)}" ${state.dealFilters[key] === value ? 'selected' : ''}>${esc(label(value))}</option>`).join('');
         select.disabled = !values.length;
       }
+      state.dealPage = data.page;
       panel.innerHTML = dealTable(data);
       if (scroll) panel.querySelector('.table-wrap')?.scrollTo({ left: scroll });
       if (data.overview) {
@@ -941,9 +951,10 @@ function refreshScenarios(focus) {
   const next = fragment(scenarioPage(state));
   const previous = motionAllowed() ? captureCharts(studioScreen) : null;
   hideChartTooltip();
-  for (const selector of ['.scope-meta', '[data-action="compare-scenario"]', '.scenario-values', '.rate-panel .legend', '.rate-panel > a']) {
+  for (const selector of ['.scope-meta', '[data-action="compare-scenario"]', '.scenario-values', '.scenario-worst', '.rate-panel .legend', '.rate-panel > a']) {
     main.querySelector(selector).replaceWith(next.querySelector(selector));
   }
+  main.querySelector('#scenario-select').value = next.querySelector('#scenario-select').value;
   const currentChart = main.querySelector('.rate-panel figure');
   const nextChart = next.querySelector('.rate-panel figure');
   const compatible = currentChart.querySelector('svg').dataset.chartScope === nextChart.querySelector('svg').dataset.chartScope;
@@ -1070,7 +1081,8 @@ function action(element) {
   if (kind === 'minimize-assistant') dock.minimize();
   if (kind === 'restore-assistant') { syncDockContext(); dock.open(element); }
   if (kind === 'deal-reset') {
-    state.dealQuery = ''; state.dealFilters = {}; state.dealPage = 0;
+    state.dealQuery = ''; state.dealFilters = {}; state.dealSort = 'principal'; state.dealPage = 0;
+    document.querySelector('#deal-sort').value = state.dealSort;
     document.querySelector('#deal-search [name="query"]').value = '';
     for (const select of document.querySelectorAll('[data-deal-filter]')) select.value = '';
     void loadDeals();
@@ -1133,9 +1145,9 @@ function action(element) {
     navigate('data', () => reveal(main.querySelector('#data-sources') ?? main.querySelector('#data-quality')));
   }
   if (kind === 'tab' && key !== state.tab) selectTab(key, true);
-  if (kind === 'scenario' && element.getAttribute('aria-pressed') !== 'true') {
+  if ((kind === 'scenario' || kind === 'scenario-worst') && element.getAttribute('aria-pressed') !== 'true') {
     state.scenarioCode = key;
-    refreshScenarios('[data-action="scenario"][aria-pressed="true"]');
+    refreshScenarios(kind === 'scenario-worst' ? '[data-action="scenario-worst"]' : '[data-action="scenario"][aria-pressed="true"]');
   }
   if (kind === 'flow') void showFlows(key, element);
   if (kind === 'instrument-page') void loadInstruments(Number(key));
@@ -1261,6 +1273,15 @@ document.addEventListener('change', (event) => {
   if (element.id === 'scenario-date') {
     state.scenarioDay = element.value;
     refreshScenarios('#scenario-date');
+  }
+  if (element.id === 'scenario-select') {
+    state.scenarioCode = element.value;
+    refreshScenarios('#scenario-select');
+  }
+  if (element.id === 'deal-sort') {
+    state.dealSort = element.value;
+    state.dealPage = 0;
+    void loadDeals();
   }
   if (element.id === 'pair-deal') {
     state.pairDeal = element.value;

@@ -123,7 +123,8 @@ def analysis_evidence(report, legacy, labels, unit):
     for item in report.get('structuralEffects', []):
         name = item['key']
         from_fact('structure.' + stable_key(name), 'structure_' + name, value=item['value'], unit=delta_unit,
-                  group='contribution', meta={'decimal': item['decimal']})
+                  group='reconciliation' if name == 'representation_gap' else 'contribution',
+                  meta={'decimal': item['decimal']})
     if 'other' in legacy:
         factor = legacy['other']
         facts['factor.other'] = evidence(factor['title'], factor['text'], factor['source'], detail='other', legacy='other')
@@ -186,8 +187,12 @@ def analysis_evidence(report, legacy, labels, unit):
 
 
 def add_model_evidence(facts, report, legacy, labels, unit):
-    aggregate_unit, delta_unit = unit, report.get('changeUnit', unit)
+    delta_unit = report.get('changeUnit', unit)
     unit = report.get('modelUnit', unit)
+    weighted = report.get('validationLoss') == 'weighted_mae'
+    loss = 'взвешенной MAE' if weighted else 'MAE'
+    metric = 'Взвешенная MAE' if weighted else 'MAE'
+
     def title(name):
         return labels.get(name, name)
 
@@ -196,12 +201,12 @@ def add_model_evidence(facts, report, legacy, labels, unit):
         model_name = model['name']
         scores = {key: fsum(row[key] for row in folds) / len(folds) for key in ('median', 'linear', 'forest', 'extra')
                   if folds and all(number(row.get(key)) for row in folds)}
-        why = ('Выбор учитывает среднюю MAE на исторических проверках. Из моделей в пределах 1% от минимума '
+        why = (f'Выбор учитывает среднее значение {loss} на исторических проверках. Из моделей в пределах 1% от минимума '
                'берётся первая по порядку кандидатов.' if folds else
                'Для сравнения кандидатов не хватило независимых дат. Применён базовый случайный лес.')
         chosen_score = scores.get(model.get('key'))
         if chosen_score is not None and 'median' in scores:
-            why += f' MAE выбранной модели {amount(chosen_score, unit)}, медианного ориентира {amount(scores["median"], unit)}.'
+            why += f' {metric} выбранной модели {amount(chosen_score, unit)}, медианного ориентира {amount(scores["median"], unit)}.'
         facts['model.selection'] = evidence('Выбор модели',
             (f'Для разложения использована модель «{model_name}». Сравнение кандидатов выполнено на {len(folds)} '
              'проверочных датах до начала сравнения. ' + why),
@@ -209,24 +214,28 @@ def add_model_evidence(facts, report, legacy, labels, unit):
                               'trainingRows': model.get('trainingRows'), 'candidateMae': scores})
     display = list(report.get('validation', []))
     control_dates = {row['date'] for row in display}
-    display.extend(row for row in report.get('validationPeriods', []) if row.get('beatsMedian') is False
+    display.extend(row for row in report.get('validationPeriods', []) if (row.get('beatsMedian') is False or row.get('controlSupported') is False)
                    and row['date'] not in control_dates and len(display) < 4)
     for i, row in enumerate(display):
         baseline = row.get('median', {}).get('mae')
-        checks = [f'MAE {amount(row["mae"], unit)}']
+        checks = [f'{metric} {amount(row["mae"], unit)}'] if number(row['mae']) else ['Ошибка по строкам недоступна']
         for key in ('rmse', 'r2', 'bias', 'aggregateError'):
             if number(row.get(key)):
-                units = '' if key == 'r2' else aggregate_unit if key == 'aggregateError' else unit
+                units = '' if key == 'r2' else delta_unit if key == 'aggregateError' else unit
                 checks.append(f'{key} {amount(row[key], units)}')
         if number(baseline):
-            checks.append(f'MAE медианного ориентира {amount(baseline, unit)}')
+            checks.append(f'{metric} медианного ориентира {amount(baseline, unit)}')
         status = {True: 'ориентир пройден', False: 'ориентир не пройден'}.get(row.get('beatsMedian'))
-        if status:
+        if row.get('controlSupported') is False:
+            checks.append('мало эффективных наблюдений' if weighted else 'мало наблюдений')
+        elif status:
             checks.append(status)
+        if number(row.get('effectiveRows')):
+            checks.append(f'эффективный размер {amount(row["effectiveRows"])}')
         facts[f'validation.holdout_{i}'] = evidence(f'Проверка на {day(row["date"])}',
             f'{day(row["date"])} — {", ".join(checks)}.', '#quality', value=row['mae'], unit=unit, group='mae',
             meta={key: row[key] for key in ('date', 'mae', 'rmse', 'r2', 'bias', 'aggregateError', 'rows', 'median',
-                                           'beatsMedian', 'controlSupported') if key in row})
+                                           'beatsMedian', 'controlSupported', 'effectiveRows', 'positiveWeightRows') if key in row})
     if report.get('stability'):
         stats = report['stability']
         ranks = ', '.join(amount(val) if number(val) else 'не определена' for val in stats.get('rankCorrelations', [])) or 'нет оценки'
@@ -236,15 +245,15 @@ def add_model_evidence(facts, report, legacy, labels, unit):
             '#quality', meta={key: stats[key] for key in ('refits', 'rankCorrelations') if key in stats})
         if sensitivity := stats.get('parameterSensitivity'):
             facts['model.sensitivity'] = evidence('Чувствительность к параметрам',
-                f'На исторических датах MAE другой настройки составила {amount(sensitivity["selectionMae"], unit)}. '
-                f'У выбранной настройки MAE — {amount(sensitivity["referenceMae"], unit)}. '
+                f'На исторических датах значение {loss} другой настройки составило {amount(sensitivity["selectionMae"], unit)}. '
+                f'У выбранной настройки {loss} — {amount(sensitivity["referenceMae"], unit)}. '
                 f'Другая настройка дала модельное изменение {amount(sensitivity["modelChange"], delta_unit)}.',
                 '#quality', meta={'competitive': sensitivity['competitive'], 'withinTolerance': sensitivity['withinTolerance']})
         if additive := stats.get('additiveReference'):
             details = '. '.join(f'{day(row["date"])} — ансамбль {amount(row["treeMae"], unit)}, '
                                 f'аддитивный ориентир {amount(row["additiveMae"], unit)}' for row in additive)
             facts['model.additive_reference'] = evidence('Сравнение с аддитивной моделью',
-                f'На отложенных датах измерена MAE. {details}.', '#quality', meta={'validation': additive})
+                f'На отложенных датах измерено значение {loss}. {details}.', '#quality', meta={'validation': additive})
     for item in report.get('featureAudit', []):
         name = item['name']
         reason = item.get('reason')
@@ -348,8 +357,9 @@ def add_model_evidence(facts, report, legacy, labels, unit):
             for row in triple['validation'])
         verdict = ('Улучшение на проверенных датах подтверждено.' if triple['confirmed'] else
                    'Улучшение на проверенных датах не подтверждено.')
-        facts['higher_order.' + str(i)] = evidence(names, f'«{names}». {verdict} {performance}',
-            '#higher-order', detail=str(i), meta={'confirmed': triple['confirmed']})
+        facts['higher_order.' + str(i)] = evidence(names, f'«{names}». {verdict} {performance} '
+            'Это проверка точности для выбранной тройки и доступных дат. Причинный вывод требует отдельного эксперимента.',
+            '#higher-order', detail=str(i), meta={'confirmed': triple['confirmed'], 'scope': 'predictive_gain'})
 
 
 def band_label(value):

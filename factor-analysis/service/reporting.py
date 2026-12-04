@@ -80,6 +80,10 @@ def html_report(report, ai):
 
     labels = report.get('labels', {})
     target = labels.get(report['target'], report['target'])
+    level_unit = report.get('unit') or 'ед. столбца'
+    change_unit = report.get('changeUnit') or level_unit
+    model_unit = report.get('modelUnit', report.get('unit')) or (
+        'ед. числителя' if report.get('aggregation') in ('share', 'ratio') else 'ед. столбца')
     aggregation = report.get('aggregationDetail')
     if aggregation:
         target = f"{aggregation['label']} · {target}"
@@ -100,8 +104,9 @@ def html_report(report, ai):
         ('Происхождение данных', portfolio_source.get(report.get('dataSource'))),
         ('Статус', state.get(report.get('status'), report.get('status'))), ('Версия расчёта', report.get('analysisId')),
         ('Общие / новые / выбывшие наблюдения', f"{report['matched']} / {report.get('added', 0)} / {report.get('removed', 0)}"),
-    ]), '<h2>Факторное разложение</h2>', html_table(['Компонент', 'Значение', '10-й процентиль', '90-й процентиль'],
-        [(label, factor_value(key, value), fmt(low), fmt(high)) for key, label, value, low, high in factor_rows(report)])]
+    ]), '<h2>Факторное разложение</h2>', html_table(['Компонент', 'Значение', 'Единица', '10-й процентиль', '90-й процентиль'],
+        [(label, factor_value(key, value), level_unit if key in ('start', 'end') else change_unit, fmt(low), fmt(high))
+         for key, label, value, low, high in factor_rows(report)])]
     if aggregation:
         blocks.extend(['<h2>Числитель и знаменатель</h2>', html_table(['Дата', 'Числитель', 'Знаменатель'],
             [(report[stamp], aggregation[stamp]['numerator'], aggregation[stamp]['denominator'])
@@ -119,7 +124,7 @@ def html_report(report, ai):
     if exact:
         blocks.append(f'<p>Совместный эффект потоков и весов {fmt(report["joint"])}. Он уже распределён между обоими вкладами.</p>')
     elif pairs := report.get('interactions'):
-        blocks.append(html_table(['Первый фактор', 'Второй фактор', 'Сила в начале', 'Сила в конце', 'Изменение', 'Наблюдений'],
+        blocks.append(html_table(['Первый фактор', 'Второй фактор', 'Сила в начале', 'Сила в конце', f'Изменение, {model_unit}', 'Наблюдений'],
             [(labels.get(p['a'], p['a']), labels.get(p['b'], p['b']), fmt(p['strengthBefore']), fmt(p['strength']),
               fmt(p['change']), p['rows']) for p in pairs]))
     elif report.get('diagnosticsReady') is False:
@@ -128,6 +133,7 @@ def html_report(report, ai):
         blocks.append('<p>Оценённых взаимодействий в отчёте нет.</p>')
     if triples := report.get('higherOrder', {}).get('triples'):
         blocks.extend(['<h2>Тройные взаимодействия</h2>',
+                       '<p>Выигрыш в прогнозе измерен на сопоставимых контрольных строках для выбранных факторов и формы модели.</p>',
                        html_table(['Комбинация', 'Дата', 'Строк', 'MAE без пар', 'MAE с парами', 'MAE с тройкой',
                                    'Нижняя граница выигрыша', 'Последовательно подтверждено'],
                                   [(' × '.join(labels.get(name, name) for name in triple['keys']), row['date'], row['rows'],
@@ -135,12 +141,17 @@ def html_report(report, ai):
                                     fmt(row.get('interval', [None])[0]), 'Да' if triple['confirmed'] else 'Нет')
                                    for triple in triples for row in triple['validation']])])
     if validation := report.get('validationPeriods', report.get('validation')):
+        weighted = report.get('validationLoss') == 'weighted_mae'
+        loss = 'Взвешенная MAE' if weighted else 'MAE'
         blocks.extend(['<h2>Качество модели на датах сравнения</h2>',
-                       html_table(['Дата', 'MAE', 'RMSE', 'R²', 'Наблюдений', 'Ошибка агрегата', 'MAE медианы', 'Проверка'],
+                       html_table(['Дата', f'{loss}, {model_unit}', f'RMSE, {model_unit}', 'R²', 'Наблюдений',
+                                   f'Ошибка агрегата, {change_unit}', f'{loss} медианы, {model_unit}', 'Проверка',
+                                   *(['Эффективный размер'] if weighted else [])],
                                   [(row['date'], fmt(row['mae']), fmt(row['rmse']), fmt(row['r2'], 4), row['rows'],
                                     fmt(row['aggregateError']), fmt(row.get('median', {}).get('mae')),
-                                    {None: '—', True: 'Пройдена', False: 'Не пройдена'}[row.get('beatsMedian')]
-                                    if row.get('controlSupported') is not False else 'Мало наблюдений') for row in validation])])
+                                    ({None: '—', True: 'Пройдена', False: 'Не пройдена'}[row.get('beatsMedian')]
+                                     if row.get('controlSupported') is not False else 'Мало наблюдений'),
+                                    *([fmt(row.get('effectiveRows'))] if weighted else [])) for row in validation])])
     if limits := list(dict.fromkeys([*report.get('limitations', []), *report.get('warnings', [])])):
         blocks.append('<h2>Ограничения</h2><ul>' + ''.join(f'<li>{escape(line)}</li>' for line in limits) + '</ul>')
     blocks.extend(['<h2>Источники</h2>', html_table(['Дата', 'Запуск или файл', 'Источник кривой', 'SHA-256'],
@@ -192,11 +203,18 @@ def export(report, filename, ai=None):
                               ('cash_effect', 'discount_effect', report['decimal']['joint'])]), 'text/csv'
         fields = ('a', 'b', 'strengthBefore', 'strength', 'change', 'rows', 'population', 'low', 'high', 'stable',
                   'changeLow', 'changeHigh', 'changeStable', 'holdoutGain')
-        return csv_bytes([fields, *[tuple(item.get(key) for key in fields) for item in report['interactions']]]), 'text/csv'
+        unit = report.get('modelUnit', report.get('unit', ''))
+        return csv_bytes([(*fields, 'unit'), *[(*(item.get(key) for key in fields), unit)
+                                               for item in report['interactions']]]), 'text/csv'
     fields = ('date', 'mae', 'rmse', 'r2', 'rows', 'bias', 'aggregateError', 'observedTotal', 'predictedTotal')
     if filename == 'quality.csv':
         validation = report.get('validationPeriods', report.get('validation', []))
-        return csv_bytes([(*fields, 'medianMae', 'controlSupported', 'beatsMedian'),
+        unit = report.get('unit', '')
+        return csv_bytes([(*fields, 'medianMae', 'controlSupported', 'beatsMedian',
+                           'validationLoss', 'effectiveRows', 'positiveWeightRows', 'modelUnit', 'aggregateUnit', 'aggregateErrorUnit'),
                           *[(*[item.get(key) for key in fields], item.get('median', {}).get('mae'),
-                             item.get('controlSupported'), item.get('beatsMedian')) for item in validation]]), 'text/csv'
+                             item.get('controlSupported'), item.get('beatsMedian'), report.get('validationLoss', 'mae'),
+                             item.get('effectiveRows'), item.get('positiveWeightRows'), report.get('modelUnit', unit), unit,
+                             report.get('changeUnit', unit))
+                            for item in validation]]), 'text/csv'
     raise FileNotFoundError(filename)

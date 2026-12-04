@@ -184,6 +184,8 @@
 .curve-legend[hidden] { display: none; }
 .scenario-option { font-size: 14px; gap: 7px; }
 .scenario-option span { justify-content: start; min-height: 31px; padding: 3px 8px; border-radius: 7px; }
+.scenario-option:has(input:focus-visible) span { outline: 2px solid var(--accent); outline-offset: 1px; }
+.curve-table { font-variant-numeric: tabular-nums; }
 .result-parameters, .results-panel--table .result-parameters { margin: 13px 16px; color: var(--muted-strong); }
 .curve-integration { display: grid; justify-items: start; gap: 12px; margin-top: 16px; }
 .curve-integration p { margin: 6px 0; font-size: 13px; color: var(--muted-strong); }
@@ -215,7 +217,7 @@
   .run-history { grid-column: 2; grid-row: 1; }
   .parameters-control, .calculation-toolbar .run-calculation { grid-column: 1 / -1; justify-self: start; }
   .parameters-control__value { justify-content: flex-start; }
-  .curve-chart__plot { height: 218px; }
+  .curve-chart__plot { height: clamp(178px, 52cqi, 218px); }
   .curve-chart { padding-inline: 8px; }
   .curve-chart text { font-size: 11px; }
   .curve-chart__tooltip { top: 4px; inset-inline: 0; margin: 0 auto; transform: none; }
@@ -229,5 +231,8 @@
   }
   .result-export .app-button { width: 100%; min-height: 44px; justify-content: center; padding-inline: 5px; font-size: 12px; }
   .parameter-help__content { left: auto; right: -60px; }
-  .scenario-option, .scenario-option span { min-height: 42px; }
+  .curve-legend { gap: 0 8px; margin-inline: 12px; }
+  .curve-legend-toggle { min-height: 44px; margin-inline: 8px; }
+  .scenario-option, .scenario-option span { min-height: 44px; }
+  .scenario-option { font-size: 13px; }
 }
