@@ -104,12 +104,15 @@ h2, h3 { letter-spacing: 0; }
 .page-heading { margin-bottom: 23px; }
 .report-layout { container: report / inline-size; }
 :root[data-density="compact"] main { --report-width: clamp(1140px, 81cqi, 1600px); }
-@container report (min-width: 1300px) {
-  .attribution:has(.business-conclusion:not(:empty)) {
-    display: grid; grid-template-columns: minmax(0, 1fr) clamp(180px, 17%, 255px); gap: 5px 25px; align-items: center;
+@container report (min-width: 1120px) {
+  .attribution:has(.driver-overview) {
+    display: grid; grid-template-columns: minmax(0, 1fr) clamp(216px, 20%, 270px); gap: 8px 26px; align-items: center;
   }
   .attribution .chart-head { grid-column: 1 / -1; }
-  .attribution .business-conclusion { align-self: center; margin: 0; padding-inline-start: 17px; }
+  .attribution:has(.driver-overview) #bridge-chart { grid-column: 1; grid-row: 2; }
+  .attribution .driver-overview { grid-column: 2; grid-row: 2; align-self: start;
+    margin-top: clamp(14px, 4vw, 48px); padding-inline-start: 17px;
+    border-block-start: 0; border-inline-start: 1px solid var(--rule); padding-block-start: 0; }
 }
 .overview-tools { justify-content: flex-end; }
 .overview-tools .segmented { flex-wrap: nowrap; }
@@ -247,7 +250,6 @@ h2, h3 { letter-spacing: 0; }
 .period-figures { padding-inline-start: clamp(12px, 2vw, 29px); border-inline-start: 1px solid var(--rule); }
 .result-check { border-bottom-color: var(--rule); }
 .report-actions { border-top: 1px solid var(--rule); margin-top: 16px; padding-block: 14px; }
-.report-sheet .business-conclusion { margin-top: 12px; }
 .result-status.verified::before, .result-status.stable::before { background: var(--positive); box-shadow: none; }
 .scenario-values { background: var(--surface); border-color: var(--rule); }
 .scenario-values div + div { border-color: var(--rule); }
@@ -319,6 +321,9 @@ dialog[data-closing]::backdrop { animation: fade-veil var(--motion-exit) ease-ou
 .drawer-tools { display: flex; align-items: center; gap: 5px; }
 .assistant-context small { display: block; margin-bottom: 3px; color: var(--muted-strong); font-size: 11px; font-weight: 620; }
 .assistant-context small + p { line-height: 1.4; }
+#answer .user-question { width: fit-content; max-width: 90%; margin-inline-start: auto; padding: 8px 13px;
+  border-radius: 14px 14px 4px 14px; background: var(--accent-soft); font-weight: 580; }
+.assistant-response { line-height: 1.55; }
 #assistant-restore { position: fixed; z-index: 15; inset: auto var(--rail-inset) var(--rail-inset) auto; border-radius: 99px; }
 @media (min-width: 1180px) {
   body { display: grid; grid-template-columns: minmax(0, 1fr) var(--assistant-column, 0px); grid-template-rows: auto 1fr; column-gap: 0; }
@@ -403,6 +408,8 @@ dialog[data-closing]::backdrop { animation: fade-veil var(--motion-exit) ease-ou
 @container workspace (max-width: 890px) {
   main { --gutter: clamp(18px, 3cqi, 28px); }
   .scenario-layout { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .scenario-toolbar .scenario-choice { display: grid; flex: 1 1 170px; max-width: none; }
+  .scenario-toolbar [data-action="compare-scenario"] { margin-inline-start: 0; }
   .overview-header { grid-template-columns: minmax(0, 1fr); }
   .overview-tools { justify-content: flex-start; }
   .report-totals { grid-template-columns: minmax(0, .86fr) minmax(0, 1fr); }
@@ -410,6 +417,15 @@ dialog[data-closing]::backdrop { animation: fade-veil var(--motion-exit) ease-ou
 }
 @container workspace (max-width: 650px) {
   .portfolio-layout { grid-template-columns: minmax(0, 1fr); }
+  .scenario-toolbar { padding: 14px; gap: 9px; }
+  .scenario-toolbar > .field:first-child { flex: 1 1 108px; }
+  .scenario-toolbar .scenario-choice { flex-basis: 145px; }
+  .scenario-toolbar > .button { flex: 1 1 auto; padding-inline: 12px; }
+  .builder > section:first-child { padding: 15px; }
+  .deal-search { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 14px; gap: 9px; }
+  .deal-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; grid-row: 2; }
+  .deal-search .field select { padding-inline: 9px 26px; background-position: right 8px center; }
+  .deal-search > .button { width: 100%; padding-inline: 9px; }
   .period-figures { padding-inline-start: 0; border-inline-start: 0; }
   .report-totals { grid-template-columns: minmax(0, 1fr); }
 }

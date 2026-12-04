@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from decimal import Decimal, localcontext
-from math import fsum, isfinite
+from math import fsum, isfinite, ulp
 
 from .panel import number, number_text
 
@@ -104,11 +104,10 @@ class Aggregation:
     def prediction_error(self, total, rows, errors):
         if not total.usable:
             return None
-        scale = represent(self.scale / total.denominator)
         if self.weighted:
-            return fsum(represent(float(row['denominatorValue']) * scale * error)
-                        for row, error in zip(rows, errors, strict=True))
-        return represent(scale * fsum(errors))
+            return represent(fsum(float(row['denominatorValue'] / total.denominator) * error
+                                  for row, error in zip(rows, errors, strict=True)))
+        return represent(float(self.scale / total.denominator) * fsum(errors))
 
     def bridge(self, first_total, last_total, first, last, added, removed):
         if self.kind == 'sum':
@@ -157,11 +156,16 @@ class Aggregation:
                       'numeratorMultiplier': str(rate_n), 'denominatorMultiplier': str(rate_d),
                       'denominatorSignChanged': first_d * last_d < ZERO,
                       'decimal': {key: str(value) for key, value in zip(
-                          ('start', 'end', 'change', 'additions', 'exclusions'), (start, end, change, additions, exclusions), strict=True)}}
+                          ('start', 'end', 'change', 'additions', 'exclusions', 'observedMatchedChange'),
+                          (start, end, change, additions, exclusions, observed), strict=True)}}
             values = [represent(value) for value in (start, end, change, additions, exclusions, observed)]
             float_gap = fsum((*values[3:], *(item['value'] for item in structural), -values[2]))
             detail['representationGap'] = float_gap
-            return Bridge(*values, [represent(value) for value in model_groups], tuple(structural), detail)
+            if abs(float_gap) > 8 * ulp(max(abs(values[0]), abs(values[1]), abs(values[2]))):
+                # The exact bridge above is intact. Reconcile only the public floating-point values.
+                structural.append(effect('representation_gap', 'Поправка округления представления',
+                                         Decimal(str(-float_gap))))
+            return Bridge(*values, [float(value) for value in model_groups], tuple(structural), detail)
 
 
 def effect(key, label, value):

@@ -1,11 +1,15 @@
 import csv
+from decimal import Decimal
 from io import StringIO
 from math import fsum
 import unittest
 
 import numpy as np
 
-from service.attribution import analyze
+from service.aggregation import Aggregation
+from service.assistant_context import analysis_evidence
+from service.attribution import analyze, validate_periods
+from service.explanations import fact_library
 from service.panel import extract_csv
 
 SETTINGS = {'dateColumn': 'date', 'idColumn': 'id', 'target': 'y'}
@@ -45,6 +49,43 @@ class AggregationTest(unittest.TestCase):
                          [('weights_numerator', -7.5), ('weights_denominator', 0)])
         self.assertEqual(report['residual'], 5)
         self.assert_reconciles(report)
+
+    def test_weighted_mae_rejects_an_apparent_win_over_median(self):
+        class Encoder:
+            def transform(self, rows):
+                return np.array([row['prediction'] for row in rows])
+
+        class FixedFit:
+            def predict(self, encoded):
+                return encoded
+
+        aggregation = Aggregation('weighted_mean', 'w')
+        day = '2026-03-25'
+        cohort = [{'observed': 0, 'prediction': 10 if index < 10 else 0, 'numeratorValue': Decimal(0),
+                   'denominatorValue': Decimal(100 if index < 10 else 1)} for index in range(30)]
+        reports, _ = validate_periods(FixedFit(), Encoder(), {day: cohort}, [day], 5, (), aggregation,
+                                      {day: aggregation.totals(cohort)})
+        row = reports[0]
+        self.assertAlmostEqual(row['mae'], 10000 / 1020)
+        self.assertEqual(row['median']['mae'], 5)
+        self.assertIs(row['beatsMedian'], False)
+
+    def test_tiny_positive_share_denominator_preserves_units_and_reconciliation(self):
+        data = panel([('A', '1e-100', '2e-100')], [('A', '2e-100', '2e-100')])
+        report = analyze(data, {**SETTINGS, 'aggregation': 'share', 'denominatorColumn': 'w'})
+        self.assertEqual((report['start'], report['end'], report['change']), (50, 100, 50))
+        self.assertEqual((report['unit'], report['changeUnit']), ('%', 'п. п.'))
+        self.assert_reconciles(report)
+
+    def test_percent_metric_exposes_levels_and_differences_in_distinct_units(self):
+        data = panel([('A', 20, 1), ('B', 40, 1)], [('A', 30, 2), ('B', 60, 2)])
+        report = analyze(data, {**SETTINGS, 'unit': '%', 'aggregation': 'weighted_mean', 'weightColumn': 'w'})
+        self.assertEqual((report['start'], report['end'], report['change']), (30, 45, 15))
+        self.assertEqual((report['unit'], report['modelLevelUnit']), ('%', '%'))
+        self.assertEqual((report['changeUnit'], report['modelUnit']), ('п. п.', 'п. п.'))
+        overview = fact_library(report, {}, ' %')['overview']['text']
+        self.assertIn('30,00 %', overview)
+        self.assertIn('15,00 п. п.', overview)
 
     def test_signed_ratio_with_denominator_sign_change(self):
         data = panel([('A', 5, 4), ('B', -2, -2)], [('A', 6, 1), ('C', 4, -3)])
@@ -103,3 +144,52 @@ class AggregationTest(unittest.TestCase):
         self.assertAlmostEqual(report['modelChange'], fsum(item['value'] for item in report['factors']), places=9)
         self.assertAlmostEqual(report['validation'][-1]['observedTotal'], report['end'], places=9)
         self.assert_reconciles(report)
+
+    def test_zero_weight_and_concentrated_controls_are_flagged_without_masking_scores(self):
+        raw = StringIO()
+        writer = csv.writer(raw)
+        writer.writerow(['date', 'id', 'y', 'w', 'x'])
+        for month in range(1, 9):
+            for index in range(28):
+                weight = (0 if month == 7 else (1e15 if index == 0 else 0)) if month in (7, 8) else index + 1
+                x = (index * 7 + month * 3) % 29
+                writer.writerow([f'2026-{month:02d}-25', index, 10 + 3*x + (index % 5) / 10, weight, x])
+        report = analyze(extract_csv(raw.getvalue()), {**SETTINGS, 'aggregation': 'weighted_mean', 'weightColumn': 'w',
+                         'before': '2026-06-25'}, diagnostics=False)
+        middle, last = report['validationPeriods'][1:]
+        self.assertEqual(middle['effectiveRows'], 0)
+        self.assertIsNone(middle['mae'])
+        self.assertIsNone(middle['aggregateError'])
+        self.assertEqual(last['effectiveRows'], 1)
+        self.assertIsNotNone(last['mae'])
+        self.assertFalse(last['controlSupported'])
+        self.assertFalse(report['criteria']['sufficientControlSupport'])
+        self.assertFalse(report['criteria']['aggregationPrecision'])
+        self.assertFalse(report['reliable'])
+        self.assertEqual(report['validationLoss'], 'weighted_mae')
+        rounding = next(item for item in report['structuralEffects'] if item['key'] == 'representation_gap')
+        self.assertEqual(rounding['value'], -report['aggregationDetail']['representationGap'])
+        evidence = analysis_evidence(report, fact_library(report, {}, ''), {}, '')
+        fact = next(item for item in evidence.values() if item['detail'] == 'structure:representation_gap')
+        self.assertEqual(fact['group'], 'reconciliation')
+        self.assert_reconciles(report)
+
+    def test_intermediate_date_without_control_support_limits_all_aggregation_modes(self):
+        raw = StringIO()
+        writer = csv.writer(raw)
+        writer.writerow(['date', 'id', 'y', 'w', 'x'])
+        for month in range(1, 9):
+            for index in range(3 if month == 7 else 32):
+                x = (index * 7 + month * 3) % 29
+                writer.writerow([f'2026-{month:02d}-25', index, 10 + 3*x + (index % 5) / 10, 100 + index, x])
+        data = extract_csv(raw.getvalue())
+        for kind, columns in (
+            ('sum', {}), ('mean', {}), ('weighted_mean', {'weightColumn': 'w'}),
+            ('ratio', {'denominatorColumn': 'w'}), ('share', {'denominatorColumn': 'w'}),
+        ):
+            with self.subTest(aggregation=kind):
+                report = analyze(data, {**SETTINGS, **columns, 'aggregation': kind, 'before': '2026-06-25'}, diagnostics=False)
+                self.assertEqual([row['controlSupported'] for row in report['validationPeriods']], [True, False, True])
+                self.assertFalse(report['criteria']['sufficientControlSupport'])
+                self.assertFalse(report['reliable'])
+                self.assert_reconciles(report)

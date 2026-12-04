@@ -40,7 +40,7 @@ CLOUD_CATEGORIES = {
 def fact_library(report, labels, unit):
     decimals = report.get('decimal', {})
     delta_unit = ' ' + report['changeUnit'] if report.get('changeUnit') else unit
-    model_unit = '' if report.get('modelUnit') == '' else unit
+    model_unit = (' ' + report['modelUnit'] if report['modelUnit'] else '') if 'modelUnit' in report else unit
 
     def amount(value, key=None, suffix=unit):
         if key in decimals:
@@ -78,9 +78,12 @@ def fact_library(report, labels, unit):
     }
     exact = report.get("mode") == "valuation"
     if exact:
+        gap = Decimal(decimals.get('reconciliation', str(report['reconciliation'])))
+        reconciliation = (f'по модулю меньше 0,01{unit}' if 0 < abs(gap) < Decimal('0.01') and unit.strip() in ('₽', 'RUB')
+                          else amount(report['reconciliation'], 'reconciliation'))
         facts["residual"] = {
             "title": "Расчётная сверка", "source": "#waterfall",
-            "text": f"Невязка с выгрузкой калькулятора составила {amount(report['reconciliation'], 'reconciliation')}. "
+            "text": f"Невязка с выгрузкой калькулятора {reconciliation}. "
                     "Сверка проверяет арифметику по заданному контракту.",
         }
         facts["caution"]["text"] = "Эффект потоков объединяет погашения, изменения договоров и перенос потоков по срокам."
@@ -108,9 +111,12 @@ def fact_library(report, labels, unit):
             "text": f"{'Расчётный эффект' if exact else 'Модельный вклад'} «{title}» по общим сделкам составил {change(item['value'], key)}.",
         }
     for item in report.get('structuralEffects', []):
-        facts['structure_' + item['key']] = {'title': item['label'], 'source': '#waterfall',
-            'detail': 'structure:' + item['key'], 'text': f"Расчётный вклад «{item['label']}» составил "
-                f"{change(item['value'], item['key'])}. Источник вклада — изменение веса или знаменателя."}
+        key = item['key']
+        value = change(item['value'], key)
+        text = (f'Поправка округления представления составила {value}. Она учитывает потерю точности при выводе крупных встречных вкладов.'
+                if key == 'representation_gap' else
+                f"Расчётный вклад «{item['label']}» составил {value}. Источник вклада — изменение веса или знаменателя.")
+        facts['structure_' + key] = {'title': item['label'], 'source': '#waterfall', 'detail': 'structure:' + key, 'text': text}
     for i, item in enumerate(report["interactions"]):
         left, right = (labels.get(item[axis], item[axis]) for axis in ('a', 'b'))
         facts[f"pair_{i}"] = {
@@ -127,10 +133,11 @@ def fact_library(report, labels, unit):
     if exact:
         facts["quality"] = {**facts["residual"], "title": "Проверка расчёта"}
     elif validation:
+        loss = 'взвешенная MAE' if report.get('validationLoss') == 'weighted_mae' else 'MAE'
         facts["quality"] = {
             "title": "Проверка модели разложения", "source": "#quality",
-            "text": f"Для {report['model']['name']} MAE составила {amount(validation[0]['mae'], suffix=model_unit)} на {first} "
-                    f"и {amount(validation[1]['mae'], suffix=model_unit)} на {last}. Ошибка изменения портфельного агрегата "
+            "text": f"Для модели «{report['model']['name']}» на {first} {loss} составила {amount(validation[0]['mae'], suffix=model_unit)} "
+                    f"и на {last} — {amount(validation[1]['mae'], suffix=model_unit)}. Ошибка изменения портфельного агрегата "
                     f"составила {change(report['aggregateChangeError'])}.",
         }
     else:
@@ -243,6 +250,8 @@ def scope(facts, question):
 def cloud_category(key, mode):
     if mode == 'valuation' and key in ('factor_0', 'factor_1'):
         return 'cashflow_total' if key == 'factor_0' else 'discounting'
+    if key == 'structure_representation_gap':
+        return 'residual_or_reconciliation'
     if key.startswith('structure_'):
         return 'portfolio_composition'
     return CLOUD_CATEGORIES.get(key) or CLOUD_CATEGORIES[key.partition('_')[0]]

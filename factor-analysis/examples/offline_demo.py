@@ -14,11 +14,8 @@ from service.history import pack
 from service.reporting import csv_bytes, export
 
 
-def build(output, curves, count, monthly):
-    output.mkdir()
-    os.environ.update(SPECTRUM_CURVES_DIR=str(curves), SPECTRUM_LLM_ENABLED='0', SPECTRUM_CURVES_URL='http://127.0.0.1:1')
-    timings = {}
-    settings = {'count': count, 'monthly': monthly, 'periods': 7, 'valuationDate': '2026-10-30',
+def demo_settings(count=120, monthly=16):
+    return {'count': count, 'monthly': monthly, 'periods': 7, 'valuationDate': '2026-10-30',
                 'liabilityShare': 15, 'seed': 'spectr-bank-demo', 'termMin': 3, 'termMax': 36,
                 'termProfile': 'short', 'rateMin': 18, 'rateMax': 24, 'benchmark': 18,
                 'useSavedCurves': True, 'regimes': [
@@ -26,6 +23,19 @@ def build(output, curves, count, monthly):
                      'termMin': 6, 'termMax': 30, 'fixed': 38, 'floating': 62},
                     {'from': '2026-09-30', 'liabilityShare': 35, 'rateMin': 14, 'rateMax': 20, 'benchmark': 17,
                      'termMin': 3, 'termMax': 24, 'fixed': 80, 'floating': 20}]}
+
+
+def laboratory_csv():
+    lab, _ = build_panel('three_way', 160, 9421)
+    names = tuple(column.name for column in lab.columns)
+    return csv_bytes([names, *(tuple(row[name] for name in names) for row in lab.rows)])
+
+
+def build(output, curves, count, monthly):
+    output.mkdir()
+    os.environ.update(SPECTRUM_CURVES_DIR=str(curves), SPECTRUM_LLM_ENABLED='0', SPECTRUM_CURVES_URL='http://127.0.0.1:1')
+    settings = demo_settings(count, monthly)
+    timings = {}
     quiet = lambda *_: None
     with TemporaryDirectory(prefix='spectrum-demo-') as scratch:
         server.DATA = Path(scratch)
@@ -59,9 +69,7 @@ def build(output, curves, count, monthly):
         for period in work['periods']:
             name = period['date'] + '.json'
             (snapshots / name).write_bytes((curves / name).read_bytes())
-        lab, _ = build_panel('three_way', 160, 9421)
-        names = tuple(column.name for column in lab.columns)
-        (output / 'ml-lab.csv').write_bytes(csv_bytes([names, *(tuple(row[name] for name in names) for row in lab.rows)]))
+        (output / 'ml-lab.csv').write_bytes(laboratory_csv())
         manifest = {'settings': settings, 'workspaceId': work['id'], 'analysisId': report['analysisId'],
                     'periods': [{key: item[key] for key in ('date', 'deals', 'flowRows', 'runId', 'sha256', 'fileSha256',
                                                                 'curveProvenance', 'scenarios')} for item in work['periods']],

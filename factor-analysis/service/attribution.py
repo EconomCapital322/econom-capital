@@ -38,7 +38,7 @@ VARIANTS = {
 MARKET_DATES = 8
 INTERACTION_MAX = 180
 REFIT_MAGNITUDE_LIMIT = .5
-SELECTION_VERSION = 'walk-forward-v1'
+SELECTION_VERSION = 'walk-forward-v2-weighted'
 MODEL_VERSIONS = {'numpy': np.__version__, 'scikit-learn': sklearn.__version__, 'shap': shap.__version__}
 
 
@@ -96,6 +96,27 @@ class Encoding:
 def target(rows):
     return np.array([row['observed'] for row in rows], dtype=float)
 
+def row_weights(rows, weighted):
+    if not weighted:
+        return None
+    weights = np.array([float(row['denominatorValue']) for row in rows])
+    largest = weights.max(initial=0.)
+    if largest > 0:
+        weights /= largest
+        weights *= np.count_nonzero(weights) / weights.sum()
+    return weights
+
+
+def effective_rows(rows, weights):
+    if weights is None:
+        return rows
+    squared = weights @ weights
+    return min(rows, float(weights.sum() ** 2 / squared)) if squared else 0.
+
+
+def training_cohort(grouped, days, weighted):
+    return [row for day in days for row in grouped[day] if not weighted or row['denominatorValue'] > 0]
+
 
 def ratio_limit(name, default):
     try:
@@ -149,20 +170,20 @@ def pick_features(names, training, excluded, selected, forbidden):
 
 
 class Fit:
-    def __init__(self, name, x, y, seed, variant='default'):
+    def __init__(self, name, x, y, seed, variant='default', weights=None):
         self.name = name
         self.variant = variant
         parameters = VARIANTS[name][variant]
-        self.center = x.mean(axis=0)
+        self.center = np.average(x, axis=0, weights=weights)
         self.scaler = None
         if name == 'linear':
-            self.scaler = StandardScaler().fit(x)
-            self.model = Ridge(**parameters).fit(self.scaler.transform(x), y)
+            self.scaler = StandardScaler().fit(x, sample_weight=weights)
+            self.model = Ridge(**parameters).fit(self.scaler.transform(x), y, sample_weight=weights)
         elif name == 'median':
-            self.model = DummyRegressor(strategy='median').fit(x, y)
+            self.model = DummyRegressor(strategy='median').fit(x, y, sample_weight=weights)
         else:
             kind = RandomForestRegressor if name == 'forest' else ExtraTreesRegressor
-            self.model = kind(n_estimators=48, random_state=seed, n_jobs=1, **parameters).fit(x, y)
+            self.model = kind(n_estimators=48, random_state=seed, n_jobs=1, **parameters).fit(x, y, sample_weight=weights)
         self.explainer = None
 
     def predict(self, x):
@@ -181,13 +202,17 @@ class Fit:
         return np.asarray(self.tree().shap_values(x))
 
 
-def metrics(y, prediction):
+def metrics(y, prediction, weights=None):
     error = prediction - y
-    r2 = float(r2_score(y, prediction, force_finite=False)) if len(y) > 1 and np.ptp(y) > 0 else None
-    return {'mae': float(mean_absolute_error(y, prediction)), 'rmse': float(root_mean_squared_error(y, prediction)),
+    with_weight = y if weights is None else y[weights > 0]
+    r2 = (float(r2_score(y, prediction, sample_weight=weights, force_finite=False))
+          if len(with_weight) > 1 and np.ptp(with_weight) > 0 else None)
+    return {'mae': float(mean_absolute_error(y, prediction, sample_weight=weights)) if len(with_weight) else None,
+            'rmse': float(root_mean_squared_error(y, prediction, sample_weight=weights)) if len(with_weight) else None,
             'r2': r2 if r2 is not None and np.isfinite(r2) else None,
             'observedTotal': fsum(y), 'predictedTotal': fsum(prediction),
-            'aggregateError': fsum(error), 'bias': float(np.mean(error)), 'rows': len(y)}
+            'aggregateError': fsum(error), 'bias': float(np.average(error, weights=weights)) if len(with_weight) else None,
+            'rows': len(y)}
 
 
 def validate_periods(fit, encoder, grouped, days, median, endpoints, aggregation, totals):
@@ -196,8 +221,12 @@ def validate_periods(fit, encoder, grouped, days, median, endpoints, aggregation
         cohort = grouped[day]
         x, y = encoder.transform(cohort), target(cohort)
         prediction = fit.predict(x)
-        score = metrics(y, prediction)
-        baseline = metrics(y, np.full(len(y), median))
+        weights = row_weights(cohort, aggregation.weighted)
+        effective = effective_rows(len(y), weights)
+        score = metrics(y, prediction, weights)
+        baseline = metrics(y, np.full(len(y), median), weights)
+        if weights is not None:
+            score.update(effectiveRows=effective, positiveWeightRows=int(np.count_nonzero(weights)))
         if aggregation.kind != 'sum':
             total = totals[day]
             observed = float(aggregation.value(total)) if total.usable else None
@@ -205,21 +234,25 @@ def validate_periods(fit, encoder, grouped, days, median, endpoints, aggregation
                 error = aggregation.prediction_error(total, cohort, fitted - y)
                 record.update(aggregateError=error, observedTotal=observed,
                               predictedTotal=observed + error if error is not None else None)
-        supported = len(y) >= MIN_CONTROL_ROWS
+        supported = round(effective, 10) >= MIN_CONTROL_ROWS
         rows.append({'date': day, **score, 'median': baseline, 'controlSupported': supported,
-                     'beatsMedian': score['mae'] < baseline['mae'] if supported else None})
+                     'beatsMedian': score['mae'] < baseline['mae'] if score['mae'] is not None and
+                     (supported or weights is not None) else None})
         if day in endpoints:
-            predictions.append((day, x, y, prediction))
+            predictions.append((day, x, y, prediction, weights))
     return rows, predictions
 
 
-def training_folds(grouped, known_days, columns, excluded, selected, forbidden):
+def training_folds(grouped, known_days, columns, excluded, selected, forbidden, weighted=False):
     folds = []
     for index in range(max(MIN_TRAIN_DATES, len(known_days) - 5), len(known_days)):
         day = known_days[index]
-        training = [row for earlier in known_days[:index] for row in grouped[earlier]]
+        training = training_cohort(grouped, known_days[:index], weighted)
         testing = grouped[day]
-        if len(training) < MIN_TRAIN_ROWS or len(testing) < 5:
+        train_weights, test_weights = row_weights(training, weighted), row_weights(testing, weighted)
+        effective = effective_rows(len(testing), test_weights)
+        if (len(training) < MIN_TRAIN_ROWS or round(effective, 10) < 5
+                or effective_rows(len(training), train_weights) < MIN_CONTROL_ROWS):
             continue
         features, kinds, _ = pick_features(columns, training, excluded, selected, forbidden)
         encoding = Encoding(training, features, kinds)
@@ -230,11 +263,13 @@ def training_folds(grouped, known_days, columns, excluded, selected, forbidden):
         experiments = defaultdict(dict)
         for name, variants in VARIANTS.items():
             for variant in variants:
-                fit = Fit(name, x_train, y0, SEED, variant)
-                experiments[name][variant] = {**metrics(y1, fit.predict(x_test)), 'parameters': fit.model.get_params(),
-                                               'trainMae': float(mean_absolute_error(y0, fit.predict(x_train)))}
+                fit = Fit(name, x_train, y0, SEED, variant, train_weights)
+                experiments[name][variant] = {**metrics(y1, fit.predict(x_test), test_weights),
+                                               'parameters': fit.model.get_params(),
+                                               'trainMae': float(mean_absolute_error(y0, fit.predict(x_train),
+                                                                                    sample_weight=train_weights))}
         folds.append({'date': day, 'trainedThrough': known_days[index - 1], 'trainRows': len(training),
-                      'trainingDates': known_days[:index], 'seed': SEED, 'testRows': len(testing),
+                      'trainingDates': known_days[:index], 'seed': SEED, 'testRows': len(testing), 'effectiveTestRows': effective,
                       'features': list(encoding.indices), 'variants': dict(experiments)})
     if not folds:
         return folds
@@ -258,9 +293,9 @@ def choose(folds):
     return next(name for name in MODELS if means[name] <= threshold)
 
 
-def fit_selected(name, folds, x, y):
+def fit_selected(name, folds, x, y, weights=None):
     variant = folds[0]['models'][name]['variant'] if folds else 'default'
-    return Fit(name, x, y, SEED, variant)
+    return Fit(name, x, y, SEED, variant, weights)
 
 
 def group_projection(encoding):
@@ -290,15 +325,15 @@ def permutation(fit, encoding, holdouts, keys):
     indices = np.concatenate([encoding.indices[name] for name in keys])
     rng = np.random.default_rng(SEED)
     scores = []
-    for day, x, y, prediction in holdouts:
-        if np.all(x[:, indices] == x[0, indices]):
+    for day, x, y, prediction, weights in holdouts:
+        if np.all(x[:, indices] == x[0, indices]) or round(effective_rows(len(y), weights), 10) < MIN_CONTROL_ROWS:
             continue
-        original = mean_absolute_error(y, prediction)
+        original = mean_absolute_error(y, prediction, sample_weight=weights)
         trials = []
         for _ in range(5):
             changed = x.copy()
             changed[:, indices] = x[rng.permutation(len(x))[:, None], indices]
-            trials.append(float(mean_absolute_error(y, fit.predict(changed)) - original))
+            trials.append(float(mean_absolute_error(y, fit.predict(changed), sample_weight=weights) - original))
         scores.append({'date': day, 'value': float(np.mean(trials))})
     return scores
 
@@ -316,12 +351,13 @@ def importance(fit, encoding, holdouts, groups, values, correlated):
         {'keys': keys, **details(keys)} for keys in correlated]
 
 
-def temporal_group_importance(grouped, prior, selection, model):
+def temporal_group_importance(grouped, prior, selection, model, weighted):
     if len(prior) < MIN_TRAIN_DATES + MARKET_DATES:
         return None
     earlier, hold_days = prior[:-MARKET_DATES], prior[-MARKET_DATES:]
-    unit_train = [row for day in earlier for row in grouped[day]]
-    if len(unit_train) < MIN_TRAIN_ROWS:
+    unit_train = training_cohort(grouped, earlier, weighted)
+    weights = row_weights(unit_train, weighted)
+    if len(unit_train) < MIN_TRAIN_ROWS or effective_rows(len(unit_train), weights) < MIN_CONTROL_ROWS:
         return None
     # Fit and select on data strictly earlier than this separate diagnostic holdout.
     features, kinds, _ = pick_features(selection[0], unit_train, *selection[1:])
@@ -329,24 +365,24 @@ def temporal_group_importance(grouped, prior, selection, model):
     used = [key for key in encoder.indices if all(len({row['values'][key] for row in grouped[day]}) <= 1 for day in earlier)]
     if not used:
         return None
-    folds = training_folds(grouped, earlier, *selection)
+    folds = training_folds(grouped, earlier, *selection, weighted=weighted)
     model_name = choose(folds)
-    fit = fit_selected(model_name, folds, encoder.transform(unit_train), target(unit_train))
+    fit = fit_selected(model_name, folds, encoder.transform(unit_train), target(unit_train), weights)
     indices = np.concatenate([encoder.indices[key] for key in used])
-    tests = [(encoder.transform(grouped[day]), target(grouped[day])) for day in hold_days]
-    if any(not np.all(x[:, indices] == x[0, indices]) for x, _ in tests):
+    tests = [(encoder.transform(grouped[day]), target(grouped[day]), row_weights(grouped[day], weighted)) for day in hold_days]
+    if any(not np.all(x[:, indices] == x[0, indices]) or effective_rows(len(y), w) < MIN_CONTROL_ROWS for x, y, w in tests):
         return None
-    all_blocks = np.array([x[0, indices] for x, _ in tests])
-    original = np.mean([mean_absolute_error(y, fit.predict(x)) for x, y in tests])
+    all_blocks = np.array([x[0, indices] for x, _, _ in tests])
+    original = np.mean([mean_absolute_error(y, fit.predict(x), sample_weight=w) for x, y, w in tests])
     rng = np.random.default_rng(SEED)
     results = []
     for _ in range(16):
         trial = []
         shift = rng.permutation(len(tests))
-        for i, (x, y) in enumerate(tests):
+        for i, (x, y, w) in enumerate(tests):
             changed = x.copy()
             changed[:, indices] = all_blocks[shift[i]]
-            trial.append(mean_absolute_error(y, fit.predict(changed)))
+            trial.append(mean_absolute_error(y, fit.predict(changed), sample_weight=w))
         results.append(float(np.mean(trial) - original))
     return {'keys': used, 'dates': hold_days, 'value': float(np.mean(results)), 'low': min(results), 'high': max(results),
             'trainedThrough': earlier[-1], 'model': MODELS[model_name],
@@ -364,15 +400,16 @@ def interaction_matrix(fit, encoding, encoded):
     return {name: i for i, name in enumerate(groups)}, np.einsum('if,nij,jg->nfg', projection, raw, projection, optimize=True), prediction
 
 
-def additive_validation(encoder, x_train, y_train, predictions):
+def additive_validation(encoder, x_train, y_train, predictions, weights):
     continuous = [indices[0] for indices in encoder.indices.values() if len(indices) == 1
                   and np.all(np.diff(np.quantile(x_train[:, indices[0]], np.linspace(0, 1, 5))) > 0)]
     spline = SplineTransformer(n_knots=5, degree=2, knots='quantile', extrapolation='linear', include_bias=False)
     transform = ColumnTransformer([('splines', spline, continuous)], remainder='passthrough')
-    additive = make_pipeline(transform, StandardScaler(), Ridge(alpha=1.0)).fit(x_train, y_train)
-    return [{'date': day, 'additiveMae': float(mean_absolute_error(y, additive.predict(x))),
-             'treeMae': float(mean_absolute_error(y, prediction))}
-            for day, x, y, prediction in predictions]
+    additive = make_pipeline(transform, StandardScaler(), Ridge(alpha=1.0)).fit(
+        x_train, y_train, standardscaler__sample_weight=weights, ridge__sample_weight=weights)
+    return [{'date': day, 'additiveMae': float(mean_absolute_error(y, additive.predict(x), sample_weight=w)),
+             'treeMae': float(mean_absolute_error(y, prediction, sample_weight=w))}
+            for day, x, y, prediction, w in predictions]
 
 
 def interaction_results(fit, encoding, first, last, kinds, fitted, scale, shared, dependent_pairs, generalizes, beats_additive):
@@ -455,7 +492,8 @@ def change_rows(values, multipliers=None):
     return change * (multipliers[:, None] if change.ndim == 2 else multipliers)
 
 
-def stability_checks(training, first, last, features, kinds, model, reference, *, keep_models=False, multipliers=None):
+def stability_checks(training, first, last, features, kinds, model, reference, *, keep_models=False, multipliers=None,
+                     weighted=False):
     rng = np.random.default_rng(SEED + 1)
     ids = sorted({row['id'] for row in training})
     names = list(reference)
@@ -470,7 +508,7 @@ def stability_checks(training, first, last, features, kinds, model, reference, *
             continue
         seeds.append(seed)
         groups, projection = group_projection(encoder)
-        fit = Fit(model.name, encoder.transform(subset), target(subset), seed, model.variant)
+        fit = Fit(model.name, encoder.transform(subset), target(subset), seed, model.variant, row_weights(subset, weighted))
         if keep_models:
             fitted.append((seed, fit, encoder))
         values = fit.contributions(encoder.transform(first + last)) @ projection
@@ -571,12 +609,12 @@ def comparison_intervals(fit, encoder, grouped, days, aggregation, totals):
 
 
 def parameter_sensitivity(fit, folds, x_train, y_train, encoded, leading, groups, projection, model_change,
-                          limit, resolution, multipliers):
+                          limit, resolution, multipliers, weights):
     alternatives = list(VARIANTS[fit.name].keys() - {fit.variant})
     if not folds or not alternatives:
         return None
     variant = alternatives[0]
-    other = Fit(fit.name, x_train, y_train, SEED, variant)
+    other = Fit(fit.name, x_train, y_train, SEED, variant, weights)
     prediction = other.predict(encoded)
     change = fsum(change_rows(prediction, multipliers))
     values = other.contributions(encoded) @ projection
@@ -615,8 +653,12 @@ def analyze(panel, settings, *, protected=(), preferred=(), diagnostics=True, se
     grouped = defaultdict(list)
     for row in rows:
         grouped[row['date']].append(row)
-    older = [day for day in dates if day < before]
-    training = [row for day in older for row in grouped[day]]
+    weighted = aggregation.weighted
+    older = [day for day in dates if day < before and
+             (not weighted or any(row['denominatorValue'] > 0 for row in grouped[day]))]
+    training = training_cohort(grouped, older, weighted)
+    weights = row_weights(training, weighted)
+    effective_training = effective_rows(len(training), weights)
     features, kinds, audit = pick_features(columns, training, excluded, selected, forbidden)
     table0, table1 = ({row['id']: row for row in grouped[day]} for day in (before, after))
     common = sorted(table0.keys() & table1.keys())
@@ -629,6 +671,9 @@ def analyze(panel, settings, *, protected=(), preferred=(), diagnostics=True, se
     observed, change = bridge.observed, bridge.change
     multipliers = np.asarray(bridge.multipliers) if bridge.multipliers is not None else None
     unit = '%' if aggregation.kind == 'share' else unit.strip()
+    model_level_unit = '' if aggregation.kind in ('ratio', 'share') else unit
+    model_unit = 'п. п.' if model_level_unit == '%' else model_level_unit
+    resolution = max(.01 if unit in ('₽', 'RUB') else 0., 8 * ulp(max(abs(bridge.start), abs(bridge.end))))
     available = [item['name'] for item in audit if item['eligible']]
     profile = {**panel.profile(), 'dates': dates, 'distinctIds': len({row['id'] for row in rows}), 'features': available}
     warnings = []
@@ -644,21 +689,32 @@ def analyze(panel, settings, *, protected=(), preferred=(), diagnostics=True, se
         'residual': observed, 'observedMatchedChange': observed, 'modelChange': None, 'numericalGap': None,
         'status': 'insufficient', 'reliable': False, 'factors': [], 'interactions': [], 'importance': [], 'effects': [], 'quality': [],
         'trainingDates': older, 'trainingRows': len(training), 'warnings': warnings, 'profile': profile, 'limitations': limitations,
+        'validationLoss': 'weighted_mae' if weighted else 'mae',
         'availableFeatures': available, 'selectedFeatures': features, 'featureAudit': audit, 'diagnosticsReady': diagnostics,
         'timeline': [{'date': day, 'value': represent(aggregation.value(total)) if total.usable else None,
                       'count': len(grouped[day])} for day, total in totals.items()],
     }
+    if unit == '%':
+        result['changeUnit'] = 'п. п.'
+    if model_level_unit != unit or model_unit != unit:
+        result.update(modelUnit=model_unit, modelLevelUnit=model_level_unit)
     if bridge.detail:
         signs = {totals[day].denominator > 0 for day in stable_days if totals[day].usable}
         bridge.detail['denominatorSignChanged'] = len(signs) > 1
         result.update(aggregation=aggregation.kind, aggregationDetail=bridge.detail, decimal=bridge.detail['decimal'],
-                      structuralEffects=list(bridge.structural), modelUnit='' if aggregation.kind in ('ratio', 'share') else unit)
-        if aggregation.kind == 'share':
-            result['changeUnit'] = 'п. п.'
+                      structuralEffects=list(bridge.structural), modelUnit=model_unit)
         if bridge.detail['denominatorSignChanged']:
             warnings.append('Суммарный знаменатель менял знак внутри периода. Вклады чувствительны к выбору дат.')
         if any(not total.usable for total in totals.values()):
             warnings.append('На отдельных датах суммарный знаменатель непригоден для деления. В динамике оставлены пропуски.')
+        if abs(bridge.detail['representationGap']) > max(resolution, abs(change) * 1e-10):
+            warnings.append('Компенсация между крупными компонентами снижает точность отображения вкладов.')
+    if weighted:
+        result['trainingEffectiveRows'] = effective_training
+        limitations.append('MAE, RMSE и смещение учитывают веса выбранной колонки. Парные графики и исследование троек описывают наблюдения.')
+        if effective_training < MIN_CONTROL_ROWS:
+            warnings.append('Для обучения недостаточно эффективных наблюдений с учётом весов.')
+            return result
     if len(older) < MIN_TRAIN_DATES or len(training) < MIN_TRAIN_ROWS or len(common) < 8 or not features:
         warnings.append('Для оценки вкладов нужны две даты до начала сравнения, 40 обучающих строк, 8 общих ID и изменчивые признаки.')
         return result
@@ -668,16 +724,16 @@ def analyze(panel, settings, *, protected=(), preferred=(), diagnostics=True, se
         return result
     groups, projection = group_projection(encoder)
     x_train, y_train = encoder.transform(training), target(training)
-    quality = (training_folds(grouped, older, columns, excluded, selected, forbidden)
+    quality = (training_folds(grouped, older, columns, excluded, selected, forbidden, weighted=weighted)
                if selection_folds is None else selection_folds)
     selected_model = choose(quality)
-    fit = fit_selected(selected_model, quality, x_train, y_train)
+    fit = fit_selected(selected_model, quality, x_train, y_train, weights)
     encoded = encoder.transform(first + last)
     size = len(first)
     pred = fit.predict(encoded)
     values = fit.contributions(encoded) @ projection
     changes = change_rows(values, multipliers)
-    contributions = changes.sum(axis=0)
+    contributions = [fsum(column) for column in changes.T]
     model_change = fsum(change_rows(pred, multipliers))
     numerical_gap = model_change - fsum(contributions)
     tolerance = max(.0001, abs(model_change) * 1e-8, max(abs(bridge.start), abs(bridge.end)) * 1e-13)
@@ -693,7 +749,9 @@ def analyze(panel, settings, *, protected=(), preferred=(), diagnostics=True, se
          'signStability': float(np.mean(np.sign(samples[:, i]) == np.sign(contributions[i])))}
         for i, name in enumerate(groups)
     ], key=lambda item: abs(item['value']), reverse=True)
-    validation_periods, predictions = validate_periods(fit, encoder, grouped, stable_days, np.median(y_train), (before, after),
+    median = float(np.median(y_train)) if weights is None else float(
+        DummyRegressor(strategy='median').fit(x_train, y_train, sample_weight=weights).constant_[0, 0])
+    validation_periods, predictions = validate_periods(fit, encoder, grouped, stable_days, median, (before, after),
                                                      aggregation, totals)
     validations = [validation_periods[0], validation_periods[-1]]
     aggregate_error = float(validations[1]['aggregateError'] - validations[0]['aggregateError'])
@@ -701,7 +759,6 @@ def analyze(panel, settings, *, protected=(), preferred=(), diagnostics=True, se
     residual_limit = ratio_limit('SPECTRUM_RESIDUAL_LIMIT', .35)
     rank_limit = ratio_limit('SPECTRUM_RANK_LIMIT', .5)
     sign_limit = ratio_limit('SPECTRUM_SIGN_LIMIT', .7)
-    resolution = max(.01 if unit in ('₽', 'RUB') else 0., 8 * ulp(max(abs(bridge.start), abs(bridge.end))))
     residual_ratio = abs(residual) / max(resolution, abs(observed))
     if not isfinite(residual_ratio):
         residual_ratio = None
@@ -711,15 +768,20 @@ def analyze(panel, settings, *, protected=(), preferred=(), diagnostics=True, se
     enough_folds = len(quality) >= 2
     failed_dates = [row['date'] for row in validation_periods if row['beatsMedian'] is False]
     beats_median = selected_model != 'median' and not failed_dates
+    controls_ready = all(row['controlSupported'] for row in validation_periods)
     aggregate_valid = abs(aggregate_error) <= max(resolution, abs(change) * residual_limit)
     if not enough_folds:
         warnings.append('До начала сравнения мало независимых проверочных дат для выбора модели.')
     if not beats_median:
         examples = ', '.join(failed_dates[:3])
         more = f' и ещё {len(failed_dates) - 3}' if len(failed_dates) > 3 else ''
-        warnings.append(f'Модель не обошла медианный ориентир на контрольных датах {examples}{more}. Связи требуют проверки.')
+        if failed_dates:
+            warnings.append(f'Модель не обошла медианный ориентир на контрольных датах {examples}{more}. Связи требуют проверки.')
+        else:
+            warnings.append('Для расчёта выбрана медианная модель. Связи требуют проверки.')
     if any(not row['controlSupported'] for row in validation_periods):
-        warnings.append('На части промежуточных дат меньше восьми наблюдений. Их MAE показана справочно.')
+        warnings.append('На отдельных датах эффективный размер выборки с учётом весов меньше восьми. Оценки справочные.'
+                        if weighted else 'На части контрольных дат меньше восьми наблюдений. Их MAE показана справочно.')
     if not aggregate_valid:
         warnings.append('Ошибка изменения портфельного агрегата выше порога. Проверьте выводы по нему.')
     drift_rows = drift(training, grouped, [row['date'] for row in validation_periods if row['controlSupported']], groups, kinds)
@@ -736,6 +798,7 @@ def analyze(panel, settings, *, protected=(), preferred=(), diagnostics=True, se
             warnings.append('Рыночные признаки имеют мало независимых обучающих дат. Используйте расчётный эффект кривой для PV.')
     refits, stability, fitted = stability_checks(training, first, last, groups, kinds, fit,
                                                 {item['key']: item['value'] for item in factors}, keep_models=diagnostics,
+                                                **({'weighted': True} if weighted else {}),
                                                 **({'multipliers': multipliers} if multipliers is not None else {}))
     for item in factors:
         item['refits'] = refits[item['key']]
@@ -761,18 +824,19 @@ def analyze(panel, settings, *, protected=(), preferred=(), diagnostics=True, se
     if not stable_magnitude:
         warnings.append('Величина ведущих вкладов меняется больше чем на половину исходной оценки при переобучении, либо часть проверок недоступна.')
     sensitivity = parameter_sensitivity(fit, quality, x_train, y_train, encoded, leading, groups, projection,
-                                        model_change, residual_limit, resolution, multipliers)
+                                        model_change, residual_limit, resolution, multipliers, weights)
     insensitive = (not sensitivity or not sensitivity['competitive'] or
                    (sensitivity['withinTolerance'] and all(sensitivity['signMatches'].values())))
     if not insensitive:
         warnings.append('Сопоставимая настройка модели меняет знаки ведущих вкладов или существенно меняет модельное изменение.')
     intervals = comparison_intervals(fit, encoder, grouped, stable_days[-6:], aggregation, totals)
     stability.update(parameterSensitivity=sensitivity, comparisonIntervals=intervals,
-                     trainMae=float(mean_absolute_error(y_train, fit.predict(x_train))))
+                     trainMae=float(mean_absolute_error(y_train, fit.predict(x_train), sample_weight=weights)))
     trained_model = {'key': selected_model, 'name': MODELS[selected_model], 'seed': SEED, 'variant': fit.variant,
                      'parameters': fit.model.get_params(), 'versions': MODEL_VERSIONS,
                      'features': groups, 'trainedThrough': older[-1], 'trainingDates': older, 'trainingRows': len(training)}
     criteria = {'selectionFolds': enough_folds, 'beatsMedianOnComparisonDates': beats_median,
+                'sufficientControlSupport': controls_ready,
                 'aggregateChangeWithinLimit': aggregate_valid, 'residualWithinLimit': residual_valid,
                 'stableRank': stable_rank, 'stableSign': stable_sign, 'stableMagnitude': stable_magnitude,
                 'noMajorDrift': not drift_rows,
@@ -781,12 +845,11 @@ def analyze(panel, settings, *, protected=(), preferred=(), diagnostics=True, se
     if bridge.detail:
         criteria['denominatorConsistent'] = not bridge.detail['denominatorSignChanged'] and all(
             totals[day].usable for day in stable_days)
-        criteria['aggregationPrecision'] = abs(bridge.detail['representationGap']) <= tolerance
-        if not criteria['aggregationPrecision']:
-            warnings.append('Компенсация между крупными компонентами снижает точность отображения вкладов.')
+        criteria['aggregationPrecision'] = abs(bridge.detail['representationGap']) <= max(resolution, abs(change) * 1e-10)
     reliable = all(criteria.values())
     result.update(factors=factors, modelChange=model_change, numericalGap=numerical_gap, residual=residual,
                   quality=quality, validation=validations, validationPeriods=validation_periods,
+                  baselineReference=median,
                   selectionVersion=SELECTION_VERSION, selectionReused=selection_folds is not None,
                   baselineFailedDates=failed_dates, aggregateChangeError=aggregate_error, model=trained_model,
                   stability=stability, residualRatio=residual_ratio, residualLimit=residual_limit,
@@ -803,7 +866,7 @@ def analyze(panel, settings, *, protected=(), preferred=(), diagnostics=True, se
         sample = [last[index] for index in take]
         contributions_at_end = values[size:][take]
         effects = [effect_curve(fit, encoder, item, sample, contributions_at_end, groups, scale, SEED) for item in factors]
-        generalizes = enough_folds and beats_median and criteria.get('denominatorConsistent', True)
+        generalizes = enough_folds and beats_median and controls_ready and criteria.get('denominatorConsistent', True)
         dependent_pairs = {frozenset(pair) for group in correlated for pair in combinations(group, 2)}
         for effect in effects:
             if effect['kind'] != 'numeric':
@@ -820,7 +883,7 @@ def analyze(panel, settings, *, protected=(), preferred=(), diagnostics=True, se
                          and complete_refits and len(effect['refitShapes']) == stability['refits']
                          and all(item['shape'] == effect['shape'] for item in effect['refitShapes']))
             effect['confirmed'] = confirmed
-        additive = additive_validation(encoder, x_train, y_train, predictions) if fit.name in ('forest', 'extra') and len(groups) > 1 else []
+        additive = additive_validation(encoder, x_train, y_train, predictions, weights) if fit.name in ('forest', 'extra') and len(groups) > 1 else []
         beats_additive = bool(additive) and all(row['treeMae'] < row['additiveMae'] for row in additive)
         stability['additiveReference'] = additive
         pairs = interaction_results(fit, encoder, first, last, kinds, fitted, scale,
@@ -829,7 +892,8 @@ def analyze(panel, settings, *, protected=(), preferred=(), diagnostics=True, se
             for pair in pairs:
                 pair['portfolioChange'] = None
         result.update(importance=importance_rows, groupedImportance=group_scores,
-                      marketImportance=temporal_group_importance(grouped, older, (columns, excluded, selected, forbidden), selected_model) if date_constant else None,
+                      marketImportance=temporal_group_importance(grouped, older, (columns, excluded, selected, forbidden),
+                                                                 selected_model, weighted) if date_constant else None,
                       interactions=pairs, higherOrder=research(encoder, training, x_train, y_train,
                           [(day, grouped[day]) for day in stable_days],
                           [name for name in groups if kinds[name] == 'numeric'], date_constant, fit, SEED),
