@@ -608,11 +608,14 @@ function settingsFrom(form, config) {
   const work = state.workspace;
   const fields = new FormData(form);
   const saved = work.report?.settings ?? {};
+  const mode = config ? 'ml' : fields.get('mode') ?? 'ml';
+  const aggregation = mode === 'valuation' ? 'sum' : fields.get('aggregation') ?? 'sum';
   const body = { ...saved, workspaceId: work.id, analysisId: work.report?.analysisId,
     dateColumn: fields.get('dateColumn') ?? work.options.dateColumn,
     idColumn: fields.get('idColumn') ?? work.options.idColumn,
-    unit: fields.get('unit') ?? work.options.unit ?? '', aggregation: fields.get('aggregation') ?? 'sum',
-    target: fields.get('target'), mode: config ? 'ml' : fields.get('mode') ?? 'ml',
+    unit: fields.get('unit') ?? work.options.unit ?? '', aggregation,
+    weightColumn: fields.get('weightColumn'), denominatorColumn: fields.get('denominatorColumn'),
+    target: fields.get('target'), mode,
     before: fields.get('before'), after: fields.get('after'), scenario: fields.get('scenario') || (config ? work.scenario : 'base') };
   if (config) body.features = fields.getAll('feature');
   return body;
@@ -919,13 +922,9 @@ function refreshMapping() {
   const updated = next.querySelector('#data-setup');
   setup.querySelector('.panel-head').replaceWith(updated.querySelector('.panel-head'));
   main.querySelector('#data-quality .quality-grid').replaceWith(next.querySelector('.quality-grid'));
-  for (const name of ['before', 'after']) {
-    const control = setup.querySelector('[name="' + name + '"]');
-    const replacement = updated.querySelector('[name="' + name + '"]');
-    const value = replacement.value;
-    control.replaceChildren(...replacement.children);
-    control.value = value;
-  }
+  const activeColumn = setup.contains(document.activeElement) ? document.activeElement.name : null;
+  setup.querySelector('.mapping-step').replaceWith(updated.querySelector('.mapping-step'));
+  if (activeColumn) setup.querySelector('[name="' + CSS.escape(activeColumn) + '"]')?.focus({ preventScroll: true });
   const features = setup.querySelector('.feature-list');
   const focused = features.contains(document.activeElement) ? document.activeElement.value : null;
   features.replaceChildren(...updated.querySelector('.feature-list').children);
@@ -1053,12 +1052,13 @@ function openFactSource(key, detail) {
     state.effectPlot = 'ale';
   }
   const targetTab = { '#quality': 'quality', '#importance': 'importance', '#interactions': 'interactions',
-    '#effects': 'effects', '#cash-details': 'cash', '#valuation-detail': 'contributions' }[key];
+    '#higher-order': 'interactions', '#effects': 'effects', '#cash-details': 'cash', '#valuation-detail': 'contributions' }[key];
   if (targetTab && Object.hasOwn(reportTabs(state.workspace), targetTab)) state.tab = targetTab;
   state.research = key !== '#waterfall';
-  const anchors = ['#waterfall', '#quality', '#interactions', '#effects', '#cash-details',
+  const anchors = ['#waterfall', '#quality', '#interactions', '#higher-order', '#effects', '#cash-details',
     '#valuation-detail', '#analysis-methodology'];
-  navigate('analysis', () => reveal((anchors.includes(key) ? main.querySelector(key) : null) ?? main.querySelector('#tab-body')));
+  const source = key === '#higher-order' && /^\d+$/.test(detail) ? '#triple-' + detail : key;
+  navigate('analysis', () => reveal((anchors.includes(key) ? main.querySelector(source) : null) ?? main.querySelector('#tab-body')));
 }
 
 function action(element) {
@@ -1272,8 +1272,9 @@ document.addEventListener('change', (event) => {
     refreshInteraction();
   }
   if (element.form?.id === 'compare-form') {
-    applyComparison(element.form, element.id === 'metric');
-    if (element.id === 'metric') document.getElementById(element.id)?.focus({ preventScroll: true });
+    const rerender = ['target', 'aggregation'].includes(element.name);
+    applyComparison(element.form, rerender);
+    if (rerender) settings.querySelector('[name="' + element.name + '"]')?.focus({ preventScroll: true });
   }
   if (element.matches('[data-deal-filter]')) {
     state.dealFilters[element.dataset.dealFilter] = element.value;

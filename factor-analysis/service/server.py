@@ -27,7 +27,8 @@ from uuid import uuid4
 from .assistant_context import (curve_evidence, data_evidence, pair_key, portfolio_distributions, portfolio_evidence,
                                 scenario_evidence, stable_key)
 from .assistant_privacy import policy
-from .attribution import analyze, feature_strings, pick_features
+from .aggregation import Aggregation
+from .attribution import MODEL_VERSIONS, SELECTION_VERSION, analyze, feature_strings, pick_features
 from .config import load_env
 from .cash_details import calculate_cash_details
 from .explanations import StaleDialog, explain
@@ -315,6 +316,11 @@ def compute(folder, dataset, workspace, settings, *, diagnostics=False, revision
     digest = sha256((folder / 'dataset.csv').read_bytes()).hexdigest()
     if workspace.get('datasetSha256', digest) != digest:
         raise ValueError('Таблица изменилась после импорта. Загрузите её как новый рабочий набор.')
+    previous = workspace.get('report') or {}
+    same_revision = (revision is not None and revision == previous.get('analysisId')
+                     and previous.get('datasetSha256') == digest and settings == previous.get('settings')
+                     and previous.get('selectionVersion') == SELECTION_VERSION
+                     and previous.get('model', {}).get('versions') == MODEL_VERSIONS)
     integrated = workspace['source'] in INTEGRATED
     target = settings.get('target', 'npv' if integrated else '')
     mode = settings.get('mode') or ('valuation' if integrated and target in ('npv', 'stress_delta') else 'ml')
@@ -330,6 +336,8 @@ def compute(folder, dataset, workspace, settings, *, diagnostics=False, revision
             scenario = 'parallel_up'
         settings = {**settings, 'dateColumn': 'date', 'idColumn': 'deal_id', 'unit': '₽'}
     if mode == 'valuation':
+        if settings.get('aggregation', 'sum') != 'sum':
+            raise ValueError('Для среднего, доли или коэффициента выберите ML-анализ.')
         if not integrated or target not in ('npv', 'stress_delta'):
             raise ValueError('Для расчётного режима выберите NPV или ΔPV и загрузите снимки калькулятора и кривых.')
         report = analyze_valuation(folder, workspace['periods'], settings.get('before'), settings.get('after'),
@@ -337,27 +345,32 @@ def compute(folder, dataset, workspace, settings, *, diagnostics=False, revision
         if workspace.get('source') == 'historical':
             report['limitations'].append('Отсутствующий в снимке ID трактуется как выбытие. Проверьте полноту поставленных данных.')
     else:
-        if integrated and target == 'stress_delta' and scenario != workspace.get('scenario'):
-            dataset = scenario_panel(folder, dataset, workspace['periods'], scenario)
-        report = analyze(dataset, {**settings, 'target': target}, protected=TARGETS if integrated else (),
-                         preferred=FEATURES if integrated else (), diagnostics=diagnostics)
         if integrated:
             metadata = ('date', 'runId', 'sha256', 'fileSha256', 'curveSource', 'curveProvenance', 'curveParameters',
                         'curveCompletedAt', 'source')
-            report['sources'] = []
+            sources = []
             for item in workspace['periods']:
                 snapshot = load_snapshot(folder, item['date'])
                 verify_snapshot_source(snapshot, item)
                 source = {**snapshot.source, **item}
-                report['sources'].append({key: source[key] for key in metadata if key in source})
-            if target == 'stress_delta':
-                report['scenario'] = scenario
+                sources.append({key: source[key] for key in metadata if key in source})
+            if target == 'stress_delta' and scenario != workspace.get('scenario'):
+                dataset = scenario_panel(folder, dataset, workspace['periods'], scenario)
         else:
-            report['sources'] = [{'filename': workspace['filename'], 'sha256': digest}]
+            sources = [{'filename': workspace['filename'], 'sha256': digest}]
+        selection = previous.get('quality') if same_revision and sources == previous.get('sources') else None
+        report = analyze(dataset, {**settings, 'target': target}, protected=TARGETS if integrated else (),
+                         preferred=FEATURES if integrated else (), diagnostics=diagnostics, selection_folds=selection)
+        report['sources'] = sources
+        if integrated and target == 'stress_delta':
+            report['scenario'] = scenario
     options = data_options(dataset, integrated)
     options.update({key: settings[key] for key in ('dateColumn', 'idColumn')}, target=target,
                    unit=report['unit'], dates=report['profile']['dates'])
-    canonical = {key: settings[key] for key in ('dateColumn', 'idColumn', 'features', 'forbidden', 'aggregation') if key in settings}
+    aggregation = settings.get('aggregation', 'sum')
+    columns = ('weightColumn',) if aggregation == 'weighted_mean' else ('denominatorColumn',) if aggregation in ('ratio', 'share') else ()
+    canonical = {key: settings[key] for key in ('dateColumn', 'idColumn', 'features', 'forbidden', 'aggregation', *columns)
+                 if key in settings}
     report.update(schemaVersion=2, workspaceId=folder.name, analysisId=revision or uuid4().hex, datasetSha256=digest,
                   labels=options['labels'], dataSource=workspace.get('portfolioSource', 'synthetic' if integrated else 'external'),
                   portfolioSettings=workspace.get('settings'),
@@ -461,17 +474,24 @@ def analysis_task(request, *, diagnostics=False, update=lambda *_: None):
 
 
 def preview_config(request):
-    if request.get('aggregation', 'sum') != 'sum':
-        raise ValueError('Для средних и коэффициентов нужна другая формула агрегации. Выберите суммируемую метрику.')
     folder = run_folder(request.get('workspaceId'))
     panel = extract_csv(text_of(folder))
+    aggregation = Aggregation.read(panel, request)
     rows, dates = resolve_rows(panel, request)
+    aggregation.prepare(rows, request['target'])
     if len(dates) < 2:
         raise ValueError('Нужны наблюдения на двух разных датах.')
     before, after = request.get('before') or dates[-2], request.get('after') or dates[-1]
     if before not in dates or after not in dates or before >= after:
         raise ValueError('Выберите даты в хронологическом порядке.')
     excluded = {request['dateColumn'], request['idColumn'], request['target']}
+    if aggregation.column:
+        excluded.add(aggregation.column)
+    if aggregation.kind != 'sum':
+        for day in (before, after):
+            total = aggregation.totals(row for row in rows if row['date'] == day)
+            if not total.usable:
+                raise ValueError(f'{day}. Суммарный знаменатель равен нулю или теряет точность из-за компенсации.')
     names = [item.name for item in panel.columns]
     if load(folder)['source'] in INTEGRATED:
         excluded.update(TARGETS)
@@ -481,6 +501,7 @@ def preview_config(request):
     excluded_features = feature_strings(request.get('forbidden', []))
     picked, _, audit = pick_features(names, training, excluded, features, excluded_features)
     return {'dates': dates, 'before': before, 'after': after, 'trainingRows': len(training), 'featureAudit': audit,
+            'aggregation': aggregation.kind,
             'distinctIds': len({row['id'] for row in rows}), 'featureCount': len(picked),
             'message': f'Колонки проверены. Обучающих строк {len(training)}, кандидатов в модель {len(picked)}.'}
 

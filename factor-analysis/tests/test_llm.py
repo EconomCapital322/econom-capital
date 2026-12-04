@@ -110,7 +110,8 @@ class ExplanationTest(unittest.TestCase):
         self.assertEqual(no_prior['status'], 'no_reference')
 
     def test_exact_literal_dates_and_amounts_are_replaced_by_report_format(self):
-        raw = {'answer': [claim('rise', ['metric.change'], 'NPV базы с 2026-01-31 по 2026-02-28 вырос на 35 ₽.')]}
+        raw = {'answer': [claim('rise', ['metric.change'], 'NPV базы с 2026-01-31 по 2026-02-28 вырос на 35 ₽.'),
+                          fact('composition.added')]}
         with patch.dict(os.environ, SETTINGS, clear=True), patch('service.llm.chat', return_value=json.dumps(raw)):
             answer = explain(workspace(), 'Почему вырос NPV?', allow_external=True)
         self.assertEqual(answer['mode'], 'llm')
@@ -243,6 +244,30 @@ class ExplanationTest(unittest.TestCase):
                 with self.assertRaises(StaleDialog):
                     explain(updated, 'А без них?', dialog_id=first['dialogId'], **kwargs)
 
+    def test_invalid_optional_claim_is_discarded_and_cannot_cover_a_required_reference(self):
+        raw = {'answer': [*GOOD['answer'],
+                          claim('rise', ['metric.change'], '{{label}} вырос на 999 ₽.')],
+               'limitations': ['limitation.method']}
+        missing_required = {'answer': [GOOD['answer'][0],
+                                       claim('positive', ['factor.cashflows'], '{{label}} увеличил оценку на 999 ₽.')]}
+        with patch.dict(os.environ, SETTINGS, clear=True), \
+                patch('service.llm.chat', side_effect=[json.dumps(raw), json.dumps(missing_required)]):
+            verified = explain(workspace(), 'Почему вырос NPV?', allow_external=True)
+            unsupported = explain(workspace(), 'Какой фактор оказал наибольшее влияние?', allow_external=True)
+        self.assertEqual((verified['mode'], verified['discardedClaims']), ('llm', 1))
+        self.assertNotIn('999', json.dumps(verified, ensure_ascii=False))
+        self.assertEqual(verified['sections'][-1]['facts'][0]['id'], 'limitation.method')
+        self.assertEqual(unsupported['mode'], 'facts')
+
+    def test_followup_with_inflection_and_local_provider_error(self):
+        with patch.dict(os.environ, {'SPECTRUM_LLM_PROVIDER': 'local'}, clear=True), \
+                patch('service.llm.chat', side_effect=ProviderError('unavailable')):
+            first = explain(workspace(), 'Какой фактор оказал наибольшее влияние?')
+            follow = explain(workspace(), 'Что останется при исключении вклада этого фактора?', dialog_id=first['dialogId'])
+        self.assertEqual((first['mode'], first['status']), ('facts', 'unavailable'))
+        self.assertEqual(follow['facts'][0]['id'], 'derived.without')
+        self.assertIn('не пересчитывались', follow['facts'][0]['text'])
+
     def test_explicit_permissions_for_cloud_or_fact_fallback(self):
         bank = {**workspace(), 'source': 'historical', 'portfolioSource': 'bank'}
         with patch.dict(os.environ, SETTINGS, clear=True), patch('service.llm.chat') as call:
@@ -325,7 +350,7 @@ class ExplanationTest(unittest.TestCase):
 
     def test_real_smoke_entrypoint_is_opt_in_and_uses_synthetic_facts(self):
         captured = StringIO()
-        response = {'answer': [claim('rise', ['metric.change'], '{{label}} вырос на {{size}}.')]}
+        response = {'answer': [claim('rise', ['metric.change'], '{{label}} вырос на {{size}}.'), fact('factor.cashflows')]}
         with patch.dict(os.environ, SETTINGS, clear=True), patch('service.deepseek_smoke.load_env'), \
                 patch('service.llm.chat', return_value=json.dumps(response)) as call, redirect_stderr(captured), redirect_stdout(captured):
             with self.assertRaises(SystemExit) as disabled:

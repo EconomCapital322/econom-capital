@@ -45,6 +45,7 @@ def factor_rows(report):
         ('added', 'Новые сделки', exact_values.get('additions', report['additions']), None, None),
         ('removed', 'Выбывшие сделки', exact_values.get('exclusions', report['exclusions']), None, None),
     ]
+    rows.extend((item['key'], item['label'], item['decimal'], None, None) for item in report.get('structuralEffects', []))
     exact_keys = {'cash_effect': 'cash', 'discount_effect': 'discount'}
     rows.extend((item['key'], labels.get(item['key'], item['key']),
                  exact_values.get(exact_keys.get(item['key']), item['value']), item.get('low'), item.get('high'))
@@ -79,6 +80,9 @@ def html_report(report, ai):
 
     labels = report.get('labels', {})
     target = labels.get(report['target'], report['target'])
+    aggregation = report.get('aggregationDetail')
+    if aggregation:
+        target = f"{aggregation['label']} · {target}"
     state = {'verified': 'Расчёт проверен', 'stable': 'Модельное объяснение устойчиво',
              'caution': 'Требуется осторожность', 'insufficient': 'Недостаточно данных',
              'unavailable': 'Анализ недоступен'}
@@ -90,13 +94,18 @@ def html_report(report, ai):
                     'imported': 'Загруженные рыночные кривые', 'synthetic': 'Учебные кривые', 'fixture': 'Учебные кривые'}
     blocks = [f'<h1>{escape(target)}</h1>', html_table(['Параметр', 'Значение'], [
         ('Начальная дата', report['before']), ('Конечная дата', report['after']),
-        ('Изменение', fmt(report['change'])), ('Единица измерения', report.get('unit') or 'Единицы столбца'),
+        ('Изменение', fmt(report['change'])), ('Единица изменения', report.get('changeUnit', report.get('unit')) or 'Единицы столбца'),
+        ('Единица уровня', report.get('unit') or 'Единицы столбца'),
         ('Метод', report['method']), ('Модель', model.get('name')), ('Сценарий', scenario),
         ('Происхождение данных', portfolio_source.get(report.get('dataSource'))),
         ('Статус', state.get(report.get('status'), report.get('status'))), ('Версия расчёта', report.get('analysisId')),
         ('Общие / новые / выбывшие наблюдения', f"{report['matched']} / {report.get('added', 0)} / {report.get('removed', 0)}"),
     ]), '<h2>Факторное разложение</h2>', html_table(['Компонент', 'Значение', '10-й процентиль', '90-й процентиль'],
         [(label, factor_value(key, value), fmt(low), fmt(high)) for key, label, value, low, high in factor_rows(report)])]
+    if aggregation:
+        blocks.extend(['<h2>Числитель и знаменатель</h2>', html_table(['Дата', 'Числитель', 'Знаменатель'],
+            [(report[stamp], aggregation[stamp]['numerator'], aggregation[stamp]['denominator'])
+             for stamp in ('before', 'after')])])
     if detail := report.get('cashDetails'):
         blocks.extend(['<h2>Детализация денежных потоков</h2>',
                        f'<p>Проверено договорных изменений для {detail["covered"]} из {detail["common"]} общих сделок.</p>',
@@ -117,11 +126,21 @@ def html_report(report, ai):
         blocks.append('<p>Детализация взаимодействий ещё не рассчитана.</p>')
     else:
         blocks.append('<p>Оценённых взаимодействий в отчёте нет.</p>')
-    if validation := report.get('validation'):
+    if triples := report.get('higherOrder', {}).get('triples'):
+        blocks.extend(['<h2>Тройные взаимодействия</h2>',
+                       html_table(['Комбинация', 'Дата', 'Строк', 'MAE без пар', 'MAE с парами', 'MAE с тройкой',
+                                   'Нижняя граница выигрыша', 'Последовательно подтверждено'],
+                                  [(' × '.join(labels.get(name, name) for name in triple['keys']), row['date'], row['rows'],
+                                    fmt(row.get('additiveMae')), fmt(row.get('pairMae')), fmt(row.get('tripleMae')),
+                                    fmt(row.get('interval', [None])[0]), 'Да' if triple['confirmed'] else 'Нет')
+                                   for triple in triples for row in triple['validation']])])
+    if validation := report.get('validationPeriods', report.get('validation')):
         blocks.extend(['<h2>Качество модели на датах сравнения</h2>',
-                       html_table(['Дата', 'MAE', 'RMSE', 'R²', 'Наблюдений', 'Ошибка суммы'],
+                       html_table(['Дата', 'MAE', 'RMSE', 'R²', 'Наблюдений', 'Ошибка агрегата', 'MAE медианы', 'Проверка'],
                                   [(row['date'], fmt(row['mae']), fmt(row['rmse']), fmt(row['r2'], 4), row['rows'],
-                                    fmt(row['aggregateError'])) for row in validation])])
+                                    fmt(row['aggregateError']), fmt(row.get('median', {}).get('mae')),
+                                    {None: '—', True: 'Пройдена', False: 'Не пройдена'}[row.get('beatsMedian')]
+                                    if row.get('controlSupported') is not False else 'Мало наблюдений') for row in validation])])
     if limits := list(dict.fromkeys([*report.get('limitations', []), *report.get('warnings', [])])):
         blocks.append('<h2>Ограничения</h2><ul>' + ''.join(f'<li>{escape(line)}</li>' for line in limits) + '</ul>')
     blocks.extend(['<h2>Источники</h2>', html_table(['Дата', 'Запуск или файл', 'Источник кривой', 'SHA-256'],
@@ -158,9 +177,11 @@ def export(report, filename, ai=None):
     if filename == 'analysis.html':
         return html_report(report, ai), 'text/html'
     if filename == 'factors.csv':
-        metadata = (report['target'], report['before'], report['after'], report['method'], report.get('unit', ''))
+        metadata = (report['target'], report['before'], report['after'], report['method'])
+        unit = report.get('unit', '')
         return csv_bytes([('key', 'label', 'value', 'low', 'high', 'target', 'before', 'after', 'method', 'unit'),
-                          *[(*line, *metadata) for line in factor_rows(report)]]), 'text/csv'
+                          *[(*line, *metadata, unit if line[0] in ('start', 'end') else report.get('changeUnit', unit))
+                            for line in factor_rows(report)]]), 'text/csv'
     if filename == 'cash-details.csv' and (detail := report.get('cashDetails')) is not None:
         metadata = (detail['method'], report['before'], report['after'], report.get('unit', ''), detail['covered'], detail['common'])
         return csv_bytes([('key', 'label', 'value', 'method', 'before', 'after', 'unit', 'covered', 'common'),
@@ -174,5 +195,8 @@ def export(report, filename, ai=None):
         return csv_bytes([fields, *[tuple(item.get(key) for key in fields) for item in report['interactions']]]), 'text/csv'
     fields = ('date', 'mae', 'rmse', 'r2', 'rows', 'bias', 'aggregateError', 'observedTotal', 'predictedTotal')
     if filename == 'quality.csv':
-        return csv_bytes([fields, *[tuple(item.get(key) for key in fields) for item in report.get('validation', [])]]), 'text/csv'
+        validation = report.get('validationPeriods', report.get('validation', []))
+        return csv_bytes([(*fields, 'medianMae', 'controlSupported', 'beatsMedian'),
+                          *[(*[item.get(key) for key in fields], item.get('median', {}).get('mae'),
+                             item.get('controlSupported'), item.get('beatsMedian')) for item in validation]]), 'text/csv'
     raise FileNotFoundError(filename)

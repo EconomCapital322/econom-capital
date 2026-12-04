@@ -10,7 +10,7 @@ from threading import BoundedSemaphore, Lock
 from time import monotonic
 from uuid import uuid4
 
-from .assistant_context import analysis_evidence, day
+from .assistant_context import amount, analysis_evidence, day, evidence, number
 from .assistant_privacy import policy, provider_fact, screen_question, select_permissions
 from .assistant_protocol import SYSTEM, claims, operation, parse_object, rendered_fact
 from .integration import LABELS
@@ -39,29 +39,36 @@ CLOUD_CATEGORIES = {
 
 def fact_library(report, labels, unit):
     decimals = report.get('decimal', {})
+    delta_unit = ' ' + report['changeUnit'] if report.get('changeUnit') else unit
+    model_unit = '' if report.get('modelUnit') == '' else unit
 
-    def amount(value, key=None):
+    def amount(value, key=None, suffix=unit):
         if key in decimals:
             value = Decimal(decimals[key])
-        return f"{value:z,.2f}".replace(",", "\xa0").replace(".", ",") + unit
+        return f"{value:z,.2f}".replace(",", "\xa0").replace(".", ",") + suffix
+
+    def change(value, key=None):
+        return amount(value, key, delta_unit)
 
     first, last = day(report["before"]), day(report["after"])
     target = labels.get(report["target"], report["target"])
+    if detail := report.get('aggregationDetail'):
+        target = f"{detail['label']} · {target}"
     facts = {
         "overview": {
             "title": "Изменение показателя", "source": "#waterfall",
             "text": f"Показатель «{target}» изменился с {amount(report['start'], 'start')} на {first} "
-                    f"до {amount(report['end'], 'end')} на {last}. Изменение составило {amount(report['change'], 'change')}.",
+                    f"до {amount(report['end'], 'end')} на {last}. Изменение составило {change(report['change'], 'change')}.",
         },
         "cohort": {
             "title": "Состав портфеля", "source": "#waterfall",
             "text": f"На обе даты найдено {report['matched']} общих сделок. "
-                    f"Появившиеся сделки дали {amount(report['additions'], 'additions')}, "
-                    f"выбывшие дали {amount(report['exclusions'], 'exclusions')}.",
+                    f"Появившиеся сделки дали {change(report['additions'], 'additions')}, "
+                    f"выбывшие дали {change(report['exclusions'], 'exclusions')}.",
         },
         "residual": {
             "title": "Необъяснённая часть", "source": "#waterfall",
-            "text": f"Модель оставила необъяснёнными {amount(report.get('residual') or 0)}. "
+            "text": f"Модель оставила необъяснёнными {change(report.get('residual') or 0)}. "
                     "Это разница между изменением наблюдаемой метрики и суммой учтённых вкладов.",
         },
         "caution": {
@@ -98,14 +105,18 @@ def fact_library(report, labels, unit):
         key = {'cash_effect': 'cash', 'discount_effect': 'discount'}.get(item['key'])
         facts[f"factor_{i}"] = {
             "title": title, "source": "#waterfall", "detail": "factor:" + item["key"],
-            "text": f"{'Расчётный эффект' if exact else 'Модельный вклад'} «{title}» по общим сделкам составил {amount(item['value'], key)}.",
+            "text": f"{'Расчётный эффект' if exact else 'Модельный вклад'} «{title}» по общим сделкам составил {change(item['value'], key)}.",
         }
+    for item in report.get('structuralEffects', []):
+        facts['structure_' + item['key']] = {'title': item['label'], 'source': '#waterfall',
+            'detail': 'structure:' + item['key'], 'text': f"Расчётный вклад «{item['label']}» составил "
+                f"{change(item['value'], item['key'])}. Источник вклада — изменение веса или знаменателя."}
     for i, item in enumerate(report["interactions"]):
         left, right = (labels.get(item[axis], item[axis]) for axis in ('a', 'b'))
         facts[f"pair_{i}"] = {
             "title": f"{left} × {right}", "source": "#interactions", "detail": str(i),
             "text": f"Средний абсолютный совместный вклад «{left}» и «{right}» на конечную дату "
-                    f"составил {amount(item['strength'])} на сделку по {item['rows']} наблюдениям.",
+                    f"составил {amount(item['strength'], suffix=model_unit)} на сделку по {item['rows']} наблюдениям.",
         }
     if not report["interactions"]:
         facts["no_pair"] = {
@@ -118,9 +129,9 @@ def fact_library(report, labels, unit):
     elif validation:
         facts["quality"] = {
             "title": "Проверка модели разложения", "source": "#quality",
-            "text": f"Для {report['model']['name']} MAE составила {amount(validation[0]['mae'])} на {first} "
-                    f"и {amount(validation[1]['mae'])} на {last}. Ошибка изменения суммы по всему портфелю "
-                    f"составила {amount(report['aggregateChangeError'])}.",
+            "text": f"Для {report['model']['name']} MAE составила {amount(validation[0]['mae'], suffix=model_unit)} на {first} "
+                    f"и {amount(validation[1]['mae'], suffix=model_unit)} на {last}. Ошибка изменения портфельного агрегата "
+                    f"составила {change(report['aggregateChangeError'])}.",
         }
     else:
         facts["quality"] = {
@@ -157,11 +168,11 @@ def focus_scope(report, facts, key, unit):
         label = {'added': 'Новые сделки', 'removed': 'Выбывшие сделки', 'other': 'Остальные факторы'}[key]
         value = (fsum(item['value'] for item in report['factors'][4:]) if key == 'other'
                  else report['additions' if key == 'added' else 'exclusions'])
-        amount = f'{value:z,.2f}'.replace(',', '\xa0').replace('.', ',') + unit
+        amount = f'{value:z,.2f}'.replace(',', '\xa0').replace('.', ',') + (' ' + report['changeUnit'] if report.get('changeUnit') else unit)
         facts[key] = {'title': label, 'source': '#waterfall', 'detail': key,
                       'text': f'Вклад компонента «{label}» за выбранный период составил {amount}.'}
         target = key
-    if target is None and key.startswith('factor:'):
+    if target is None and key.startswith(('factor:', 'structure:')):
         target = next((fact_id for fact_id, fact in facts.items() if fact.get('detail') == key), None)
     if target not in facts:
         raise ValueError('Компонент не входит в текущий расчёт.')
@@ -232,6 +243,8 @@ def scope(facts, question):
 def cloud_category(key, mode):
     if mode == 'valuation' and key in ('factor_0', 'factor_1'):
         return 'cashflow_total' if key == 'factor_0' else 'discounting'
+    if key.startswith('structure_'):
+        return 'portfolio_composition'
     return CLOUD_CATEGORIES.get(key) or CLOUD_CATEGORIES[key.partition('_')[0]]
 
 
@@ -248,7 +261,8 @@ DIALOGS = OrderedDict()
 DIALOG_LOCK = Lock()
 PAGE_TITLES = {'analysis': 'Подробный анализ', 'curves': 'Кривые доходности',
                'scenarios': 'Стресс-сценарии', 'portfolio': 'Портфель', 'data': 'Данные'}
-FOLLOWUP = re.compile(r'(?:^|\s)(?:без (?:них|него|неё|нее|этого|этой|этих)|исключить (?:его|её|их|этот|эти))\b', re.I)
+FOLLOWUP = re.compile(r'(?:^|\s)(?:без (?:них|него|неё|нее|этого|этой|этих)|'
+                      r'(?:исключ\w*|убра\w*|выч\w*) (?:его|её|их|этот|эти|вклад\w*))\b', re.I)
 
 
 class StaleDialog(ValueError):
@@ -281,7 +295,7 @@ def first_keys(facts, *prefixes):
 
 
 def strongest(facts, group, *, signs=(1, -1)):
-    matched = [(key, fact['value']) for key, fact in facts.items() if fact['group'] == group]
+    matched = [(key, fact['value']) for key, fact in facts.items() if fact['group'] == group and number(fact['value'])]
     return [max(keys, key=lambda item: abs(item[1]))[0] for sign in signs
             if (keys := [(key, val) for key, val in matched if sign * val > 0])]
 
@@ -329,8 +343,12 @@ def question_facts(facts, old, report, question, focus_key, history, page, selec
         main = first_keys(facts, 'validation.reconciliation', 'model.quality')[:1]
         ordered = [*main, *first_keys(facts, 'model.selection', 'validation.holdout_', 'model.stability',
                                      'model.additive_reference'), *ordered]
-    if intent == 'model_dependence':
-        main = main or first_keys(facts, 'limitation.effects')
+    if intent == 'model_dependence' and selected not in facts:
+        effects = first_keys(facts, 'effect.')
+        named = [key for key in effects if matches_name(facts[key]['title'], lowered)]
+        confirmed = [key for key in effects if facts[key]['meta'].get('shape') not in ('linear', 'unconfirmed', None)]
+        choices = named or confirmed or first_keys(facts, 'limitation.effects') or effects
+        main, ordered = choices[:1], [*choices, *ordered]
     if intent == 'cashflows':
         ordered = [*main, *strongest(facts, 'cash')[:2], *ordered]
     if intent == 'composition':
@@ -354,10 +372,69 @@ def question_facts(facts, old, report, question, focus_key, history, page, selec
         if choices:
             shortlisted = [key for key in choices if matches_name(facts[key]['title'], lowered)] or choices
             main, ordered = shortlisted[:1], shortlisted
-    if intent == 'overview' and not focus_key:
+    if not focus_key and (intent == 'overview' or any(fragment in lowered for fragment in ('потянул', 'двинул', 'подтолкнул'))):
         signs = (-1, 1) if report['change'] < 0 else (1, -1)
         main = ['metric.change', *strongest(facts, 'contribution', signs=signs)[:1]]
-    evidence = [key for key in dict.fromkeys(ordered) if key not in main and not key.startswith('limitation.')]
+    factors = [key for key in first_keys(facts, 'factor.', 'structure.') if number(facts[key]['value'])]
+    if 'тройн' in lowered or 'трёх' in lowered or 'трех' in lowered:
+        found = first_keys(facts, 'higher_order.')
+        main = (sorted(found, key=lambda key: not facts[key]['meta']['confirmed']) or
+                first_keys(facts, 'limitation.higher_order'))[:1]
+        ordered = found
+    elif intent == 'interaction' and selected not in facts and not focus_key:
+        candidates = [key for key in ordered if key.startswith('interaction.')]
+        confirmed = [key for key in candidates if facts[key]['meta'].get('stable') is not False]
+        if confirmed and not any(matches_name(facts[key]['title'], lowered) for key in candidates):
+            main, ordered = confirmed[:1], [*confirmed, *ordered]
+    if any(fragment in lowered for fragment in ('наибольш', 'крупнейш', 'самый большой', 'главный фактор')):
+        if factors:
+            largest = max(factors, key=lambda key: abs(facts[key]['value']))
+            main, ordered = [largest], ['metric.change', *ordered]
+    if 'отрицательн' in lowered and factors:
+        named = next((key for key in factors if matches_name(facts[key]['title'], lowered)), None)
+        prior = next((key for _, anchor in reversed(history) for key in anchor if key in factors), None)
+        key = named or (prior if 'этот' in lowered or prior and facts[prior]['value'] < 0 else None)
+        if key is None:
+            key = min(factors, key=lambda name: facts[name]['value'])
+        item = facts[key]
+        leader = ('В расчёте у этого компонента нет отрицательного вклада.' if item['value'] >= 0 else
+                  'Оценка от этого компонента снизилась.' if report['mode'] == 'valuation' or key.startswith('structure.')
+                  else 'Модель связывает изменение признака со снижением прогноза по общим сделкам.')
+        facts[key] = {**item, 'text': leader + ' ' + item['text']}
+        main, ordered = [key], ['metric.change', *ordered]
+    if 'компенс' in lowered or 'противополож' in lowered:
+        strongest_pair = strongest({key: facts[key] for key in factors}, 'contribution')
+        if len(strongest_pair) == 2:
+            positive, negative = (facts[key] for key in strongest_pair)
+            net = fsum((positive['value'], negative['value']))
+            text = (f'Вклад «{positive["title"]}» {amount(positive["value"], positive["unit"])} '
+                    f'и вклад «{negative["title"]}» {amount(negative["value"], negative["unit"])} действуют в разные стороны. '
+                    f'Их суммарный вклад {amount(net, positive["unit"])}.')
+            facts['comparison.offset'] = evidence('Компенсация вкладов', text, '#waterfall', meta={'inputs': strongest_pair})
+            main, ordered = ['comparison.offset'], [*strongest_pair, 'metric.change']
+        else:
+            facts['comparison.offset'] = evidence('Компенсация вкладов',
+                'Среди отдельных факторов в текущем разложении нет пары ненулевых вкладов противоположного знака.',
+                '#waterfall', meta={'inputs': strongest_pair})
+            main, ordered = ['comparison.offset'], strongest_pair
+    if any(word in lowered for word in ('сумма вкладов', 'невязк', 'остаток', 'отличается от наблюдаем')):
+        if 'выч' not in lowered:
+            main = first_keys(facts, 'validation.reconciliation', 'model.residual')[:1]
+            ordered = [*main, 'metric.change', *ordered]
+    if 'ограничен' in lowered:
+        main = first_keys(facts, 'limitation.validation', 'limitation.causality', 'limitation.method')[:1]
+        ordered = [*main, 'method.analysis', *first_keys(facts, 'method.aggregation')]
+    if any(word in lowered for word in ('числител', 'знаменател', 'отношение сумм', 'взвешен')) and 'method.aggregation' in facts:
+        main, ordered = ['method.aggregation'], [*first_keys(facts, 'structure.'), *ordered]
+    report_metric = report.get('target')
+    requested = set(re.findall(r'(?<!\w)(?:npv|nii|economic capital)(?!\w)', lowered))
+    if requested and report_metric in ('npv', 'nii', 'stress_delta') and requested - {report_metric}:
+        facts['limitation.scope'] = evidence('Показатель текущего отчёта',
+            f"В открытом отчёте рассчитан показатель «{facts['metric.change']['meta']['metric']}». "
+            'Для другого показателя откройте его отчёт и укажите нужный период.', '#waterfall',
+            meta={'inputs': ['metric.change']})
+        main, ordered = ['limitation.scope'], []
+    sources = [key for key in dict.fromkeys(ordered) if key in facts and key not in main and not key.startswith('limitation.')]
     limits = [key for key in ordered if key.startswith('limitation.') and key not in main]
     if report['mode'] == 'ml':
         limits = list(dict.fromkeys([*limits, *first_keys(facts, 'limitation.validation', 'limitation.causality')]))
@@ -365,7 +442,7 @@ def question_facts(facts, old, report, question, focus_key, history, page, selec
         limits = list(dict.fromkeys([*limits, *first_keys(facts, 'limitation.method')]))
         if intent == 'cashflow_breakdown':
             limits = list(dict.fromkeys([*limits, 'limitation.cash']))
-    return main, evidence[:4], limits
+    return main, sources[:4], limits
 
 
 def local_selection(raw, offered, required):
@@ -385,14 +462,15 @@ def offered_context(facts, ids, aliases, access, *, question, page, mode, prior,
         payload['operationResult'] = [aliases[key] for key in extra]
     wire = payload['facts']
     included = {}
-    budget = 15_800 - len(SYSTEM.encode())
+    # The outer JSON also escapes quotes in the serialized evidence and includes provider settings.
+    budget = 15_000 - len(json.dumps(SYSTEM, ensure_ascii=False).encode())
     size = len(json.dumps(payload, ensure_ascii=False).encode()) + 250
     for key in dict.fromkeys(ids):
         if key not in facts or len(wire) >= 28:
             continue
         alias = aliases[key]
         entry = provider_fact(key, facts[key], access)
-        needed = len(json.dumps({alias: entry}, ensure_ascii=False).encode()) + 2
+        needed = len(json.dumps(json.dumps({alias: entry}, ensure_ascii=False), ensure_ascii=False).encode())
         if size + needed <= budget:
             wire[alias], included[alias] = entry, key
             size += needed
@@ -410,7 +488,10 @@ def resolve_provider_response(response, aliases):
             runs['arguments']['fact_ids'] = [aliases.get(key) for key in ids]
     for role in ('answer', 'limitations'):
         if isinstance(response.get(role), list):
-            for item in response[role]:
+            for index, item in enumerate(response[role]):
+                if role == 'limitations' and isinstance(item, str):
+                    response[role][index] = {'kind': 'fact', 'fact_ids': [aliases.get(item)]}
+                    continue
                 if isinstance(item, dict) and isinstance(item.get('fact_ids'), list) \
                         and all(isinstance(key, str) for key in item['fact_ids']):
                     item['fact_ids'] = [aliases.get(key) for key in item['fact_ids']]
@@ -495,7 +576,8 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
                              else question_facts(facts, old, report, question, focus, history, page, context.get('focus')))
     followup = bool(FOLLOWUP.search(question)) and page == 'analysis' and not summary
     previous_anchor = next((anchor for _, anchor in reversed(history) if anchor), ())
-    following = [key for key in previous_anchor if key in facts]
+    explicitly_named = [key for key in first_keys(facts, 'factor.', 'structure.') if matches_name(facts[key]['title'], question.casefold())] if followup else []
+    following = explicitly_named[:1] or [key for key in previous_anchor if key in facts]
     if followup:
         if following:
             derived = operation({'name': 'without', 'arguments': {'fact_ids': following}}, facts)
@@ -508,14 +590,12 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
              'limits': [rendered_fact(key, facts) for key in limits if key not in main]}
     selected = provider()
     order, mentioned = local, list(dict.fromkeys([*main, *details]))
+    discarded = 0
     applied, status = False, selected.status
     access, allowed = policy({} if context.get('private') else workspace, public=context.get('public', False))
     screened = screen_question(question)
     view, aliases = select_permissions(facts, access, allowed)
-    specific = any(key.startswith(('cash.', 'effect.', 'interaction.', 'validation.', 'model.', 'importance.',
-                                   'selection.', 'limitation.', 'factor.', 'data.', 'curve.', 'scenario.', 'portfolio.'))
-                   for key in main[:1])
-    required = main + details if summary else main[:1] if focus or followup or specific else []
+    required = [*main, *details] if summary else main
     if selected.name == 'deepseek' and status == 'available':
         if not allow_external or access == 'forbidden' or summary and access == 'restricted':
             status = 'forbidden'
@@ -525,7 +605,8 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
             status = 'forbidden'
     if followup and not following:
         status = 'no_reference'
-    if status == 'available' and facts:
+    general_request = page == 'analysis' and 'по расчёту' in question.casefold()
+    if status == 'available' and (main or general_request):
         if AI_SLOTS.acquire(blocking=False):
             try:
                 if selected.name == 'deepseek':
@@ -533,21 +614,24 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
                         question=screened, page=page, mode='valuation' if exact else report.get('mode', page), prior=history,
                         recommended=[*main, *details, *limits], required=required, summary=summary, followup=followup,
                         scope_id=scope_id)
-                    order = {'answer': generated['answer'], 'limits': generated['limitations']}
+                    order = {'answer': generated['answer'], 'limits': generated['limitations'],
+                             'evidence': [fact for fact in local['evidence'] if fact['id'] not in mentioned]}
+                    discarded = generated['discarded']
                 elif main:
                     # Qwen remains available on loopback with a bounded, local fact-selection contract.
                     selected_ids = list(dict.fromkeys([*main, *details, *limits]))[:10]
-                    local_context = {'question': question, 'required': main[:1], 'catalog': {key: facts[key]['title'][:160]
+                    local_context = {'question': question, 'required': main, 'catalog': {key: facts[key]['title'][:160]
                                                                                         for key in selected_ids}}
                     message = json.dumps(local_context, ensure_ascii=False)
                     key = (scope_id, selected.name, selected.model, sha256(message.encode()).digest())
                     with CACHE_LOCK:
-                        mentioned = CACHE.get(key)
-                    if mentioned is None:
+                        selected_refs = CACHE.get(key)
+                    if selected_refs is None:
                         raw = selected.complete([{'role': 'system', 'content': LOCAL_SYSTEM},
                                                  {'role': 'user', 'content': message}])
-                        mentioned = local_selection(raw, set(selected_ids), main[:1])
-                        cache_result(key, mentioned)
+                        selected_refs = local_selection(raw, set(selected_ids), main)
+                        cache_result(key, selected_refs)
+                    mentioned = selected_refs
                     order = {'answer': [rendered_fact(key, facts) for key in mentioned if key not in limits]}
                     if summary:
                         order = local
@@ -564,7 +648,9 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
         else:
             status = 'busy'
     kind = 'summary' if summary else 'dialogue'
-    anchor = [fact['id'] for fact in order.get('answer', []) if facts.get(fact['id'], {}).get('group') == 'contribution'][:1]
+    answer_refs = [ref for fact in order.get('answer', [])
+                   for ref in (fact['id'], *facts.get(fact['id'], {}).get('meta', {}).get('inputs', []))]
+    anchor = [ref for ref in answer_refs if facts.get(ref, {}).get('group') == 'contribution'][:1]
     if followup:
         anchor = following
     sections = [{'title': 'Аналитическое резюме' if summary and role == 'answer' else HEADINGS[role], 'facts': order[role]}
@@ -578,4 +664,4 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
             'model': selected.model if applied else None, 'facts': [fact for section in sections for fact in section['facts']],
             'sections': sections, 'empty': empty, 'kind': kind, 'page': page, 'workspaceId': workspace.get('id'),
             'dialogId': None if summary else continue_dialog(scope_id, history, mentioned, anchor),
-            'access': access}
+            'access': access, 'discardedClaims': discarded}

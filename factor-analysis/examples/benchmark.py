@@ -95,6 +95,7 @@ def run_case(case, rows, seed):
         'shape': shape.get('shape'), 'shapeConfirmed': shape.get('confirmed'),
         'topInteractions': [{key: item[key] for key in ('a', 'b', 'strength', 'stable', 'changeStable')}
                             for item in report['interactions'][:3]],
+        'higherOrder': report.get('higherOrder'),
         'excluded': {item['name']: item['reason'] for item in report['featureAudit'] if not item['eligible']},
         'drift': report.get('drift', []), 'warnings': report['warnings'],
     }
