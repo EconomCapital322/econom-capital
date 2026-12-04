@@ -772,6 +772,7 @@ export function analysisTab(state) {
 }
 
 export function assistantStatus(state) {
+  if (state.pending) return '<span class="assistant-status working"><i aria-hidden="true"></i>Готовит ответ</span>';
   const { health, answer } = state;
   const provider = health?.ai?.provider;
   let title = 'Проверенные факты';
@@ -799,6 +800,8 @@ const pageQuestions = {
   portfolio: ['Какие типы сделок в портфеле?', 'Как распределяются сроки?', 'Что показывают договорные потоки?'],
   data: ['Есть ли пропуски и выбросы?', 'Какие признаки исключены из-за утечки цели?', 'Достаточно ли истории?'],
 };
+const assistantMark = `<span class="assistant-mark" aria-hidden="true">${icon('spark')}</span>`;
+const summaryRequest = 'Сформировать аналитическое резюме';
 
 export function assistantPanel(state) {
   const { workspace: work, assistantContext: context } = state;
@@ -808,56 +811,86 @@ export function assistantPanel(state) {
         ? 'Какая форма зависимости у выбранного признака?' : 'Какие факторы взаимодействуют?', 'Насколько надёжен результат?'];
   const questions = context?.page === 'analysis' ? analysisQuestions : pageQuestions[context?.page];
   const header = `<div class="assistant-resize" role="separator" tabindex="0" aria-label="Ширина помощника" aria-orientation="vertical" data-assistant-resize></div>
-    <header class="drawer-head"><div><h2 id="assistant-title" tabindex="-1">${icon('spark')}Спектр AI</h2>
-      ${context ? `<div id="assistant-status">${assistantStatus(state)}</div>` : ''}</div>
-      <div class="drawer-tools"><button class="icon-button assistant-minimize" type="button" data-action="minimize-assistant" aria-label="Свернуть помощника" title="Свернуть">${icon('minus')}</button>
-      <form method="dialog"><button class="icon-button" aria-label="Закрыть помощника">${icon('close')}</button></form></div></header>`;
+    <div class="assistant-top">
+      <header class="drawer-head assistant-head">
+        <div class="assistant-brand">${assistantMark}<div><h2 id="assistant-title" tabindex="-1">Спектр AI</h2>
+          ${context ? `<div id="assistant-status">${assistantStatus(state)}</div>` : ''}</div></div>
+        <div class="drawer-tools">
+          <button class="icon-button assistant-minimize" type="button" data-action="minimize-assistant" aria-label="Свернуть помощника" title="Свернуть">${icon('minus')}</button>
+          <form method="dialog"><button class="icon-button" aria-label="Закрыть помощника">${icon('close')}</button></form>
+        </div>
+      </header>
+      ${context ? `<div class="assistant-context">
+        <span class="assistant-context-icon">${icon(context.page)}</span>
+        <div><p>${esc(context.title)}</p><div class="assistant-context-meta">
+          <span>${esc(context.reportLabel || pages[context.page])}</span>${context.subtitle ? `<span>${esc(context.subtitle)}</span>` : ''}
+        </div></div>
+      </div>` : ''}
+    </div>`;
   if (!context) return header + `<div class="drawer-body assistant-empty"><h3>Выберите расчёт</h3><p class="note">${state.route === 'curves'
     ? 'Откройте готовый запуск кривых, чтобы задать вопрос о ставках.' : 'Загрузите данные или откройте готовый расчёт, чтобы задать вопрос.'}</p></div>`;
   return header + `
-    <div class="drawer-body assistant" id="assistant">
-    <div class="assistant-context"><small>${esc(context.reportLabel || pages[context.page])}</small><p>${esc(context.title)}</p>${context.subtitle ? `<span>${esc(context.subtitle)}</span>` : ''}</div>
-    <div id="answer" aria-live="polite">${assistantConversation(state)}</div>
-    <div class="question-list" aria-label="Быстрые вопросы">${questions.map((question) =>
-      `<button type="button" data-action="question" data-key="${esc(question)}">${esc(question)}${icon('chevron')}</button>`).join('')}</div>
-    <details class="assistant-limits"><summary>Как формируется ответ</summary>
-      <p class="note">Ассистент опирается на готовые результаты. С разрешения DeepSeek получает только допустимые агрегаты и очищенный вопрос.
-      Для загруженных данных облачная обработка требует отдельно настроенной политики. Источники открываются из ответа.</p></details>
+    <div class="drawer-body assistant" id="assistant" tabindex="-1">
+      <div id="answer" role="log" aria-label="Диалог со «Спектром»" aria-live="polite">${assistantConversation(state)}</div>
+      <div class="assistant-starters">
+        <div class="assistant-welcome">${assistantMark}
+          <h3>Что объяснить в расчёте?</h3>
+          <p>Выберите вопрос или задайте свой.</p>
+        </div>
+        <div class="question-list" role="group" aria-label="Быстрые вопросы">${questions.map((question) =>
+          `<button type="button" data-action="question" data-key="${esc(question)}">${esc(question)}${icon('arrow')}</button>`).join('')}</div>
+        <details class="assistant-limits"><summary>Как формируется ответ</summary>
+          <p class="note">Ассистент опирается на готовые результаты. С разрешения DeepSeek получает только допустимые агрегаты и очищенный вопрос.
+          Для загруженных данных облачная обработка требует отдельно настроенной политики. Источники открываются из ответа.</p>
+        </details>
+      </div>
     </div>
     <footer class="assistant-composer">
-    <form class="ask-form" id="explain-form"><label class="sr-only" for="question">Вопрос по расчёту</label>
-      <div class="ask-input"><input type="text" id="question" name="question" maxlength="300" placeholder="Задать вопрос…" value="${esc(state.question)}">
-      <button class="button primary icon-button" type="submit" aria-label="Объяснить" ${state.asking ? 'disabled' : ''}>${icon('arrow')}</button></div>
-      <label id="assistant-consent" class="check" ${state.health?.ai?.provider === 'deepseek' && state.health?.llm ? '' : 'hidden'}>
-        <input type="checkbox" name="allowExternal" ${state.allowExternal ? 'checked' : ''}> Разрешить отправку агрегатов в DeepSeek</label>
-    </form>
-    <div class="assistant-actions">
-      <button type="button" class="text-button" data-action="new-dialogue">Новый диалог</button>
-      ${context.page === 'analysis' ? '<button type="button" class="text-button" data-action="prepare-summary">Сформировать аналитическое резюме</button>' : ''}
-    </div>
+      <form class="ask-form" id="explain-form"><label class="sr-only" for="question">Вопрос по расчёту</label>
+        <div class="ask-input">
+          <input type="text" id="question" name="question" maxlength="300" placeholder="Задать вопрос…" value="${esc(state.question)}">
+          <button class="button primary icon-button" type="submit" aria-label="Объяснить" title="Отправить вопрос" ${state.pending ? 'disabled' : ''}>${icon('arrow')}</button>
+        </div>
+        <label id="assistant-consent" class="check" ${state.health?.ai?.provider === 'deepseek' && state.health?.llm ? '' : 'hidden'}>
+          <input type="checkbox" name="allowExternal" ${state.allowExternal ? 'checked' : ''}> Разрешить отправку агрегатов в DeepSeek</label>
+      </form>
+      <div class="assistant-actions">
+        <button type="button" class="text-button" data-action="new-dialogue">${icon('plus')}Новый диалог</button>
+        ${context.page === 'analysis' ? `<button type="button" class="text-button" data-action="prepare-summary" aria-label="${summaryRequest}" ${state.pending ? 'disabled' : ''}>${icon('analysis')}Аналитическое резюме</button>` : ''}
+      </div>
     </footer>`;
 }
 
+function userQuestion(question) {
+  return `<div class="user-question"><span>Вы</span><p>${esc(question)}</p></div>`;
+}
+
 export function assistantConversation(state) {
+  const { pending } = state;
   const latest = state.turns.at(-1);
-  const showingTurn = latest?.answer === state.answer;
+  const showingTurn = !pending && latest?.answer === state.answer;
   const older = showingTurn ? state.turns.slice(0, -1) : state.turns;
   const history = older.length ? `<details class="assistant-history"><summary>Предыдущие вопросы (${older.length})</summary>
-    ${older.map(({ question, answer }) => `<section class="assistant-turn"><p class="user-question">${esc(question)}</p>${explanation(answer)}</section>`).join('')}</details>` : '';
-  const summary = state.assistantContext?.page === 'analysis' && state.summary && state.answer !== state.summary
+    ${older.map(({ question, answer }) => `<section class="assistant-turn">${userQuestion(question)}${explanation(answer)}</section>`).join('')}</details>` : '';
+  const summary = state.assistantContext?.page === 'analysis' && state.summary && (pending || state.answer !== state.summary)
     ? `<details class="assistant-history"><summary>Сохранённое резюме</summary>${explanation(state.summary)}</details>` : '';
-  const waiting = state.asking ? `<div class="assistant-pending">
-    <p class="note">Ожидаем ответ по текущему расчёту…</p>
-    <button type="button" class="text-button" data-action="cancel-explanation">Отменить ожидание</button></div>` : '';
-  const active = state.answer ? `<section class="assistant-response">${showingTurn ? `<p class="user-question">${esc(latest.question)}</p>` : ''}
-    ${explanation(state.answer)}</section>` : '';
-  const notice = state.assistantMessage ? `<p class="note">${esc(state.assistantMessage)}</p>` : '';
-  return waiting + notice + active + history + summary;
+  const waiting = pending ? `<div class="assistant-exchange">
+    ${userQuestion(pending.summary ? summaryRequest : pending.question)}
+    <div class="assistant-pending">
+      <div class="assistant-byline">${assistantMark}<div><p class="assistant-author">Спектр AI</p>
+        <p class="assistant-working">${pending.summary ? 'Готовлю резюме…' : 'Готовлю ответ…'}</p></div></div>
+      <button type="button" class="text-button" data-action="cancel-explanation">Отменить ожидание</button>
+    </div>
+  </div>` : '';
+  const active = !pending && state.answer ? `<div class="assistant-exchange">
+    ${showingTurn ? userQuestion(latest.question) : ''}${explanation(state.answer)}
+  </div>` : '';
+  const notice = state.assistantMessage ? `<p class="assistant-notice note">${esc(state.assistantMessage)}</p>` : '';
+  return history + summary + waiting + active + notice;
 }
 
 export function explanation(answer) {
   if (!answer) return '';
-  if (answer.error) return `<p class="status error">${esc(answer.error)}</p>`;
   const failures = { forbidden: 'Облачная обработка для этих данных отключена.', unconfigured: 'AI не настроен.',
     protected_question: 'Вопрос обработан локально.', no_verified_answer: 'Модель не нашла подтверждённого ответа.',
     authorization: 'Провайдер отклонил авторизацию.', payment: 'Провайдер отклонил запрос из-за состояния счёта.',
@@ -868,13 +901,21 @@ export function explanation(answer) {
   const mode = answer.mode === 'llm'
     ? (answer.provider === 'deepseek' ? 'Объяснение DeepSeek проверено по источникам.' : 'Факты подобраны локальной моделью.')
     : (failures[answer.status] ? failures[answer.status] + ' ' : '') + 'Показаны проверенные факты расчёта.';
-  if (answer.empty) return `<p class="note">${esc(answer.empty)}</p>`;
   const sections = answer.sections ?? [{ title: 'Результат', facts: answer.facts }];
-  return `<p class="note checks-note${answer.mode !== 'llm' && failures[answer.status] && answer.status !== 'unconfigured' ? ' warning' : ''}">${esc(mode)}</p>${sections.map((section) => `<div class="explanation-section"><h3>${esc(section.title)}</h3>
-    <ul class="facts">${section.facts.map((fact) => `<li><p>${esc(fact.text)}</p><div class="fact-links">
-      ${(fact.sources?.length ? fact.sources : [fact]).map((ref) => `<button type="button" class="ghost source" data-action="fact-source"
-        aria-label="Открыть источник · ${esc(ref.title)}" data-key="${esc(ref.source)}" data-detail="${esc(ref.detail ?? '')}">
-        ${icon('source')}${esc(ref.title)}</button>`).join('')}</div></li>`).join('')}</ul></div>`).join('')}`;
+  const check = answer.error || answer.empty ? '' : `<p class="checks-note${answer.mode !== 'llm' && failures[answer.status] && answer.status !== 'unconfigured' ? ' warning' : ''}">${esc(mode)}</p>`;
+  const content = answer.error ? `<p class="status error">${esc(answer.error)}</p>` : answer.empty
+    ? `<p class="note">${esc(answer.empty)}</p>`
+    : sections.map((section, index) => `<section class="explanation-section${index === 0 ? ' assistant-lead' : ''}">
+      <h3>${esc(section.title)}</h3>
+      <ul class="facts">${section.facts.map((fact) => `<li><p>${esc(fact.text)}</p><div class="fact-links">
+        ${(fact.sources?.length ? fact.sources : [fact]).map((ref) => `<button type="button" class="ghost source" data-action="fact-source"
+          aria-label="Открыть источник · ${esc(ref.title)}" data-key="${esc(ref.source)}" data-detail="${esc(ref.detail ?? '')}">
+          ${icon('source')}${esc(ref.title)}</button>`).join('')}</div></li>`).join('')}</ul>
+    </section>`).join('');
+  return `<article class="assistant-reply" aria-label="Ответ «Спектра»">
+    <header class="assistant-byline">${assistantMark}<div><p class="assistant-author">Спектр AI</p>${check}</div></header>
+    ${content}
+  </article>`;
 }
 
 function termLabel(label) {

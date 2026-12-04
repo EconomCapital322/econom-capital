@@ -30,7 +30,7 @@ const state = {
   scenarioDay: null, portfolioDay: null, dealQuery: '', dealFilters: {}, dealSort: 'principal', dealPage: 0, draft: null, answer: null,
   mapping: null, preview: null, comparison: null, pair: null, pairDeal: null, health: null, generating: false,
   chart: 'waterfall', research: false, portfolioTab: 'builder', portfolioJob: null, sourceFormat: 'csv',
-  question: '', assistantFactor: null, allowExternal: false, asking: false, assistantMessage: '',
+  question: '', assistantFactor: null, allowExternal: false, pending: null, assistantMessage: '',
   assistantContext: null, dialogId: null, turns: [], summary: null,
   curveSelection: null,
 };
@@ -161,6 +161,7 @@ function renderCurves(active) {
 
 function swapWorkspace(workspace) {
   explanationRequest?.abort();
+  explanationRequest = null;
   mappingRequest?.abort();
   dealsRequest++;
   flowRequest++;
@@ -190,7 +191,7 @@ function swapWorkspace(workspace) {
   state.summary = null;
   state.assistantMessage = '';
   state.allowExternal = false;
-  state.asking = false;
+  state.pending = null;
   state.sourceFormat = workspace?.periods ? 'zip' : 'csv';
 }
 
@@ -340,7 +341,7 @@ function setAssistantContext(context) {
   explanationRequest?.abort();
   explanationRequest = null;
   const saved = conversations.get(context?.key);
-  state.asking = false;
+  state.pending = null;
   state.assistantMessage = '';
   state.dialogId = saved?.dialogId ?? null;
   state.turns = saved?.turns ?? [];
@@ -357,7 +358,7 @@ function setAssistantContext(context) {
     void api('/api/summary/' + context.workspaceId + '/' + context.analysisId).then((response) => {
       if (response && state.assistantContext?.key === context.key && !state.summary) {
         state.summary = response;
-        refreshAnswer();
+        if (!state.pending) refreshAnswer();
       }
     }).catch(() => {});
   }
@@ -600,7 +601,7 @@ async function launch(path, body, message, kind = 'report') {
   state.generating = true;
   syncBusy();
   if (kind !== 'diagnostics') {
-    if (state.asking) stopWaiting();
+    if (state.pending) stopWaiting();
     mappingRequest?.abort();
   }
   const initiating = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
@@ -720,7 +721,7 @@ async function importCsv(form) {
   form.querySelector('[data-file-warning]').hidden = true;
   state.generating = true;
   syncBusy();
-  if (state.asking) stopWaiting();
+  if (state.pending) stopWaiting();
   mappingRequest?.abort();
   notice('Проверяем историю из CSV.');
   try {
@@ -775,76 +776,97 @@ async function diagnostics() {
 function stopWaiting(message = '') {
   explanationRequest?.abort();
   explanationRequest = null;
-  state.asking = false;
+  if (message && state.pending?.question && !state.question) {
+    state.question = state.pending.question;
+    const field = assistant.querySelector('#question');
+    if (field) field.value = state.question;
+  }
+  state.pending = null;
   state.assistantMessage = message;
-  const button = assistant.querySelector('#explain-form button[type="submit"]');
-  if (button) button.disabled = false;
-  refreshAnswer();
+  refreshAnswer(message ? 'cancelled' : '');
 }
 
 function newDialogue() {
-  stopWaiting();
   state.turns = [];
   state.dialogId = null;
   state.answer = null;
   state.question = '';
+  stopWaiting();
   const field = assistant.querySelector('#question');
   if (field) {
     field.value = '';
     field.focus({ preventScroll: true });
   }
-  refreshAnswer();
+  const body = assistant.querySelector('#assistant');
+  if (body) body.scrollTop = 0;
 }
 
-function refreshAnswer() {
+function refreshAnswer(phase = '') {
   const host = assistant.querySelector('#answer');
   if (host) {
+    const body = host.parentElement;
+    const focused = document.activeElement;
     const details = [...host.querySelectorAll('details')].map((item) => [item.querySelector('summary').textContent, item.open]);
+    const returnFocus = host.contains(focused) || phase === 'sent' && focused?.closest('.question-list');
     host.innerHTML = assistantConversation(state);
     for (const item of host.querySelectorAll('details')) {
       item.open = details.some(([label, open]) => open && label === item.querySelector('summary').textContent);
     }
+    if (returnFocus) body.focus({ preventScroll: true });
+    const current = phase === 'cancelled' ? host.querySelector('.assistant-notice') : host.querySelector('.assistant-exchange');
+    if (phase && current && assistant.open) {
+      const top = current.getBoundingClientRect().top - body.getBoundingClientRect().top;
+      if (top < 0 || top > 88) body.scrollTop += top - 12;
+      current.dataset.enter = phase;
+    }
+  }
+  for (const control of assistant.querySelectorAll('#explain-form button[type="submit"], [data-action="prepare-summary"]')) {
+    if (state.pending && control === document.activeElement) host?.parentElement.focus({ preventScroll: true });
+    control.disabled = Boolean(state.pending);
   }
   refreshAssistant();
 }
 
 async function ask(form, summary = false) {
   const context = state.assistantContext;
-  if (!context || state.generating) return;
+  if (!context || state.generating || state.pending) return;
   const values = new FormData(form);
   const question = summary ? '' : String(values.get('question') || '').trim();
   if (!summary && !question) return;
   state.allowExternal = values.has('allowExternal');
-  state.question = '';
-  if (!summary) form.elements.question.value = '';
+  if (!summary) {
+    state.question = '';
+    form.elements.question.value = '';
+  }
   state.assistantMessage = '';
-  explanationRequest?.abort();
   const controller = new AbortController();
   explanationRequest = controller;
-  state.asking = true;
-  form.querySelector('button[type="submit"]').disabled = true;
-  refreshAnswer();
+  state.pending = { question, summary };
+  refreshAnswer('sent');
+  let answer;
   try {
     const { key, title, subtitle, reportLabel, ...scope } = context;
-    const answer = await api('/api/explain', { body: { ...scope, question, summary,
+    const response = await api('/api/explain', { body: { ...scope, question, summary,
       dialogId: summary ? null : state.dialogId, allowExternal: state.allowExternal }, signal: controller.signal });
-    if (controller.signal.aborted || state.assistantContext?.key !== key || answer.workspaceId !== scope.workspaceId
-        || answer.analysisId !== scope.analysisId || answer.page !== scope.page) return;
-    state.answer = answer;
-    if (summary) {
-      state.summary = answer;
-    } else {
-      state.dialogId = answer.dialogId;
-      state.turns = [...state.turns, { question, answer }].slice(-5);
-    }
+    if (controller.signal.aborted || state.assistantContext?.key !== key || response.workspaceId !== scope.workspaceId
+        || response.analysisId !== scope.analysisId || response.page !== scope.page) return;
+    answer = response;
   } catch (error) {
-    if (!controller.signal.aborted) state.answer = { error: error.message };
+    if (!controller.signal.aborted) answer = { error: error.message };
   } finally {
     if (!controller.signal.aborted && explanationRequest === controller) {
-      state.asking = false;
+      if (answer) {
+        state.answer = answer;
+        if (summary) {
+          if (!answer.error) state.summary = answer;
+        } else {
+          if (!answer.error) state.dialogId = answer.dialogId;
+          state.turns = [...state.turns, { question, answer }].slice(-5);
+        }
+      }
+      state.pending = null;
       explanationRequest = null;
-      assistant.querySelector('#explain-form button[type="submit"]')?.removeAttribute('disabled');
-      refreshAnswer();
+      refreshAnswer(answer ? 'reply' : '');
     }
   }
 }
@@ -1199,6 +1221,7 @@ function action(element) {
     refreshInteraction();
   }
   if (kind === 'question') {
+    if (state.pending) return;
     const form = document.querySelector('#explain-form');
     form.elements.question.value = key;
     form.requestSubmit();
@@ -1441,7 +1464,7 @@ new MutationObserver(() => {
 }).observe(assistant, { attributeFilter: ['open'] });
 
 assistant.addEventListener('close', () => {
-  if (!assistant.open && !dock.minimized() && state.asking) stopWaiting();
+  if (!assistant.open && !dock.minimized() && state.pending) stopWaiting();
 });
 drawer.addEventListener('close', () => {
   if (!drawer.open) delete drawer.dataset.adjacent;

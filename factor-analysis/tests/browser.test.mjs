@@ -881,8 +881,26 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     await method.getByRole('link', { name: 'Качество CSV', exact: true }).waitFor();
     await openAI.click();
     assert.equal(await assistant.locator('#answer').textContent(), '');
-    await assistant.getByRole('button', { name: 'Какие факторы главные?' }).click();
+    let releaseReply;
+    const replyGate = new Promise(resolve => { releaseReply = resolve; });
+    await page.route('**/api/explain', async (route) => {
+      await replyGate;
+      await route.continue();
+    }, { times: 1 });
+    const exchange = assistant.locator('.assistant-exchange');
+    try {
+      await assistant.getByRole('button', { name: 'Какие факторы главные?' }).click();
+      await exchange.getByText('Готовлю ответ…', { exact: true }).waitFor();
+      assert.equal(await exchange.locator('.user-question p').textContent(), 'Какие факторы главные?');
+      assert.equal(await exchange.locator('.assistant-reply').count(), 0);
+      assert.equal(await exchange.locator('.assistant-pending').evaluate(element =>
+        element.getAnimations({ subtree: true }).some(animation => animation.playState === 'running')), true);
+    } finally {
+      releaseReply();
+    }
     await assistant.getByText('Показаны проверенные факты расчёта.', { exact: true }).waitFor();
+    assert.equal(await exchange.getByRole('article', { name: 'Ответ «Спектра»' }).getByText('Спектр AI').count(), 1);
+    assert.equal(await exchange.getAttribute('data-enter'), 'reply');
     await assistant.locator('#question').fill('А без них?');
     await assistant.getByRole('button', { name: 'Объяснить', exact: true }).click();
     await assistant.locator('#answer').getByText(/арифметика существующего разложения/).waitFor();
@@ -907,9 +925,11 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
       await route.fulfill({ json: { analysisId: report.analysisId, facts: [{ text: 'Устаревший ответ' }], mode: 'facts' } }).catch(() => {});
     });
     await assistant.getByRole('button', { name: 'Какие факторы главные?' }).click();
-    await assistant.getByText('Ожидаем ответ по текущему расчёту…', { exact: true }).waitFor();
+    await assistant.getByText('Готовлю ответ…', { exact: true }).waitFor();
     await assistant.getByRole('button', { name: 'Отменить ожидание', exact: true }).click();
     await assistant.getByText('Ожидание отменено.', { exact: true }).waitFor();
+    assert.equal(await assistant.locator('#question').inputValue(), 'Какие факторы главные?');
+    assert.equal(await assistant.locator('.assistant-pending').count(), 0);
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'К обзору', exact: true }).click();
     await edit.click();

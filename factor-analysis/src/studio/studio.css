@@ -235,10 +235,10 @@ p.note + p.note { margin-top: 6px; }
 .toolbar, .form-actions, .data-actions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 9px; }
 .form-actions { margin-top: var(--s3); align-items: center; }
 .field { display: grid; min-width: 0; gap: 6px; color: var(--muted-strong); font-size: 13px; font-weight: 580; }
-.field input, .field select, .ask-input input { min-width: 0; width: 100%; min-height: var(--control-height); padding: 8px var(--s3); background: var(--surface); color: var(--ink); border: 1px solid var(--control-line); border-radius: var(--control); font-size: var(--type-body); font-weight: 500; }
+.field input, .field select { min-width: 0; width: 100%; min-height: var(--control-height); padding: 8px var(--s3); background: var(--surface); color: var(--ink); border: 1px solid var(--control-line); border-radius: var(--control); font-size: var(--type-body); font-weight: 500; }
 .field input:hover, .field select:hover, .file-picker:hover { border-color: var(--accent-line); }
 .field select { padding-right: 24px; }
-.field input::placeholder, .ask-input input::placeholder { color: var(--muted-strong); font-weight: 400; }
+.field input::placeholder { color: var(--muted-strong); font-weight: 400; }
 .field input[type="date"] { min-width: 126px; }
 .toolbar .field { width: min(100%, 210px); }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr)); gap: 11px; margin: 11px 0; }
@@ -415,45 +415,6 @@ p.note + p.note { margin-top: 6px; }
 .contribution-row.negative i { background: var(--chart-negative); }
 .bar-chart .contribution-row { min-height: 39px; }
 .bar-chart .contribution-value { white-space: normal; overflow-wrap: anywhere; }
-
-.assistant-status { display: inline-flex; align-items: center; gap: 6px; color: var(--muted-strong); font-size: 12px; font-weight: 500; }
-.assistant-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--chart-neutral); }
-.assistant-status.ready i { background: var(--accent); }
-.assistant-context { padding: 12px 15px; border-radius: var(--control); background: var(--report-tint); overflow-wrap: anywhere; }
-.assistant-context p { font-weight: 650; }
-.assistant-context > span { display: block; margin-top: 2px; color: var(--muted-strong); font-size: 12px; }
-.question-list { display: grid; gap: 2px; margin: 13px 0; }
-.question-list button {
-  display: flex; justify-content: space-between; align-items: center; gap: 7px; min-height: 40px;
-  padding: 6px 10px; border: 0; border-radius: var(--control); background: none; color: var(--accent-dark);
-  text-align: left; font-size: 13px; font-weight: 560; transition: background-color var(--fast) ease;
-}
-.question-list button .icon { width: 14px; height: 14px; transition: transform var(--fast) var(--ease-ui); }
-.question-list button:hover { background: var(--accent-soft); }
-.question-list button:hover .icon { transform: translateX(2px); }
-.assistant-composer { padding: 14px 20px max(14px, env(safe-area-inset-bottom)); border-top: 1px solid var(--rule); background: var(--surface); }
-.ask-form { display: grid; gap: var(--s2); }
-.ask-input { display: flex; position: relative; min-width: 0; }
-.ask-input input { min-height: 48px; padding-right: 56px; }
-.ask-input > .button { position: absolute; right: 4px; top: 4px; min-height: 40px; height: 40px; width: 42px; padding: 0; }
-#answer:not(:empty) { margin-top: 14px; }
-.assistant-actions, .fact-links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-.assistant-actions { margin-top: 6px; }
-.assistant-actions button { min-height: 34px; font-size: 12px; text-align: start; }
-.assistant-history { border-top: 1px solid var(--rule); margin-top: 12px; padding-top: 8px; }
-.assistant-history summary { color: var(--muted-strong); font-size: 12px; cursor: pointer; }
-.assistant-turn { margin-top: 11px; }
-.user-question { font-size: 14px; font-weight: 650; margin: 0 0 8px; overflow-wrap: anywhere; }
-.assistant-response { animation: lift-in var(--enter) var(--ease-ui) both; }
-.fact-links .source { text-align: start; overflow-wrap: anywhere; }
-.assistant-limits { margin-top: 9px; }
-.assistant-limits summary { color: var(--muted-strong); font-size: 12px; cursor: pointer; }
-.assistant-limits p { margin-top: 5px; }
-.explanation-section h3 { margin: 12px 0 3px; font-size: 14px; }
-.facts { display: grid; gap: 4px; padding: 0; margin: 0; list-style: none; }
-.facts li { padding: 8px 0; border-bottom: 1px solid var(--rule); font-size: 13px; }
-.facts p { margin: 0 0 4px; overflow-wrap: anywhere; }
-.facts .source, .checks-note { font-size: 12px; }
 
 .tabs { display: flex; flex-wrap: wrap; gap: 0 20px; border-bottom: 1px solid var(--rule); }
 .tabs button {
@@ -813,11 +774,8 @@ dialog::backdrop { background: var(--glass-veil); animation: veil-in var(--enter
   #factor-drawer, #assistant-drawer { border-radius: 0; }
   .drawer-head, .drawer-footer { padding: 10px 14px; }
   .drawer-body, .settings-fields { padding: 13px 14px; }
-  .assistant-composer { padding-inline: 14px; }
   .button.small, .icon-button { min-height: 44px; }
-  .assistant-actions button { min-height: 40px; }
   .icon-button { width: 44px; }
-  .ask-input > .button { min-height: 40px; }
 }
 
 @media (max-width: 360px) {
