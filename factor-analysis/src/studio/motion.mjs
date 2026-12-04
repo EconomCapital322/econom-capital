@@ -2,6 +2,7 @@ const root = document.documentElement;
 const animations = new WeakMap();
 const trajectories = new WeakMap();
 const closing = new WeakMap();
+const panelOrigins = new WeakMap();
 
 export const motionAllowed = () => root.dataset.motion !== 'reduced' && !document.hidden;
 
@@ -10,7 +11,7 @@ const easing = motionTokens.getPropertyValue('--ease-ui');
 const exitEasing = motionTokens.getPropertyValue('--ease-exit');
 export const motionDuration = (name) => Number.parseFloat(motionTokens.getPropertyValue(name));
 const settings = {
-  indicator: { tempo: '--motion-navigation', damping: .78, frequency: 10.4 },
+  indicator: { tempo: '--motion-navigation', damping: .86, frequency: 10.4 },
   panel: { tempo: '--motion-pane', damping: .9, frequency: 9.2 },
   content: { tempo: '--motion-tab', damping: .96, frequency: 9.6 },
 };
@@ -138,10 +139,26 @@ function panelPose(dialog) {
   return { x: matrix.e, y: matrix.f, sx: matrix.a, sy: matrix.d, opacity: Number(opacity) };
 }
 
+function setPanelOrigin(dialog, source) {
+  if (!dialog.matches('#command-palette, #settings-dialog')) return;
+  const anchor = source?.getBoundingClientRect?.() ?? source;
+  if (!anchor?.width || !anchor.height) return;
+  const frame = dialog.getBoundingClientRect();
+  const anchorX = anchor.left + anchor.width / 2 - frame.left;
+  const anchorY = anchor.top + anchor.height / 2 - frame.top;
+  const originX = Math.max(12, Math.min(88, 100 * anchorX / frame.width));
+  const originY = Math.max(12, Math.min(88, 100 * anchorY / frame.height));
+  dialog.style.transformOrigin = `${originX}% ${originY}%`;
+  panelOrigins.set(dialog, {
+    x: Math.max(-14, Math.min(14, (anchorX - frame.width / 2) * .06)),
+    y: Math.max(-14, Math.min(14, (anchorY - frame.height / 2) * .09)),
+  });
+}
+
 function panelOffset(dialog) {
   if (dialog.dataset.presentation === 'docked') return { x: 0, y: 0, sx: 1, sy: 1, opacity: .94 };
   const side = dialog.matches('#factor-drawer, #assistant-drawer, #inspector[data-kind="deal"]');
-  if (!side) return { x: 0, y: 10, sx: .984, sy: .984, opacity: .6 };
+  if (!side) return { ...(panelOrigins.get(dialog) ?? { x: 0, y: 8 }), sx: .98, sy: .98, opacity: .65 };
   const fullScreen = dialog.offsetWidth >= innerWidth - 1;
   return { x: fullScreen ? 0 : 24, y: fullScreen ? 10 : 0, sx: 1, sy: 1, opacity: fullScreen ? 1 : .94 };
 }
@@ -180,7 +197,10 @@ export function openPanel(dialog, source, { modal = true } = {}) {
   if (modal && source?.focus && source !== document.activeElement) source.focus({ preventScroll: true });
   if (modal) dialog.showModal();
   else dialog.show();
-  if (motionAllowed()) movePanel(dialog, panelOffset(dialog), restingPanel, { velocity: {} });
+  if (motionAllowed()) {
+    setPanelOrigin(dialog, source);
+    movePanel(dialog, panelOffset(dialog), restingPanel, { velocity: {} });
+  }
 }
 
 export function requestClose(dialog, value) {
@@ -237,6 +257,8 @@ export function installPanels() {
       if (dialog.open) return;
       animations.get(dialog)?.cancel();
       closing.delete(dialog);
+      panelOrigins.delete(dialog);
+      dialog.style.removeProperty('transform-origin');
       delete dialog.dataset.closing;
     });
   }

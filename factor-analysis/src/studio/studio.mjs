@@ -11,6 +11,7 @@ import { analysisChart, analysisPage, analysisTab, assistantConversation, assist
 const main = document.querySelector('#content');
 const studioScreen = document.querySelector('#studio-screen');
 const curveScreen = document.querySelector('#curve-screen');
+const navigation = document.querySelector('.navigation-shell');
 const activity = document.querySelector('#activity');
 const inspector = document.querySelector('#inspector');
 const drawer = document.querySelector('#factor-drawer');
@@ -207,7 +208,7 @@ function render({ navigating = false } = {}) {
   curveScreen.hidden = !curvesActive;
   studioScreen.hidden = curvesActive;
   if (curvesActive || curvesWereActive) renderCurves(curvesActive);
-  syncIndicators(document.querySelector('.navigation-shell'));
+  syncIndicators(navigation);
   if (curvesActive) { syncDockContext(); return; }
   const previousIndicators = navigating ? new Map() : captureIndicators(studioScreen);
   const previousCharts = !navigating && motionAllowed() ? captureCharts(studioScreen) : null;
@@ -1477,10 +1478,15 @@ inspector.addEventListener('close', () => {
 });
 
 function fitIndicators() { syncIndicators(document, new Map(), false); }
-new ResizeObserver(() => syncIndicators(document.querySelector('.navigation-shell'), new Map(), false))
-  .observe(document.querySelector('.workspace-nav'));
+new ResizeObserver(() => syncIndicators(navigation, new Map(), false)).observe(navigation.querySelector('.workspace-nav'));
 window.addEventListener('resize', fitIndicators, { passive: true });
 document.fonts.ready.then(fitIndicators);
+
+function syncScrollEdge() {
+  root.toggleAttribute('data-scroll-edge', window.scrollY > 8);
+}
+window.addEventListener('scroll', syncScrollEdge, { passive: true });
+syncScrollEdge();
 
 window.addEventListener('hashchange', () => {
   if (location.hash !== '#content') showLocation();

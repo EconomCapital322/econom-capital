@@ -77,6 +77,18 @@ async function noOverflow(page, viewports) {
       assert.ok(brand && navigation, `missing mobile navigation at ${width}`);
       assert.ok(brand.x + brand.width <= navigation.x || brand.y + brand.height <= navigation.y,
         `overlapping navigation at ${width}`);
+      if (width <= 600) {
+        assert.ok(navigation.y >= height - 90 && navigation.y + navigation.height <= height,
+          `navigation fits above the bottom edge at ${width}`);
+        const reachable = await page.locator('.workspace-nav').evaluate(bar => {
+          if (document.querySelector('dialog:modal, [role="dialog"][aria-modal="true"]')) return true;
+          return [...bar.querySelectorAll('a')].every(link => {
+            const rect = link.getBoundingClientRect();
+            return rect.height >= 44 && link.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+          });
+        });
+        assert.ok(reachable, `all five sections are reachable at ${width}`);
+      }
     }
   }
 }
@@ -183,6 +195,7 @@ test('workspace keeps report context and adapts panels to motion and display pre
       return window.scrollY;
     });
     assert.ok(position > 0);
+    await page.waitForFunction(() => document.documentElement.hasAttribute('data-scroll-edge'));
     const navigation = page.getByRole('navigation', { name: 'Разделы' });
     const scenarioLink = navigation.getByRole('link', { name: 'Сценарии', exact: true });
     const bounds = await scenarioLink.boundingBox();
@@ -432,14 +445,14 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     assert.equal(await assistant.isVisible(), false);
     assert.equal(await page.locator('#analysis-tabs').count(), 0);
     assert.ok(await page.locator('#bridge-chart').evaluate((chart) => chart.getBoundingClientRect().top < innerHeight));
-    const actualPeriod = await applied.textContent();
+    const actualScope = await applied.locator('li').allTextContents();
     await edit.click();
     await settings.getByRole('button', { name: 'Расчётный анализ', exact: true }).waitFor();
     await settings.locator('#from').selectOption({ index: 0 });
     await page.keyboard.press('Escape');
     await settings.waitFor({ state: 'hidden' });
     assert.equal(await settings.isVisible(), false);
-    assert.equal(await applied.textContent(), actualPeriod);
+    assert.deepEqual(await applied.locator('li').allTextContents(), actualScope);
     const cash = page.locator('#bridge-chart [data-key="factor:cash_effect"]:visible');
     await cash.focus();
     await page.keyboard.press('Enter');
@@ -605,7 +618,7 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     assert.equal(await trend.getByLabel('Конец').inputValue(), lastAnalysisDay);
     await trend.getByRole('button', { name: 'К параметрам расчёта' }).click();
     assert.equal(await settings.locator('#from').inputValue(), firstAnalysisDay);
-    assert.equal(await applied.textContent(), actualPeriod);
+    assert.deepEqual(await applied.locator('li').allTextContents(), [...actualScope, 'Расчётный анализ']);
     await page.keyboard.press('Escape');
     await settings.waitFor({ state: 'hidden' });
     if (engine === 'chromium') {
@@ -769,17 +782,18 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     await page.getByRole('button', { name: 'Рассчитать вклады' }).click();
     await page.getByRole('heading', { name: 'ΔPV · Увеличение наклона кривой' }).waitFor();
     const periodBeforeModeSwitch = await applied.locator('li').first().textContent();
+    const reportModes = page.getByRole('group', { name: 'Сменить режим отчёта', exact: true });
     await page.getByRole('button', { name: 'ML-анализ', exact: true }).click();
-    await applied.getByText('Анализ зависимостей (ML)', { exact: true }).waitFor();
+    await reportModes.getByRole('button', { name: 'ML-анализ', exact: true, pressed: true }).waitFor();
     assert.equal(await applied.locator('li').first().textContent(), periodBeforeModeSwitch);
     await page.getByRole('button', { name: 'Расчётный', exact: true }).click();
-    await applied.getByText('Расчётный анализ', { exact: true }).waitFor();
+    await reportModes.getByRole('button', { name: 'Расчётный', exact: true, pressed: true }).waitFor();
     await edit.click();
     await settings.getByRole('button', { name: 'Анализ зависимостей (ML)', exact: true }).click();
     await settings.getByLabel('Показатель').selectOption('npv');
-    assert.match(await applied.textContent(), /Расчётный анализ/);
+    assert.equal(await reportModes.getByRole('button', { name: 'Расчётный', exact: true }).getAttribute('aria-pressed'), 'true');
     await settings.getByRole('button', { name: 'Рассчитать вклады' }).click();
-    await applied.getByText('Анализ зависимостей (ML)', { exact: true }).waitFor();
+    await reportModes.getByRole('button', { name: 'ML-анализ', exact: true, pressed: true }).waitFor();
     await openResearch.click();
     await page.getByRole('button', { name: 'Качество', exact: true }).click();
     await page.getByRole('heading', { name: 'Проверка качества модели' }).waitFor();

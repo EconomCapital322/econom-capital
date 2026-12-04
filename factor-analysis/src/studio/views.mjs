@@ -224,14 +224,15 @@ export function analysisChart(state) {
 
 const modeLabels = { valuation: 'Расчётный анализ', ml: 'Анализ зависимостей (ML)' };
 
-function reportScope(work) {
+function reportScope(work, showMode) {
   const r = work.report;
   const curves = [...new Set(work.periods?.filter((item) => item.date === r.before || item.date === r.after)
     .map((item) => curveSources[item.curveSource] ?? 'Сохранённые кривые') ?? [])];
   const source = work.periods ? [portfolioSources[work.portfolioSource] ?? 'Загруженные сделки', ...curves].join(' · ')
     : work.filename ?? 'Загруженный CSV';
   return `<ul class="report-scope" aria-label="Применённые параметры">
-    <li>${day(r.before)} — ${day(r.after)}</li><li title="${esc(source)}">${esc(source)}</li><li>${modeLabels[r.mode] ?? modeLabels.ml}</li>
+    <li>${day(r.before)} — ${day(r.after)}</li><li title="${esc(source)}">${esc(source)}</li>
+    ${showMode ? `<li>${modeLabels[r.mode] ?? modeLabels.ml}</li>` : ''}
     ${r.aggregationDetail ? `<li>${esc(r.aggregationDetail.label)}</li>` : ''}
   </ul>`;
 }
@@ -380,9 +381,10 @@ export function analysisPage(state) {
   const r = work.report;
   const unit = unitOf(work);
   const difference = resultDifference(r, changeUnitOf(work));
-  const settings = `<button class="button small" type="button" data-action="edit-parameters">${icon('sliders')}Изменить параметры</button>`;
+  const settings = `<button class="button small" type="button" data-action="edit-parameters" aria-label="Изменить параметры">
+    ${icon('sliders')}<span class="parameter-label">Изменить параметры</span><span class="parameter-label-short">Параметры</span></button>`;
   const ask = assistantButton;
-  const scope = reportScope(work);
+  const scope = reportScope(work, research || !work.periods);
   if (research) {
     const menu = Object.entries(reportTabs(work)).map(([key, label]) =>
       `<button type="button" data-action="tab" data-key="${key}" aria-pressed="${tab === key}">${label}</button>`).join('');
@@ -404,21 +406,23 @@ export function analysisPage(state) {
     ? 100 * r.change / r.start : null;
   const modes = work.periods ? segments('change-mode', r.mode, [['valuation', 'Расчётный'], ['ml', 'ML-анализ']], 'Сменить режим отчёта', state.generating) : '';
   return `<div class="report-layout">
-    <header class="report-header overview-header"><h1>${esc(metricName(work))}</h1>
-      <div class="data-actions overview-tools">${modes}${settings}</div>${scope}</header>
-    <section class="report-summary" aria-label="Итог сравнения">
-      <div class="report-totals">
-        <div class="report-hero"><span>Изменение за период</span><strong class="hero-value ${tone(r.change)}" title="${delta(r.change, changeUnitOf(work))}">${numberMarkup(numberKey + ':change', r.change, changeUnitOf(work), 'headline')}</strong>
-          ${relative === null ? '' : `<span class="relative-change">${delta(relative, '%')} к началу периода</span>`}</div>
-        <dl class="period-figures">
-          <div><dt>На начало периода</dt><dd title="${fmt(r.start, unit)}">${numberMarkup(numberKey + ':start', r.start, unit)}</dd></div>
-          <div class="period-end"><dt>На конец периода</dt><dd title="${fmt(r.end, unit)}">${icon('arrow')}${numberMarkup(numberKey + ':end', r.end, unit)}</dd></div>
-        </dl>
-      </div>
-      <div class="result-check" role="group" aria-label="Проверка результата">${statusBadge(r.status)}
-        <span class="difference" title="${difference.hint}"><span>${difference.label}</span><strong>${gapMarkup(difference.gap)}</strong></span></div>
-    </section>
-    <div class="report-sheet">
+    <header class="report-header overview-header">
+      <div><h1>${esc(metricName(work))}</h1>${scope}</div>
+      <div class="data-actions overview-tools">${modes}${settings}</div>
+    </header>
+    <div class="report-sheet overview-sheet">
+      <section class="report-summary" aria-label="Итог сравнения">
+        <div class="report-totals">
+          <div class="report-hero"><span>Изменение за период</span><strong class="hero-value ${tone(r.change)}" title="${delta(r.change, changeUnitOf(work))}">${numberMarkup(numberKey + ':change', r.change, changeUnitOf(work), 'headline')}</strong>
+            ${relative === null ? '' : `<span class="relative-change">${delta(relative, '%')} к началу периода</span>`}</div>
+          <dl class="period-figures">
+            <div><dt>На начало периода</dt><dd title="${fmt(r.start, unit)}">${numberMarkup(numberKey + ':start', r.start, unit)}</dd></div>
+            <div class="period-end"><dt>На конец периода</dt><dd title="${fmt(r.end, unit)}">${icon('arrow')}${numberMarkup(numberKey + ':end', r.end, unit)}</dd></div>
+          </dl>
+        </div>
+        <div class="result-check" role="group" aria-label="Проверка результата">${statusBadge(r.status)}
+          <span class="difference" title="${difference.hint}"><span>${difference.label}</span><strong>${gapMarkup(difference.gap)}</strong></span></div>
+      </section>
       <section class="attribution" id="waterfall">
         <header class="chart-head"><h2>Вклады факторов</h2>
           <div class="chart-tools">

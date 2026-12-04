@@ -237,7 +237,6 @@
 
 .date-calendar, .run-history__panel, .parameters-modal .modal-content, .curve-chart__tooltip, .parameter-help__content {
   border: 1px solid var(--glass-edge);
-  background-image: var(--embedded-reflection, var(--glass-reflection));
   box-shadow: inset 0 1px 0 var(--glass-rim), var(--glass-shadow);
 }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {

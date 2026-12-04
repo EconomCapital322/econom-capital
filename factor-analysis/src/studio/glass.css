@@ -11,6 +11,7 @@ body {
 .overview-tools { justify-content: flex-end; }
 .overview-tools .segmented { flex-wrap: nowrap; }
 .overview-tools .segmented button { white-space: nowrap; }
+.parameter-label-short { display: none; }
 
 @container report (width >= 968px) {
   .attribution:has(.driver-overview) {
@@ -72,19 +73,24 @@ body {
 [data-glass="dense"] { --glass-fill: var(--glass-dense); }
 :where([data-glass]) {
   background-color: var(--surface);
-  background-image: var(--glass-reflection);
   border: 1px solid var(--glass-edge);
   box-shadow: inset 0 1px 0 var(--glass-rim), var(--glass-shadow);
 }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  :root:not([data-transparency="reduced"]) :is(.navigation-shell, dialog[data-glass]:modal:not(#assistant-drawer)) {
+  :root:not([data-transparency="reduced"]) dialog[data-glass]:modal {
     background-color: var(--glass-fill);
     -webkit-backdrop-filter: var(--glass-filter);
     backdrop-filter: var(--glass-filter);
   }
+  @media (min-width: 601px) {
+    :root:not([data-transparency="reduced"]) .navigation-shell {
+      background-color: var(--glass-fill);
+      -webkit-backdrop-filter: var(--glass-filter);
+      backdrop-filter: var(--glass-filter);
+    }
+  }
 }
-:root[data-transparency="reduced"] [data-glass] { background-color: var(--surface); background-image: none; }
-:root[data-transparency="reduced"] { --embedded-frost: none; --embedded-glass: var(--surface); --embedded-reflection: none; }
+:root[data-transparency="reduced"] { --embedded-frost: none; --embedded-glass: var(--surface); }
 
 .navigation-shell {
   position: sticky;
@@ -98,9 +104,10 @@ body {
   min-height: var(--chrome-height);
   min-width: 0;
   margin: var(--chrome-offset) auto 0;
-  padding: var(--s2) var(--s4);
+  padding: 5px var(--s4);
   border-radius: var(--glass-radius);
 }
+:root[data-scroll-edge] .navigation-shell { --glass-fill: var(--glass-dense); }
 .brand {
   flex: none;
   min-height: var(--control-height);
@@ -118,7 +125,6 @@ body {
   height: 32px;
   padding-inline-start: var(--s2);
   margin-inline-start: var(--s1);
-  border-inline-start: 1px solid var(--rule);
   object-fit: contain;
 }
 .workspace-nav, .motion-track { position: relative; isolation: isolate; overflow: clip; overflow-clip-margin: 3px; }
@@ -137,7 +143,8 @@ body {
 .workspace-nav a:focus-visible { outline-offset: -2px; }
 .workspace-nav .icon { width: 16px; height: 16px; }
 .rail-footer { display: flex; align-items: center; gap: var(--s1); }
-.rail-action { width: var(--control-height); padding: var(--s2); border-radius: var(--control); }
+.rail-controls { display: flex; align-items: center; gap: 1px; padding: 2px; border-radius: var(--pill); background: var(--surface-subtle); }
+.rail-action { width: var(--control-height); padding: var(--s2); border-radius: var(--pill); }
 .rail-action[data-action="open-global-assistant"] { color: var(--accent-dark); }
 .rail-action[aria-expanded="true"] { background: var(--accent-soft); }
 .selection-pill {
@@ -146,17 +153,8 @@ body {
   border: 1px solid var(--accent-line); background: var(--accent-soft);
   box-shadow: inset 0 1px 0 var(--glass-rim);
 }
-.workspace-nav > .selection-pill {
-  background-image: linear-gradient(135deg, var(--glass-light), transparent 55%);
-}
-:root[data-transparency="reduced"] .workspace-nav > .selection-pill { background-image: none; }
 [data-indicator-ready] > .selection-pill { visibility: visible; }
 
-.button.primary {
-  position: relative;
-  isolation: isolate;
-  background-image: linear-gradient(155deg, #fff2, transparent 70%);
-}
 .button:active:not(:disabled), .icon-button:active { transform: translateY(1px) scale(var(--press-size)); }
 .segmented button:active:not(:disabled) { background: var(--accent-soft); }
 .button.assistant-button { position: relative; isolation: isolate; border-color: var(--glass-edge); }
@@ -227,7 +225,6 @@ body {
 .motion-number { position: relative; display: inline-block; max-width: 100%; }
 
 dialog[data-glass] {
-  background-image: var(--glass-reflection);
   border-color: var(--glass-edge);
   box-shadow: inset 0 1px 0 var(--glass-rim), var(--glass-modal-shadow);
 }
@@ -624,7 +621,7 @@ dialog[data-closing]::backdrop { opacity: 0; transition: opacity var(--motion-ex
     transition: right var(--motion-dock) var(--ease-exit), background-color var(--enter) ease, border-color var(--enter) ease;
   }
 }
-:root[data-interactive] :is(.navigation-shell, .report-summary, .report-sheet, .research-sheet, dialog[data-glass], #assistant-drawer, .scenario-layout, .portfolio-layout, .holdings, .data-import),
+:root[data-interactive] :is(.navigation-shell, .workspace-nav, .rail-controls, .report-sheet, .research-sheet, dialog[data-glass], #assistant-drawer, .scenario-layout, .portfolio-layout, .holdings, .data-import),
 :root[data-interactive] #assistant-drawer :is(.assistant-mark, .assistant-context, .assistant-composer, .assistant-pending, .assistant-reply, .user-question) {
   transition: background-color var(--enter) ease, border-color var(--enter) ease;
 }
@@ -638,15 +635,11 @@ dialog[data-closing]::backdrop { opacity: 0; transition: opacity var(--motion-ex
   .rail-action { width: 36px; }
 }
 @media (max-width: 1050px) {
-  :root { --chrome-offset: 0px; --dock-top: 114px; }
+  :root { --chrome-offset: 8px; --dock-top: 124px; }
   .navigation-shell {
     grid-template-columns: minmax(0, 1fr) max-content;
-    width: 100%;
-    margin: 0;
-    padding: var(--s2) var(--gutter);
-    gap: var(--s2);
-    border-width: 0 0 1px;
-    border-radius: 0;
+    padding: var(--s2) var(--s4);
+    gap: var(--s1) var(--s3);
   }
   .workspace-nav {
     display: grid;
@@ -661,23 +654,66 @@ dialog[data-closing]::backdrop { opacity: 0; transition: opacity var(--motion-ex
   main { padding-top: var(--s5); }
 }
 @media (max-width: 600px) {
-  :root { --gutter: 14px; }
+  :root {
+    --gutter: 14px;
+    --dock-top: calc(60px + env(safe-area-inset-top));
+    --tab-bar-height: 58px;
+    --tab-bar-offset: max(10px, env(safe-area-inset-bottom));
+  }
+  html { scroll-padding-bottom: calc(var(--tab-bar-height) + var(--tab-bar-offset) + var(--s2)); }
+  main { padding-block: 18px calc(var(--tab-bar-height) + var(--tab-bar-offset) + var(--s5)); }
+  .navigation-shell {
+    top: 0; width: 100%; min-height: var(--dock-top); margin: 0;
+    padding: calc(5px + env(safe-area-inset-top)) var(--gutter) 5px;
+    border: 0; border-bottom: 1px solid transparent; border-radius: 0;
+    background-color: var(--canvas); box-shadow: none;
+  }
+  :root[data-scroll-edge] .navigation-shell { border-bottom-color: var(--rule); }
+  .workspace-nav {
+    position: fixed; inset: auto var(--gutter) var(--tab-bar-offset);
+    min-height: var(--tab-bar-height); padding: 4px; gap: 2px; border: 1px solid var(--glass-edge); border-radius: 21px;
+    background-color: var(--surface); box-shadow: inset 0 1px 0 var(--glass-rim), var(--glass-shadow);
+  }
+  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    :root:not([data-transparency="reduced"]) .workspace-nav {
+      background-color: var(--glass-dense);
+      -webkit-backdrop-filter: var(--glass-filter);
+      backdrop-filter: var(--glass-filter);
+    }
+  }
+  #assistant-restore { bottom: calc(var(--tab-bar-height) + var(--tab-bar-offset) + var(--s2)); }
   .brand-title { font-size: clamp(17px, 4.9vw, 21px); }
   .brand-subtitle { font-size: 9px; }
-  .rail-action { width: 34px; min-height: 38px; }
+  .rail-controls { padding: 1px; }
+  .rail-action { width: clamp(34px, 10.2vw, 42px); min-height: 42px; }
   .rail-footer { gap: 2px; }
   .partner-mark { width: 28px; padding-inline-start: 5px; margin-inline-start: 2px; }
-  .workspace-nav a { font-size: 11px; flex-direction: column; gap: 2px; line-height: 1.2; min-height: var(--touch-height); }
-  .workspace-nav .icon { width: 15px; height: 15px; }
+  .workspace-nav > .selection-pill { border-radius: 16px; }
+  .workspace-nav a {
+    min-height: 48px; padding: var(--s1) 2px; border-radius: 16px;
+    font-size: clamp(10px, 2.8vw, 11px); flex-direction: column; gap: 2px; line-height: 1.2;
+  }
+  .workspace-nav .icon { width: 17px; height: 17px; }
   .overview-header { grid-template-columns: minmax(0, 1fr); }
   .overview-tools { grid-column: 1; }
-  .overview-tools .button { min-height: var(--touch-height); }
+  .overview-tools .button, .overview-tools .segmented { min-height: var(--touch-height); }
+  .overview-tools .parameter-label { display: none; }
+  .overview-tools .parameter-label-short { display: inline; }
   .report-totals { padding-top: 0; }
   .report-actions { margin-top: 0; }
   .scenario-buckets { padding: var(--s3) var(--s4); }
   .chart-tools .icon-button, .chart-tools > .button { min-height: 40px; }
   .chart-tools .icon-button { width: 40px; }
   .chart-head:has([data-motion-track="analysis-chart"]) { align-items: flex-start; flex-wrap: wrap; gap: var(--s2); }
+}
+@media (prefers-contrast: more) {
+  :root { --embedded-frost: none; --embedded-glass: var(--surface); }
+  :root :is(.navigation-shell, .workspace-nav, dialog[data-glass]:modal) {
+    background-color: var(--surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .workspace-nav > .selection-pill { border-color: var(--accent-focus); }
 }
 @media (max-width: 430px) {
   #assistant-drawer[data-presentation="modal"] {
@@ -715,7 +751,7 @@ dialog[data-closing]::backdrop { opacity: 0; transition: opacity var(--motion-ex
   --motion-dock: 0ms;
 }
 @media (forced-colors: active) {
-  [data-glass], .selection-pill { border-color: CanvasText; box-shadow: none; }
+  [data-glass], .workspace-nav, .selection-pill { border-color: CanvasText; box-shadow: none; }
   .selection-pill { background: Canvas; }
   .workspace-nav a[aria-current="page"] { outline: 1px solid Highlight; outline-offset: -1px; }
   .chart .bar-hit { stroke: transparent; }
