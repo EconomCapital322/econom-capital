@@ -1,4 +1,5 @@
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import date
 from io import StringIO
 import json
 import os
@@ -138,6 +139,32 @@ class ExplanationTest(unittest.TestCase):
             self.assertIn(match, result['facts'][0]['text'])
             self.assertEqual(result['facts'][0]['source'], source)
             self.assertIn('Модель не обошла медианный ориентир.', [item['text'] for item in result['facts']])
+
+    def test_preliminary_shape_and_pair_do_not_pass_as_confirmed_claims(self):
+        work = model_workspace()
+        work['report']['effects'][0]['confirmed'] = False
+        work['report']['interactions'][0].update(stable=False, changeStable=False)
+        shapes = claim('shape', ['effect.principal'], 'ALE показывает для {{label}} форму {{shape}}.')
+        movement = claim('pair_falls', ['interaction.contract_rate_principal'],
+                         'Средний подписанный вклад пары {{label}} уменьшился на {{size}} на сделку.')
+        for question, line, disclaimer in (
+            ('Какой порог у остатка долга?', shapes, 'Тип зависимости не подтверждён'),
+            ('Как взаимодействуют факторы?', movement, 'Направление изменения взаимодействия не подтвердилось.'),
+        ):
+            with self.subTest(question=question), patch.dict(os.environ, SETTINGS, clear=True), \
+                    patch('service.llm.chat', return_value=json.dumps({'answer': [line]})):
+                answer = explain(work, question, allow_external=True)
+            self.assertEqual(answer['mode'], 'facts')
+            self.assertIn(disclaimer, answer['facts'][0]['text'])
+
+    def test_quality_summary_keeps_the_date_when_a_pair_is_present(self):
+        with patch.dict(os.environ, {'SPECTRUM_LLM_ENABLED': '0'}, clear=True):
+            report = model_workspace()['report']
+            answer = explain(model_workspace(), 'Насколько надёжен результат?')
+        summary = next(item['text'] for item in answer['facts'] if item['id'] == 'model.quality')
+        before = date.fromisoformat(report['before']).strftime('%d.%m.%Y')
+        self.assertIn('на ' + before, summary)
+        self.assertIn('осторожной интерпретации', summary)
 
     def test_summary_has_both_drivers_and_verified_sources(self):
         def respond(_, __, messages, **kwargs):

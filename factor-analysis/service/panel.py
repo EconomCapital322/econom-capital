@@ -13,7 +13,7 @@ from datetime import date, datetime
 MAX_ROWS = 20_000
 MAX_COLUMNS = 80
 MAX_FEATURES = 16
-NULL = {"", "na", "n/a", "null", "none", "nan"}
+NULL = {"", "na", "n/a", "null", "none", "nan", "—", "н/д", "н.д."}
 
 
 def number(value):
@@ -45,6 +45,8 @@ class Column:
     min: float | None
     max: float | None
     outliers: int | None
+    quartiles: tuple[float, float, float] | None = None
+    top_levels: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -83,7 +85,15 @@ def extract_csv(text):
         # Sniffer can fail if a variety of values occur lower in the file.
         dialect = max((",", ";", "\t"), key=lambda separator: len(next(csv.reader([first], delimiter=separator))))
     stream = io.StringIO(normalized)
-    iterator = csv.reader(stream, dialect=dialect) if not isinstance(dialect, str) else csv.reader(stream, delimiter=dialect)
+    options = {'delimiter': dialect} if isinstance(dialect, str) else {'dialect': dialect}
+    iterator = csv.reader(stream, strict=True, **options)
+    try:
+        return csv_panel(iterator)
+    except csv.Error as error:
+        raise ValueError(f'Некорректный CSV около строки {iterator.line_num}. Проверьте разделители и кавычки.') from error
+
+
+def csv_panel(iterator):
     row_names = tuple(name.strip() for name in next(iterator, ()))
     if len(row_names) < 3 or len(row_names) > MAX_COLUMNS or len(set(row_names)) != len(row_names):
         raise ValueError("Нужно от 3 до 80 неповторяющихся колонок, включая дату, ID и метрику.")
@@ -107,12 +117,14 @@ def extract_csv(text):
 def profile_column(name, values):
     good = [value for value in values if value.lower() not in NULL]
     values_as_numbers = [number(value) for value in good]
+    quartiles, top_levels = None, ()
     if good and all(value is not None for value in values_as_numbers):
         kind = "numeric"
         distinct = len(set(values_as_numbers))
         ordered = sorted(values_as_numbers)
         minimum, maximum = ordered[0], ordered[-1]
         q1, q3 = quantile(ordered, 0.25), quantile(ordered, 0.75)
+        quartiles = (q1, quantile(ordered, 0.5), q3)
         spread = q3 - q1
         outliers = sum(value < q1 - 1.5 * spread or value > q3 + 1.5 * spread for value in ordered) if spread > 0 else None
     else:
@@ -120,7 +132,9 @@ def profile_column(name, values):
         distinct = len(set(good))
         minimum = maximum = None
         outliers = None
-    return Column(name, kind, len(values) - len(good), distinct, minimum, maximum, outliers)
+        if kind == 'category':
+            top_levels = tuple(Counter(good).most_common(5))
+    return Column(name, kind, len(values) - len(good), distinct, minimum, maximum, outliers, quartiles, top_levels)
 
 
 def quantile(ordered, fraction):
@@ -139,7 +153,7 @@ def discover(panel, excluded, *, names=()):
             continue
         if col.kind == "category" and col.distinct > 30:
             continue
-        if re.search(r"(?:^|[_\W])(?:id|код|номер|идентификатор)(?:$|[_\W])", col.name.casefold()):
+        if ID_LABEL.search(feature_label(col.name)):
             continue
         result.append(col.name)
     return result
@@ -189,6 +203,17 @@ ID_LABEL = re.compile(r'(?:^|[_\W])(?:id|uid|guid|код|номер|иденти
 FUTURE_LABEL = re.compile(r'(?:^|[_\W])(?:future|lead\d*|next|t\+\d+|after|будущ\w*|следующ\w*|после)(?:$|[_\W])', re.I)
 
 
+def feature_label(name):
+    return re.sub(r'([0-9a-zа-яё])([A-ZА-ЯЁ])', r'\1_\2', name)
+
+
+def average_ranks(values):
+    import numpy as np
+
+    _, indices, counts = np.unique(values, return_inverse=True, return_counts=True)
+    return (np.cumsum(counts) - (counts + 1) / 2)[indices]
+
+
 def feature_audit(names, rows, excluded, forbidden=()):
     """Determine eligibility using the training prefix only."""
     import numpy as np
@@ -203,9 +228,9 @@ def feature_audit(names, rows, excluded, forbidden=()):
             reason = 'Выбранная дата, ID, метрика или другая расчётная метрика'
         elif name in forbidden:
             reason = 'Колонка исключена пользователем'
-        elif ID_LABEL.search(name):
+        elif ID_LABEL.search(feature_label(name)):
             reason = 'Потенциальный технический идентификатор'
-        elif FUTURE_LABEL.search(name):
+        elif FUTURE_LABEL.search(feature_label(name)):
             reason = 'Название указывает на значение из будущего или после даты наблюдения'
         elif not rows:
             reason = 'Нет наблюдений до начала сравнения'
@@ -224,6 +249,9 @@ def feature_audit(names, rows, excluded, forbidden=()):
                 corr = np.corrcoef(values[valid], observed[valid])[0, 1]
                 if abs(corr) >= 0.99999999:
                     reason = 'Почти точное линейное преобразование цели. Проверьте утечку'
+                elif len(set(values[valid])) >= 10 and abs(np.corrcoef(
+                        average_ranks(values[valid]), average_ranks(observed[valid]))[0, 1]) >= 0.99999999:
+                    reason = 'Почти точное монотонное преобразование цели. Проверьте утечку'
         results.append({'name': name, 'kind': col.kind, 'eligible': reason is None, 'reason': reason,
                         'missing': col.missing, 'distinct': col.distinct})
     return results

@@ -5,7 +5,7 @@ import { installTooltips } from './tooltips.mjs';
 import { commandPalette } from './command-palette.mjs';
 import { animateContent, captureIndicators, installLighting, installPanels, motionAllowed, openPanel, settleChartTransition, syncIndicators, transitionChart } from './motion.mjs';
 import { analysisChart, analysisPage, analysisTab, assistantConversation, assistantPanel, assistantStatus, comparisonPanel,
-  codes, dataPage, dealTable, factorDetails, flowDialog, holdingsDateNote, holdingsOverview, methodologyContent, metricName, pages, portfolioCurveNote, portfolioPage,
+  codes, dataPage, dealTable, factorDetails, flowDialog, holdingsDateNote, holdingsOverview, instrumentResults, methodologyContent, metricName, pages, portfolioCurveNote, portfolioPage,
   portfolioPreview, portfolioProgress, reportTabs, scenarioPage, servicesList, titleOf, uploadBox } from './views.mjs';
 
 const main = document.querySelector('#content');
@@ -37,6 +37,7 @@ const state = {
 const conversations = new Map();
 let curvesContext = null;
 let dealsRequest = 0;
+let instrumentRequest = 0;
 let flowRequest = 0;
 let healthTimer;
 let explanationRequest, mappingRequest;
@@ -204,6 +205,7 @@ function render() {
   if (previousCharts) animateCharts(studioScreen, previousCharts);
   restoreChartViews(studioScreen);
   if (state.route === 'portfolio') void loadDeals();
+  if (state.route === 'analysis' && state.research && state.tab === 'instruments') void loadInstruments();
   syncDockContext();
 }
 
@@ -426,6 +428,7 @@ function selectTab(tab, focus = false) {
     if (focus && control.dataset.key === tab) control.focus({ preventScroll: true });
   }
   syncIndicators(target.parentElement);
+  if (tab === 'instruments') void loadInstruments();
   // Animate the heading so the interactive content keeps a stable hit area.
   const heading = focus && target.querySelector('h2');
   if (heading) animateContent(heading);
@@ -856,10 +859,36 @@ async function loadDeals() {
   }
 }
 
+async function loadInstruments(page = 1) {
+  const form = studioScreen.querySelector('#deal-attribution-form');
+  const results = studioScreen.querySelector('#deal-attribution-results');
+  if (!form || !results) return;
+  const work = state.workspace;
+  const serial = ++instrumentRequest;
+  const params = new URLSearchParams(new FormData(form));
+  params.set('page', page);
+  const restoreFocus = results.contains(document.activeElement);
+  results.setAttribute('aria-busy', 'true');
+  try {
+    const data = await api(`/api/deal-attribution/${work.id}/${work.report.analysisId}?${params}`);
+    if (serial !== instrumentRequest || !form.isConnected) return;
+    results.innerHTML = instrumentResults(work, data);
+    if (restoreFocus) results.querySelector('.instrument-pagination button:not(:disabled)')?.focus({ preventScroll: true });
+  } catch (error) {
+    if (serial === instrumentRequest && form.isConnected) {
+      results.innerHTML = `<p class="status error" role="alert">${esc(error.message)}</p>`;
+    }
+  } finally {
+    if (serial === instrumentRequest) results.removeAttribute('aria-busy');
+  }
+}
+
 async function showFlows(id, source) {
   const work = state.workspace;
+  const route = state.route;
   const serial = ++flowRequest;
-  const date = document.querySelector('#portfolio-date').value;
+  const date = source.dataset.date || document.querySelector('#portfolio-date')?.value;
+  if (!date) return;
   inspector.dataset.kind = 'deal';
   inspector.innerHTML = `<header class="drawer-head"><h2 id="inspector-title">Платежи по сделке № ${esc(id)}</h2>
     <form method="dialog"><button class="button small">Закрыть</button></form></header>
@@ -867,12 +896,12 @@ async function showFlows(id, source) {
   openPanel(inspector, source);
   try {
     const data = await api('/api/flows/' + work.id + '?' + new URLSearchParams({ id, date }));
-    if (serial !== flowRequest || !inspector.open || state.route !== 'portfolio' || work !== state.workspace) return;
+    if (serial !== flowRequest || !inspector.open || state.route !== route || work !== state.workspace) return;
     const wasFocused = inspector.contains(document.activeElement);
     inspector.innerHTML = flowDialog(data, work);
     if (wasFocused) inspector.querySelector('button')?.focus({ preventScroll: true });
   } catch (error) {
-    if (serial === flowRequest && inspector.open && state.route === 'portfolio') {
+    if (serial === flowRequest && inspector.open && state.route === route && work === state.workspace) {
       inspector.querySelector('.drawer-body').innerHTML = `<p class="status error" role="alert">${esc(error.message)}</p>`;
     }
   }
@@ -1109,6 +1138,7 @@ function action(element) {
     refreshScenarios('[data-action="scenario"][aria-pressed="true"]');
   }
   if (kind === 'flow') void showFlows(key, element);
+  if (kind === 'instrument-page') void loadInstruments(Number(key));
   if (kind === 'diagnostics') void diagnostics();
   if (kind === 'check-mapping') void checkMapping(element.form);
   if (kind === 'pair') {
@@ -1186,6 +1216,7 @@ document.addEventListener('submit', (event) => {
     'import-form': importCsv,
     'history-form': importHistory,
     'explain-form': ask,
+    'deal-attribution-form': () => loadInstruments(),
     'deal-search': (form) => {
       const values = new FormData(form);
       state.dealQuery = String(values.get('query') || '').trim();

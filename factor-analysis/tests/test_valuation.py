@@ -2,7 +2,7 @@ from dataclasses import replace
 from decimal import Decimal
 import unittest
 
-from service.valuation import BUCKETS, CODES, Snapshot, bridge
+from service.valuation import BUCKETS, CODES, Snapshot, bridge, instrument_bridge
 
 
 def snapshot(day, positions, base='.80', stress='.70'):
@@ -55,6 +55,20 @@ class ValuationTest(unittest.TestCase):
         result = bridge(self.first(), self.last({'A': ('ASSET', 120)}, '.9'), 'parallel_up')
         self.assertEqual((result['start'], result['end'], result['change']), (-10, -24, -14))
         self.assertEqual((result['cash'], result['discount'], result['joint']), (-3, -11, -2))
+
+    def test_instrument_shapley_and_composition_reconcile_in_both_modes(self):
+        first = self.first({'A': ('ASSET', 100), 'B': ('LIABILITY', 60), 'D': ('LIABILITY', 120)})
+        last = self.last({'A': ('ASSET', 120), 'C': ('LIABILITY', 30), 'D': ('LIABILITY', 105)}, '.90')
+        for scenario in ('base', 'parallel_up'):
+            with self.subTest(scenario=scenario):
+                result = bridge(first, last, scenario)
+                rows = instrument_bridge(first, last, scenario)
+                self.assertEqual([row['group'] for row in rows], ['common', 'removed', 'added', 'common'])
+                for key in ('start', 'end', 'change', 'cash', 'discount', 'joint', 'reconciliation'):
+                    self.assertEqual(sum(row[key] for row in rows), Decimal(result['decimal'][key]))
+                self.assertEqual(rows[1]['composition'], Decimal(result['decimal']['exclusions']))
+                self.assertEqual(rows[2]['composition'], Decimal(result['decimal']['additions']))
+                self.assertTrue(all(row['reconciliation'] == 0 for row in rows))
 
     def test_rejects_invalid_dates_sides_and_source_values(self):
         first, last = self.first(), self.last()

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+from contextlib import contextmanager
 from dataclasses import replace
 from decimal import Decimal
 from hashlib import sha256
@@ -13,6 +14,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,11 +33,11 @@ from .cash_details import calculate_cash_details
 from .explanations import StaleDialog, explain
 from .history import MAX_ARCHIVE, pack, revalue, unpack
 from .llm import provider, model_endpoint
-from .reporting import export, safe_dataset
+from .reporting import csv_bytes, export, safe_dataset
 from .integration import (CODES, FEATURES, LABELS, ROOT, SCENARIOS, TARGETS, CurvesClient, core_path,
                           curves_url, market_curve_run, portfolio_history, read_rows, selected_curve_ref, validated_snapshot_curves)
 from .panel import discover, extract_csv, iso_date, number, profile_column, resolve_rows
-from .valuation import actual_pv, analyze_valuation, load_snapshot
+from .valuation import actual_pv, analyze_valuation, load_snapshot, report_instruments, verify_snapshot_source
 from . import curve_ui
 
 load_env(ROOT)
@@ -50,7 +52,8 @@ WORKSPACE_WRITE = threading.Lock()
 JOBS = {}
 LOG = logging.getLogger("spectrum")
 ARCHIVE_BODY = (MAX_ARCHIVE * 4 // 3) + 8192
-REPORT_EXPORTS = r"analysis\.json|analysis\.html|factors\.csv|interactions\.csv|quality\.csv|cash-details\.csv"
+REPORT_EXPORTS = r"analysis\.json|analysis\.html|factors\.csv|interactions\.csv|quality\.csv|cash-details\.csv|deal-attribution\.csv"
+DEAL_FIELDS = ('id', 'side', 'group', 'start', 'end', 'change', 'cash', 'discount', 'composition', 'joint', 'reconciliation')
 INTEGRATED = {"integrated", "historical"}
 
 
@@ -223,13 +226,23 @@ def data_options(panel, integrated):
             "labels": {}, "candidateFeatures": discover(panel, {date_col, id_col, target})}
 
 
-def save_integration(settings, update):
+@contextmanager
+def new_run():
     folder = DATA / uuid4().hex
-    folder.mkdir()
-    details = portfolio_history(settings, folder, update)
-    update(len(details["periods"]), len(details["periods"]), "Сверка выгрузок и расчёт вкладов")
-    return compute(folder, extract_csv(text_of(folder)), {"id": folder.name, **details},
-                   {**SIGNALS, "mode": "valuation", "scenario": "base"})
+    folder.mkdir(mode=0o700)
+    try:
+        yield folder
+    finally:
+        if not (folder / 'workspace.json').is_file():
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def save_integration(settings, update):
+    with new_run() as folder:
+        details = portfolio_history(settings, folder, update)
+        update(len(details["periods"]), len(details["periods"]), "Сверка выгрузок и расчёт вкладов")
+        return compute(folder, extract_csv(text_of(folder)), {"id": folder.name, **details},
+                       {**SIGNALS, "mode": "valuation", "scenario": "base"})
 
 
 def revalue_portfolio(request, update):
@@ -245,13 +258,12 @@ def revalue_portfolio(request, update):
         raise ValueError("Этот запуск уже использован для выбранной даты.")
     update(0, len(workspace["periods"]), "Проверяем готовый запуск кривых команды 2")
     curves, raw = market_curve_run(CurvesClient(curves_url()), day, run_id)
-    folder = DATA / uuid4().hex
-    folder.mkdir()
-    details = revalue(run_folder(workspace["id"]), folder, workspace, day, curves, raw, update)
-    result = workspace["report"]
-    update(len(details["periods"]), len(details["periods"]), "Сверка переоценки и новое разложение NPV")
-    return compute(folder, extract_csv(text_of(folder)), details,
-                   {**SIGNALS, "mode": "valuation", "scenario": "base", "before": result.get("before"), "after": result.get("after")})
+    with new_run() as folder:
+        details = revalue(run_folder(workspace["id"]), folder, workspace, day, curves, raw, update)
+        result = workspace["report"]
+        update(len(details["periods"]), len(details["periods"]), "Сверка переоценки и новое разложение NPV")
+        return compute(folder, extract_csv(text_of(folder)), details,
+                       {**SIGNALS, "mode": "valuation", "scenario": "base", "before": result.get("before"), "after": result.get("after")})
 
 
 def import_history(encoded, update, provenance=None):
@@ -261,20 +273,16 @@ def import_history(encoded, update, provenance=None):
         raw = base64.b64decode(encoded, validate=True)
     except (ValueError, binascii.Error) as error:
         raise ValueError("ZIP не удалось прочитать.") from error
-    folder = DATA / uuid4().hex
-    folder.mkdir()
-    details = unpack(raw, folder, update)
-    if provenance == "bank" and details["portfolioSource"] != "synthetic":
-        details["portfolioSource"] = "bank"
-    return compute(folder, extract_csv(text_of(folder)), {"id": folder.name, **details},
-                   {**SIGNALS, "mode": "valuation", "scenario": "base"})
+    with new_run() as folder:
+        details = unpack(raw, folder, update)
+        if provenance == "bank" and details["portfolioSource"] != "synthetic":
+            details["portfolioSource"] = "bank"
+        return compute(folder, extract_csv(text_of(folder)), {"id": folder.name, **details},
+                       {**SIGNALS, "mode": "valuation", "scenario": "base"})
 
 
 def import_dataset(text, filename):
     panel = extract_csv(text)
-    folder = DATA / uuid4().hex
-    folder.mkdir()
-    atomic_write(folder / "dataset.csv", text.encode())
     options = data_options(panel, False)
     profile = panel.profile()
     dates = []
@@ -282,11 +290,14 @@ def import_dataset(text, filename):
         dates = panel.report_options(options["dateColumn"])
     profile.update(dates=dates, distinctIds=len({row[options["idColumn"]] for row in panel.rows}) if options["idColumn"] else None,
                    preview=list(panel.rows[:5]))
-    result = {"id": folder.name, "source": "imported", "portfolioSource": "external", "filename": Path(filename).name[:120],
-              "options": options, "profile": profile, "report": None,
-              "setupError": "Проверьте колонки, даты и единицу измерения в разделе «Данные»."}
-    publish(folder, result, active=False)
-    return result
+    with new_run() as folder:
+        raw = text.encode()
+        atomic_write(folder / "dataset.csv", raw)
+        result = {"id": folder.name, "source": "imported", "portfolioSource": "external", "filename": Path(filename).name[:120],
+                  "datasetSha256": sha256(raw).hexdigest(), "options": options, "profile": profile, "report": None,
+                  "setupError": "Проверьте колонки, даты и единицу измерения в разделе «Данные»."}
+        publish(folder, result, active=False)
+        return result
 
 
 def scenario_panel(folder, panel, periods, scenario):
@@ -301,6 +312,9 @@ def scenario_panel(folder, panel, periods, scenario):
 
 
 def compute(folder, dataset, workspace, settings, *, diagnostics=False, revision=None):
+    digest = sha256((folder / 'dataset.csv').read_bytes()).hexdigest()
+    if workspace.get('datasetSha256', digest) != digest:
+        raise ValueError('Таблица изменилась после импорта. Загрузите её как новый рабочий набор.')
     integrated = workspace['source'] in INTEGRATED
     target = settings.get('target', 'npv' if integrated else '')
     mode = settings.get('mode') or ('valuation' if integrated and target in ('npv', 'stress_delta') else 'ml')
@@ -328,26 +342,56 @@ def compute(folder, dataset, workspace, settings, *, diagnostics=False, revision
         report = analyze(dataset, {**settings, 'target': target}, protected=TARGETS if integrated else (),
                          preferred=FEATURES if integrated else (), diagnostics=diagnostics)
         if integrated:
-            metadata = ('date', 'runId', 'sha256', 'curveSource', 'curveProvenance', 'curveParameters',
+            metadata = ('date', 'runId', 'sha256', 'fileSha256', 'curveSource', 'curveProvenance', 'curveParameters',
                         'curveCompletedAt', 'source')
-            report['sources'] = [{key: item[key] for key in metadata if key in item} for item in workspace['periods']]
+            report['sources'] = []
+            for item in workspace['periods']:
+                snapshot = load_snapshot(folder, item['date'])
+                verify_snapshot_source(snapshot, item)
+                source = {**snapshot.source, **item}
+                report['sources'].append({key: source[key] for key in metadata if key in source})
             if target == 'stress_delta':
                 report['scenario'] = scenario
         else:
-            report['sources'] = [{'filename': workspace['filename'], 'sha256': sha256((folder / 'dataset.csv').read_bytes()).hexdigest()}]
+            report['sources'] = [{'filename': workspace['filename'], 'sha256': digest}]
     options = data_options(dataset, integrated)
     options.update({key: settings[key] for key in ('dateColumn', 'idColumn')}, target=target,
                    unit=report['unit'], dates=report['profile']['dates'])
     canonical = {key: settings[key] for key in ('dateColumn', 'idColumn', 'features', 'forbidden', 'aggregation') if key in settings}
-    report.update(schemaVersion=2, workspaceId=folder.name, analysisId=revision or uuid4().hex,
+    report.update(schemaVersion=2, workspaceId=folder.name, analysisId=revision or uuid4().hex, datasetSha256=digest,
                   labels=options['labels'], dataSource=workspace.get('portfolioSource', 'synthetic' if integrated else 'external'),
                   portfolioSettings=workspace.get('settings'),
                   settings={**canonical, 'target': target, 'unit': report['unit'], 'before': report['before'], 'after': report['after'],
                             'mode': mode, 'scenario': scenario})
-    result = {**workspace, 'profile': {**dataset.profile(), **(workspace.get('profile') or {}), **report['profile']},
+    result = {**workspace, 'datasetSha256': digest,
+              'profile': {**dataset.profile(), **(workspace.get('profile') or {}), **report['profile']},
               'options': options, 'report': report, 'setupError': ''}
+    if integrated:
+        sources = {item['date']: item['fileSha256'] for item in report.get('snapshotSources', report['sources'])}
+        result['periods'] = [{**item, 'fileSha256': sources[item['date']]} for item in workspace['periods']]
     publish(folder, result)
     return result
+
+
+def instrument_page(folder, report, query):
+    search = query.get('q', [''])[0].strip().casefold()
+    group = query.get('group', [''])[0]
+    sort = query.get('sort', ['change'])[0]
+    try:
+        page = int(query.get('page', ['1'])[0])
+    except ValueError as error:
+        raise ValueError('Некорректный номер страницы сделок.') from error
+    if len(search) > 120 or group not in ('', 'common', 'added', 'removed') or sort not in ('id', 'change', 'cash', 'discount'):
+        raise ValueError('Проверьте параметры поиска сделок.')
+    rows = [row for row in report_instruments(folder, report)
+            if (not group or row['group'] == group) and search in row['id'].casefold()]
+    if sort != 'id':
+        rows.sort(key=lambda row: row[sort].copy_abs(), reverse=True)
+    size = 25
+    pages = max(1, (len(rows) + size - 1) // size)
+    page = max(1, min(pages, page))
+    payload = [{key: str(value) for key, value in row.items()} for row in rows[(page - 1) * size:page * size]]
+    return {'rows': payload, 'page': page, 'pages': pages, 'total': len(rows)}
 
 
 def start_job(task, initial="Подготовка портфеля"):
@@ -384,7 +428,13 @@ def start_job(task, initial="Подготовка портфеля"):
         finally:
             WORKSPACE_WRITE.release()
 
-    threading.Thread(target=work, daemon=True).start()
+    try:
+        threading.Thread(target=work, daemon=True).start()
+    except RuntimeError as error:
+        with LOCK:
+            del JOBS[ident]
+        WORKSPACE_WRITE.release()
+        raise ValueError('Не удалось запустить расчёт. Повторите попытку.') from error
     return ident
 
 
@@ -474,6 +524,7 @@ def services():
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "Spectrum"
+    timeout = 20
 
     def send_data(self, status, data, mime, name=None):
         self.send_response(status)
@@ -497,7 +548,8 @@ class Handler(BaseHTTPRequestHandler):
         expected = self.headers.get("Host", "")
         host = expected.partition(":")[0]
         origin = self.headers.get("Origin")
-        if host not in ("127.0.0.1", "localhost") or (origin and origin != "http://" + expected):
+        if (host not in ("127.0.0.1", "localhost") or (origin and origin != "http://" + expected)
+                or (self.path.startswith("/api/") and self.headers.get("Sec-Fetch-Site") == "cross-site")):
             self.reply({"error": "Откройте «Спектр» по локальному адресу."}, 403)
             return False
         return True
@@ -553,9 +605,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(job or {"error": "Запуск не найден."}, 200 if job else 404)
             if path == "/api/example.csv":
                 return self.download(ROOT / "examples" / "analysis.csv", 'spectrum-example.csv')
+            if (match := re.fullmatch(r"/api/deal-attribution/(" + ID + ")/(" + ID + ")", path)):
+                folder = run_folder(match[1])
+                report = json.loads((folder / 'reports' / (match[2] + '.json')).read_bytes())
+                return self.reply(instrument_page(folder, report, parse_qs(url.query)))
             if (match := re.fullmatch(r"/api/export/(" + ID + ")/reports/(" + ID + ")/(" + REPORT_EXPORTS + ")", path)):
-                folder = run_folder(match[1]) / 'reports'
+                root = run_folder(match[1])
+                folder = root / 'reports'
                 report = json.loads((folder / (match[2] + '.json')).read_bytes())
+                if match[3] == 'deal-attribution.csv':
+                    metadata = ('before', 'after', 'scenario', 'unit', 'analysisId')
+                    rows = report_instruments(root, report)
+                    data = csv_bytes([(*DEAL_FIELDS, *metadata), *[
+                        (*(row[key] for key in DEAL_FIELDS), *(report[key] for key in metadata)) for row in rows]])
+                    return self.send_data(200, data, 'text/csv; charset=utf-8', match[3])
                 summary = folder / (match[2] + '.summary.json')
                 if not summary.is_file():
                     summary = folder / (match[2] + '.ai.json')

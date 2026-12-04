@@ -11,6 +11,7 @@ import numpy as np
 from service.attribution import analyze
 from service.effects import form
 from service.panel import extract_csv
+from examples.benchmark import SETTINGS as BENCHMARK_SETTINGS, build_panel
 
 FIELDS = {'dateColumn': 't', 'idColumn': 'k', 'target': 'y', 'unit': 'шт.'}
 
@@ -48,6 +49,53 @@ def fixture(kind, *, leading=0, altered=False):
 
 
 class MLDiagnosticsTest(unittest.TestCase):
+    def test_nonlinear_target_copy_is_excluded_and_training_is_reproducible(self):
+        panel, _ = build_panel('leakage', 100, 9421)
+        first = analyze(panel, BENCHMARK_SETTINGS, diagnostics=False)
+        second = analyze(panel, BENCHMARK_SETTINGS, diagnostics=False)
+        self.assertEqual(first, second)
+        audit = {row['name']: row for row in first['featureAudit']}
+        self.assertIn('монотонное преобразование цели', audit['Архивная метка']['reason'])
+        self.assertIn('из будущего', audit['Следующее значение']['reason'])
+        self.assertTrue(all(len(item['variants']['extra']) == 2 for item in first['quality']))
+
+    def test_interaction_confirmation_requires_heldout_gain(self):
+        for kind in ('pair', 'threshold', 'u'):
+            panel, _ = build_panel(kind, 180, 9421)
+            report = analyze(panel, BENCHMARK_SETTINGS)
+            pair = next(row for row in report['interactions'] if {row['a'], row['b']} == {'x', 'z'})
+            with self.subTest(kind=kind):
+                self.assertEqual(pair['stable'], kind == 'pair', pair)
+                if kind == 'u':
+                    self.assertFalse(pair['checks']['beatsAdditive'], pair)
+                else:
+                    self.assertEqual(pair['checks']['predictiveSignal'], kind == 'pair', pair)
+                self.assertEqual(len(pair['refits']), 2)
+
+    def test_ale_excludes_extreme_tail_and_detects_regimes(self):
+        dirty, _ = build_panel('dirty', 180, 9421)
+        report = analyze(dirty, BENCHMARK_SETTINGS)
+        effect = next(item for item in report['effects'] if item['key'] == 'x')
+        self.assertGreater(effect['outsideTrainingRows'], 0)
+        self.assertLess(effect['range'][1], 27)
+        self.assertNotEqual(effect['shape'], 'inverted_u')
+        regimes, _ = build_panel('regimes', 180, 9421)
+        effect = next(item for item in analyze(regimes, BENCHMARK_SETTINGS)['effects'] if item['key'] == 'x')
+        self.assertEqual(effect['shape'], 'regimes')
+
+    def test_malformed_csv_is_rejected_with_row_context(self):
+        with self.assertRaisesRegex(ValueError, 'около строки'):
+            extract_csv('date,id,y\n2026-01-31,A,"1\n2026-02-28,A,2\n')
+
+    def test_profile_keeps_quartiles_and_missing_markers_and_excludes_camel_case_ids(self):
+        panel = extract_csv('date,id,y,customerID,value,sector\n2026-01-31,A,1,7,2,SME\n'
+                            '2026-02-28,A,2,8,н/д,SME\n2026-03-31,A,3,9,4,Retail\n')
+        self.assertEqual(panel.column('value').quartiles, (2.5, 3.0, 3.5))
+        self.assertEqual(panel.column('value').missing, 1)
+        self.assertEqual(panel.column('sector').top_levels[0], ('SME', 2))
+        report = analyze(panel, {'dateColumn': 'date', 'idColumn': 'id', 'target': 'y'})
+        self.assertIn('идентификатор', next(row['reason'] for row in report['featureAudit'] if row['name'] == 'customerID'))
+
     def test_shapes_grid_and_insufficient_support(self):
         x = np.linspace(0, 10, 11)
         support = np.arange(10, 21)

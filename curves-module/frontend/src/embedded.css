@@ -2,7 +2,7 @@
   display: block;
   min-width: 0;
   container: curve-ui / inline-size;
-  --color-primary: var(--accent);
+  --color-primary: var(--accent-solid);
   --color-accent: var(--accent-dark);
   --color-white: var(--surface);
   --color-surface: var(--surface);
@@ -31,7 +31,7 @@
 .curve-app {
   --page-border: var(--rule);
   --page-line: var(--rule);
-  --page-focus: var(--accent);
+  --page-focus: var(--accent-dark);
   --page-focus-shadow: 0 0 0 3px var(--accent-soft);
   --chart-base: var(--ink);
   --chart-parallel-up: var(--accent);
@@ -221,7 +221,13 @@
   .curve-chart__tooltip { top: 4px; inset-inline: 0; margin: 0 auto; transform: none; }
   .results-panel__header { padding: 12px; }
   .results-panel__header > div:first-child { flex-basis: 100%; }
+  .results-panel h2 { font-size: clamp(20px, 6cqi, 25px); }
+  .result-export {
+    display: grid;
+    flex-basis: 100%;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr));
+  }
+  .result-export .app-button { width: 100%; min-height: 44px; justify-content: center; padding-inline: 5px; font-size: 12px; }
   .parameter-help__content { left: auto; right: -60px; }
   .scenario-option, .scenario-option span { min-height: 29px; }
-  .result-export .app-button { min-height: 44px; }
 }
