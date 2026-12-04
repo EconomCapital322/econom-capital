@@ -16,9 +16,13 @@ MAX_FEATURES = 16
 NULL = {"", "na", "n/a", "null", "none", "nan", "—", "н/д", "н.д."}
 
 
-def number(value):
+def number_text(value):
     text = value.replace("\N{NO-BREAK SPACE}", "").replace("\N{NARROW NO-BREAK SPACE}", "")
-    text = text.replace(" ", "").replace(",", ".").replace("\N{MINUS SIGN}", "-")
+    return text.replace(" ", "").replace(",", ".").replace("\N{MINUS SIGN}", "-")
+
+
+def number(value):
+    text = number_text(value)
     if not re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", text):
         return None
     converted = float(text)

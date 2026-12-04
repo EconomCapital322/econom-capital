@@ -1,0 +1,5 @@
+report_date,deal_id,metric_value,exposure_weight,eligible_exposure,event_exposure,remaining_months,contract_rate_pct,product
+2026-01-30,ANON-001,102.50,100.00,120.00,3.00,24,17.00,retail
+2026-01-30,ANON-002,98.00,95.00,100.00,0.00,12,16.50,small_business
+2026-02-27,ANON-001,101.50,98.00,117.00,2.50,23,17.00,retail
+2026-02-27,ANON-003,106.10,100.00,124.00,1.00,30,18.10,small_business

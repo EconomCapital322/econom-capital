@@ -71,6 +71,9 @@ def analysis_evidence(report, legacy, labels, unit):
     facts = {}
     exact = report.get('mode') == 'valuation'
     target = labels.get(report['target'], report['target'])
+    delta_unit = report.get('changeUnit', unit)
+    if detail := report.get('aggregationDetail'):
+        target = f"{detail['label']} · {target}"
     decimals = report.get('decimal', {})
 
     def precise(key, **meta):
@@ -90,22 +93,22 @@ def analysis_evidence(report, legacy, labels, unit):
             facts[key] = evidence(title, f'{title} — {amount(formatted, units)}.', source, value=val, unit=units, group=group,
                                   detail=detail, meaning=meaning, meta=meta)
 
-    from_fact('metric.change', 'overview', value=report['change'], unit=unit, group='change',
+    from_fact('metric.change', 'overview', value=report['change'], unit=delta_unit, group='change',
               meaning=METRICS.get(report['target'], 'Агрегированная целевая метрика выбранных наблюдений.'),
               meta=precise('change', metric=target, before=report['before'], after=report['after'],
-                           start=report['start'], end=report['end'],
+                           start=report['start'], end=report['end'], levelUnit=unit,
                            startDecimal=decimals.get('start'), endDecimal=decimals.get('end')))
     for key, label in (('start', 'Начальное значение'), ('end', 'Конечное значение')):
         add(f'metric.{key}', label, report[key], '#waterfall', group='metric',
             meta=precise(key, date=report['before' if key == 'start' else 'after']))
     from_fact('composition.matched', 'cohort', value=report['matched'], unit='сделок', group='count')
     for key, field, label in (('added', 'additions', 'Новые сделки'), ('removed', 'exclusions', 'Выбывшие сделки')):
-        add(f'composition.{key}', label, report[field], '#waterfall', group='contribution', detail=key,
+        add(f'composition.{key}', label, report[field], '#waterfall', group='contribution', detail=key, units=delta_unit,
             meaning='Вклад изменения состава между двумя снимками.',
             meta=precise(field, **({'count': report[key]} if key in report else {})))
         if key in report:
             value = Decimal(decimals[field]) if field in decimals else report[field]
-            facts[f'composition.{key}']['text'] = f'{label}. Количество — {report[key]}, вклад — {amount(value, unit)}.'
+            facts[f'composition.{key}']['text'] = f'{label}. Количество — {report[key]}, вклад — {amount(value, delta_unit)}.'
     for i, item in enumerate(report['factors']):
         name, value = item['key'], item['value']
         key = {'cash_effect': 'cashflows', 'discount_effect': 'discounting'}.get(name) or stable_key(name)
@@ -113,9 +116,14 @@ def analysis_evidence(report, legacy, labels, unit):
         meta = precise({'cash_effect': 'cash', 'discount_effect': 'discount'}.get(name))
         if abs(change) > 1e-9:
             meta['shareOfNetChange'] = round(value / change, 6)
-        meta.update({field: item[field] for field in ('low', 'high', 'signStability', 'refitSignMatches', 'refits') if field in item})
-        from_fact(f'factor.{key}', f'factor_{i}', value=value, unit=unit, group='contribution',
+        meta.update({field: item[field] for field in ('low', 'high', 'signStability', 'refitSignMatches',
+                                                      'refitMagnitudeDeviation', 'refits') if field in item})
+        from_fact(f'factor.{key}', f'factor_{i}', value=value, unit=delta_unit, group='contribution',
                   meaning=MEANINGS.get(name, 'Модельный вклад изменения признака по общим наблюдениям.'), meta=meta)
+    for item in report.get('structuralEffects', []):
+        name = item['key']
+        from_fact('structure.' + stable_key(name), 'structure_' + name, value=item['value'], unit=delta_unit,
+                  group='contribution', meta={'decimal': item['decimal']})
     if 'other' in legacy:
         factor = legacy['other']
         facts['factor.other'] = evidence(factor['title'], factor['text'], factor['source'], detail='other', legacy='other')
@@ -146,7 +154,7 @@ def analysis_evidence(report, legacy, labels, unit):
             'с выгрузкой калькулятора. Плановые погашения следуют из договорного графика. Применимость банковской '
             'методики и фактические операции требуют отдельной проверки.', '#analysis-methodology', legacy='caution')
     else:
-        from_fact('model.residual', 'residual', value=report.get('residual'), unit=unit, group='residual',
+        from_fact('model.residual', 'residual', value=report.get('residual'), unit=delta_unit, group='residual',
                   meta={key: report[key] for key in ('residualRatio', 'residualLimit') if key in report})
         from_fact('model.quality', 'quality', meta={'status': report.get('status', 'insufficient'),
                   'reliable': report.get('reliable', False), 'criteria': report.get('criteria', {})})
@@ -154,10 +162,20 @@ def analysis_evidence(report, legacy, labels, unit):
                        'caution': 'Вклады модели требуют осторожной интерпретации.'}
         if status := status_text.get(report.get('status')):
             facts['model.quality']['text'] = status + ' ' + facts['model.quality']['text']
+        if failures := report.get('baselineFailedDates'):
+            dates = ', '.join(day(value) for value in failures[:3])
+            more = f' и ещё {len(failures) - 3}' if len(failures) > 3 else ''
+            facts['model.quality']['text'] += f' Модель не обошла медианный ориентир на датах {dates}{more}.'
+            facts['model.quality']['meta']['baselineFailedDates'] = failures[:3]
         from_fact('limitation.causality', 'caution')
         from_fact('limitation.validation', 'warning')
         add_model_evidence(facts, report, legacy, labels, unit)
 
+    if detail:
+        facts['method.aggregation'] = evidence('Разложение агрегата',
+            f"{detail['label']}. Изменения числителя и знаменателя оценены симметрично по двум датам. "
+            'Модель объясняет изменение целевой колонки по общим сделкам. Изменения состава, весов и знаменателя учтены в расчётных компонентах.',
+            '#analysis-methodology')
     facts['method.analysis'] = evidence('Метод анализа',
         ('Точное разложение использует договорные потоки и веса из кривых. Сравниваются четыре состояния по общим '
          'сделкам, совместный эффект распределяется симметрично. Состав портфеля учитывается отдельно.' if exact else
@@ -168,6 +186,8 @@ def analysis_evidence(report, legacy, labels, unit):
 
 
 def add_model_evidence(facts, report, legacy, labels, unit):
+    aggregate_unit, delta_unit = unit, report.get('changeUnit', unit)
+    unit = report.get('modelUnit', unit)
     def title(name):
         return labels.get(name, name)
 
@@ -187,29 +207,38 @@ def add_model_evidence(facts, report, legacy, labels, unit):
              'проверочных датах до начала сравнения. ' + why),
             '#quality', meta={'model': model_name, 'folds': len(folds), 'trainedThrough': model.get('trainedThrough'),
                               'trainingRows': model.get('trainingRows'), 'candidateMae': scores})
-    for i, row in enumerate(report.get('validation', [])):
+    display = list(report.get('validation', []))
+    control_dates = {row['date'] for row in display}
+    display.extend(row for row in report.get('validationPeriods', []) if row.get('beatsMedian') is False
+                   and row['date'] not in control_dates and len(display) < 4)
+    for i, row in enumerate(display):
         baseline = row.get('median', {}).get('mae')
         checks = [f'MAE {amount(row["mae"], unit)}']
         for key in ('rmse', 'r2', 'bias', 'aggregateError'):
             if number(row.get(key)):
-                checks.append(f'{key} {amount(row[key], "" if key == "r2" else unit)}')
+                units = '' if key == 'r2' else aggregate_unit if key == 'aggregateError' else unit
+                checks.append(f'{key} {amount(row[key], units)}')
         if number(baseline):
             checks.append(f'MAE медианного ориентира {amount(baseline, unit)}')
+        status = {True: 'ориентир пройден', False: 'ориентир не пройден'}.get(row.get('beatsMedian'))
+        if status:
+            checks.append(status)
         facts[f'validation.holdout_{i}'] = evidence(f'Проверка на {day(row["date"])}',
             f'{day(row["date"])} — {", ".join(checks)}.', '#quality', value=row['mae'], unit=unit, group='mae',
-            meta={key: row[key] for key in ('date', 'mae', 'rmse', 'r2', 'bias', 'aggregateError', 'rows', 'median') if key in row})
+            meta={key: row[key] for key in ('date', 'mae', 'rmse', 'r2', 'bias', 'aggregateError', 'rows', 'median',
+                                           'beatsMedian', 'controlSupported') if key in row})
     if report.get('stability'):
         stats = report['stability']
         ranks = ', '.join(amount(val) if number(val) else 'не определена' for val in stats.get('rankCorrelations', [])) or 'нет оценки'
         facts['model.stability'] = evidence('Повторное обучение',
             f'Повторных обучений: {stats["refits"]}. Корреляция рангов вкладов по модулю: {ranks}. '
-            'Предупреждения отчёта учитывают устойчивость рангов и знаков ведущих вкладов.',
+            'Проверяются ранги, знаки и отклонение величины ведущих вкладов.',
             '#quality', meta={key: stats[key] for key in ('refits', 'rankCorrelations') if key in stats})
         if sensitivity := stats.get('parameterSensitivity'):
             facts['model.sensitivity'] = evidence('Чувствительность к параметрам',
                 f'На исторических датах MAE другой настройки составила {amount(sensitivity["selectionMae"], unit)}. '
                 f'У выбранной настройки MAE — {amount(sensitivity["referenceMae"], unit)}. '
-                f'Другая настройка дала модельное изменение {amount(sensitivity["modelChange"], unit)}.',
+                f'Другая настройка дала модельное изменение {amount(sensitivity["modelChange"], delta_unit)}.',
                 '#quality', meta={'competitive': sensitivity['competitive'], 'withinTolerance': sensitivity['withinTolerance']})
         if additive := stats.get('additiveReference'):
             details = '. '.join(f'{day(row["date"])} — ансамбль {amount(row["treeMae"], unit)}, '
@@ -304,6 +333,23 @@ def add_model_evidence(facts, report, legacy, labels, unit):
         facts['limitation.interactions'] = evidence('Взаимодействия',
             'Подтверждённых парных взаимодействий в отчёте пока нет. Оценка требует поддерживаемой модели и общих наблюдений.',
             '#interactions', legacy='no_pair')
+    research = report.get('higherOrder', {})
+    if research.get('status') != 'evaluated':
+        text = ('Для сравнения вложенных моделей мало данных или подходящих признаков.'
+                if research else 'Исследовательскую проверку можно запустить в подробном анализе.')
+        facts['limitation.higher_order'] = evidence('Тройные взаимодействия', text, '#higher-order')
+    for i, triple in enumerate(research.get('triples', [])):
+        names = ' × '.join(title(key) for key in triple['keys'])
+        performance = ' '.join(
+            (f"На {day(row['date'])} MAE снизилась на {amount(row['gain'], unit)} после добавления тройки."
+             if row.get('gain', 0) > 0 else
+             f"На {day(row['date'])} MAE с тройкой {amount(row['tripleMae'], unit)}, с парами {amount(row['pairMae'], unit)}."
+             if 'gain' in row else f"На {day(row['date'])} недостаточно наблюдений в диапазоне обучения.")
+            for row in triple['validation'])
+        verdict = ('Улучшение на проверенных датах подтверждено.' if triple['confirmed'] else
+                   'Улучшение на проверенных датах не подтверждено.')
+        facts['higher_order.' + str(i)] = evidence(names, f'«{names}». {verdict} {performance}',
+            '#higher-order', detail=str(i), meta={'confirmed': triple['confirmed']})
 
 
 def band_label(value):

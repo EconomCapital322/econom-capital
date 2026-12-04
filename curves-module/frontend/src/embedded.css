@@ -22,8 +22,8 @@
   --curve-dialog-input-border: var(--control-line);
   --curve-panel-radius: var(--radius);
   --curve-parameter-size: 20px;
-  --curve-heading-size: 36px;
-  --curve-subtitle-size: 18px;
+  --curve-heading-size: clamp(28px, 2.7vw, 34px);
+  --curve-subtitle-size: 14px;
   --curve-section-gap: 24px;
   --bs-body-color: var(--ink);
 }
@@ -50,7 +50,7 @@
 
 .curve-app::before { content: none; }
 .curve-app .curve-page { display: block; padding: 0; }
-.curve-page__heading h1 { font-size: var(--curve-heading-size); font-weight: 700; letter-spacing: 0; line-height: 1.15; }
+.curve-page__heading h1 { font-size: var(--curve-heading-size); font-weight: 690; letter-spacing: -.045em; line-height: 1.15; }
 .curve-page__heading p { margin-top: 5px; font-size: var(--curve-subtitle-size); font-weight: 400; }
 .calculation-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 20px; margin-bottom: 24px; }
 .calculation-toolbar .calculation-controls {
@@ -111,12 +111,12 @@
 .curve-app .curve-preparation-error { padding: 10px 13px; border-radius: var(--control); background: var(--error-bg); }
 .curve-app .curve-preparation-error .run-calculation { margin-inline-start: auto; }
 .calculation-hint, .calculation-status { margin: 0 0 12px; }
-.curve-status, .data-availability { margin: 0; padding: 0; color: var(--muted); font-size: 12px; }
+.curve-status, .data-availability { margin: 0; padding: 0; color: var(--muted-strong); font-size: 13px; }
 .curve-status { padding: 13px 0; border-top: 1px solid var(--rule); }
 .curve-result-message { margin: 0 0 10px; color: var(--muted-strong); overflow-wrap: anywhere; font-size: 13px; }
 .curve-result-message[role="alert"] { color: var(--negative); }
 .results-region { min-width: 0; margin: 0 0 12px; }
-.results-panel { border: 3px solid var(--surface-subtle); border-radius: var(--curve-panel-radius); background: var(--surface); box-shadow: none; }
+.results-panel { border: 1px solid var(--rule); border-radius: var(--curve-panel-radius); background: var(--surface); box-shadow: none; }
 .curve-app .results-panel--graph { height: auto; }
 .curve-app .results-panel--graph > [role="tabpanel"] { display: block; overflow: visible; }
 .curve-app .results-panel--table { height: 460px; }
@@ -162,7 +162,7 @@
   margin-bottom: 7px;
   border-bottom: 1px solid var(--rule);
 }
-.results-panel h2 { font-size: 28px; font-weight: 600; line-height: 1.3; }
+.results-panel h2 { font-size: 21px; font-weight: 670; letter-spacing: -.032em; line-height: 1.25; }
 .results-view-tabs::before { border-radius: var(--control); background: var(--accent-solid); transition-duration: var(--enter); }
 .results-view-tabs .nav-link { width: auto; min-width: 100px; height: 41px; padding: 5px 12px; border-radius: 20px; font-size: 18px; line-height: 1.5; transition-duration: var(--fast); }
 .results-view-tabs .nav-link.active { color: #fff; }
@@ -229,5 +229,5 @@
   }
   .result-export .app-button { width: 100%; min-height: 44px; justify-content: center; padding-inline: 5px; font-size: 12px; }
   .parameter-help__content { left: auto; right: -60px; }
-  .scenario-option, .scenario-option span { min-height: 29px; }
+  .scenario-option, .scenario-option span { min-height: 42px; }
 }

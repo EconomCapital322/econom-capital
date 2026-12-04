@@ -768,6 +768,7 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     await newPair.click();
     assert.equal(await page.getByLabel('Пара факторов').inputValue(), pairKey);
     await recordThemes(page, '07-interactions');
+    await page.getByRole('heading', { name: 'Тройные взаимодействия' }).waitFor();
     await method.getByText('Методология и выгрузки', { exact: true }).click();
     assert.match(await method.locator('.formula').textContent(), /SHAP/);
     await method.getByRole('link', { name: 'Взаимодействия CSV', exact: true }).waitFor();
@@ -843,6 +844,87 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
       await once(server, 'close');
     }
     await rm(data, { recursive: true, force: true });
+  }
+});
+
+test('share report, higher order results, and weighted revision', { timeout: 95_000 }, async () => {
+  const data = await mkdtemp(join(tmpdir(), 'spectrum-quotient-'));
+  const server = spawn(python, ['-m', 'service.server', '--port', '0'], {
+    env: { ...process.env, SPECTRUM_DATA_DIR: data, SPECTRUM_LLM_ENABLED: '0',
+      SPECTRUM_CURVES_URL: 'http://127.0.0.1:1' }, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let browser;
+  try {
+    const origin = await waitForServer(server);
+    browser = await browserType.launch({ headless: true, executablePath: process.env.SPECTRUM_CHROME || undefined });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(30_000);
+    const lines = ['date,id,value,x,z,w,exposure'];
+    let seed = 12;
+    const draw = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32) * 4 - 2;
+    for (let month = 1; month <= 8; month++) {
+      for (let id = 0; id < 150; id++) {
+        const [x, z, w, sample] = [draw(), draw(), draw(), draw()];
+        lines.push(`2025-0${month}-25,d-${id},${160 + 15 * x * z * w + sample},${x},${z},${w},${390 + 10 * z}`);
+      }
+    }
+    await page.goto(origin + '/#data');
+    await page.getByRole('button', { name: 'Таблица CSV', exact: true }).click();
+    await page.getByLabel('Файл истории').setInputFiles({
+      name: 'share.csv', mimeType: 'text/csv', buffer: Buffer.from(lines.join('\n')),
+    });
+    await page.getByRole('button', { name: 'Загрузить CSV', exact: true }).click();
+    const setup = page.locator('#mapping-form');
+    await setup.getByLabel('ID', { exact: true }).selectOption('id');
+    await setup.getByLabel('Агрегация', { exact: true }).selectOption('share');
+    await setup.getByLabel('Числитель', { exact: true }).selectOption('value');
+    await setup.getByLabel('Знаменатель', { exact: true }).selectOption('exposure');
+    await setup.getByRole('button', { name: 'Рассчитать вклады' }).click();
+    await page.locator('.report-scope').getByText('Доля, %', { exact: true }).waitFor();
+    assert.match(await page.locator('.report-hero').innerText(), /п\. п\./);
+    await page.getByRole('button', { name: 'Подробный анализ', exact: true }).click();
+    await page.getByRole('button', { name: 'Взаимодействия', exact: true }).click();
+    await page.getByRole('button', { name: 'Рассчитать детализацию' }).click();
+    const higherOrder = page.locator('#higher-order');
+    await higherOrder.getByRole('heading', { name: 'Тройные взаимодействия' }).waitFor();
+    await higherOrder.getByRole('img', { name: /Сравнение моделей/ }).first().waitFor();
+    await noOverflow(page, [[1920, 1080], [1440, 900], [390, 844], [320, 720]]);
+    const tableBounds = await higherOrder.locator('.table-wrap').first().boundingBox();
+    const comparisonBounds = await higherOrder.getByRole('columnheader', { name: 'MAE тройки' }).first().boundingBox();
+    assert.ok(comparisonBounds.x + comparisonBounds.width <= tableBounds.x + tableBounds.width,
+      'Both MAE columns remain visible at 320 px before scrolling the table. ' + JSON.stringify({ tableBounds, comparisonBounds }));
+    await record(page, '12-triple-mobile', '#higher-order');
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await recordThemes(page, '12-triple-desktop', '#higher-order');
+    const read = async () => (await page.request.get(origin + '/api/workspace')).json();
+    const work = await read();
+    assert.equal(work.report.selectionReused, true);
+    assert.ok(work.report.higherOrder.triples.some(triple => triple.confirmed), JSON.stringify(work.report.higherOrder));
+    const exportUrl = `${origin}/api/export/${work.id}/reports/${work.report.analysisId}`;
+    const downloaded = await (await page.request.get(exportUrl + '/analysis.html')).text();
+    assert.match(downloaded, /Числитель и знаменатель/);
+    assert.match(downloaded, /Тройные взаимодействия/);
+    const csv = await (await page.request.get(exportUrl + '/factors.csv')).text();
+    assert.match(csv, /denominator_change/);
+    assert.match(csv, /п\. п\./);
+    await page.getByRole('button', { name: 'К обзору', exact: true }).click();
+    await page.getByRole('button', { name: 'Изменить параметры', exact: true }).click();
+    const drawer = page.locator('#compare-form');
+    await drawer.getByLabel('Агрегация', { exact: true }).selectOption('weighted_mean');
+    await drawer.getByLabel('Вес', { exact: true }).selectOption('exposure');
+    await drawer.getByRole('button', { name: 'Рассчитать вклады' }).click();
+    await page.locator('.report-scope').getByText('Взвешенное среднее', { exact: true }).waitFor();
+    const weighted = await read();
+    assert.equal(weighted.report.aggregation, 'weighted_mean');
+    assert.notEqual(weighted.report.analysisId, work.report.analysisId);
+    assert.equal(weighted.report.selectionReused, false);
+    await recordThemes(page, '13-weighted-wide', undefined, false);
+  } finally {
+    try { await browser?.close(); } finally {
+      server.kill();
+      await once(server, 'exit');
+      await rm(data, { force: true, recursive: true });
+    }
   }
 });
 

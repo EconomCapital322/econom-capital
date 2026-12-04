@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from service.attribution import analyze
+from service.attribution import analyze, diagnostic_refit_count
 from service.effects import form
 from service.panel import extract_csv
 from examples.benchmark import SETTINGS as BENCHMARK_SETTINGS, build_panel
@@ -49,6 +49,23 @@ def fixture(kind, *, leading=0, altered=False):
 
 
 class MLDiagnosticsTest(unittest.TestCase):
+    def test_a_good_date_cannot_mask_losing_to_the_baseline_on_another_date(self):
+        rng = np.random.default_rng(8143)
+        raw = StringIO()
+        writer = csv.writer(raw)
+        writer.writerow(['date', 'id', 'y', 'x'])
+        for month in range(1, 9):
+            for i, x in enumerate(rng.uniform(-5 if month < 8 else -2, 5 if month < 8 else 2, 120)):
+                y = (10 if month < 8 else -1) * x + rng.normal(0, .1)
+                writer.writerow([f'2026-{month:02d}-25', i, y, x])
+        report = analyze(extract_csv(raw.getvalue()), {'dateColumn': 'date', 'idColumn': 'id', 'target': 'y'}, diagnostics=False)
+        first, last = report['validation']
+        self.assertLess(first['mae'], first['median']['mae'])
+        self.assertGreater(last['mae'], last['median']['mae'])
+        self.assertLess(first['mae'] + last['mae'], first['median']['mae'] + last['median']['mae'])
+        self.assertFalse(report['criteria']['beatsMedianOnComparisonDates'])
+        self.assertEqual(report['status'], 'caution')
+
     def test_nonlinear_target_copy_is_excluded_and_training_is_reproducible(self):
         panel, _ = build_panel('leakage', 100, 9421)
         first = analyze(panel, BENCHMARK_SETTINGS, diagnostics=False)
@@ -70,7 +87,31 @@ class MLDiagnosticsTest(unittest.TestCase):
                     self.assertFalse(pair['checks']['beatsAdditive'], pair)
                 else:
                     self.assertEqual(pair['checks']['predictiveSignal'], kind == 'pair', pair)
-                self.assertEqual(len(pair['refits']), 2)
+                self.assertEqual(len(pair['refits']), diagnostic_refit_count())
+
+    def test_refit_budget_and_seed_sequence(self):
+        panel, _ = build_panel('linear', 30, 9421)
+        with patch.dict(os.environ, {'SPECTRUM_DIAGNOSTIC_REFITS': '3'}):
+            quick = analyze(panel, BENCHMARK_SETTINGS, diagnostics=False)
+            deep = analyze(panel, BENCHMARK_SETTINGS)
+        self.assertEqual(quick['stability']['seeds'], [173, 941])
+        self.assertEqual(deep['stability']['seeds'], [173, 941, 2053])
+        self.assertTrue(all('refitMagnitudeDeviation' in item for item in deep['factors']))
+
+    def test_third_order_gain_is_separate_from_a_strong_pair(self):
+        for case in ('three_way', 'pair'):
+            panel, _ = build_panel(case, 160, 9421)
+            report = analyze(panel, BENCHMARK_SETTINGS)
+            findings = report['higherOrder']['triples']
+            with self.subTest(case=case):
+                self.assertEqual(report['higherOrder']['validationDates'], ['2026-07-25', '2026-08-25'])
+                if case == 'three_way':
+                    real = next(item for item in findings if set(item['keys']) == {'x', 'z', 'w'})
+                    self.assertTrue(real['confirmed'], real)
+                    self.assertTrue(all(row['interval'][0] > 0 for row in real['validation']))
+                else:
+                    self.assertTrue(findings)
+                    self.assertFalse(any(item['confirmed'] for item in findings), findings)
 
     def test_ale_excludes_extreme_tail_and_detects_regimes(self):
         dirty, _ = build_panel('dirty', 180, 9421)
@@ -157,7 +198,9 @@ class MLDiagnosticsTest(unittest.TestCase):
         self.assertTrue(all('slope' in point for point in size['points']))
         with patch.dict(os.environ, {'SPECTRUM_RESIDUAL_LIMIT': '.21', 'SPECTRUM_RANK_LIMIT': '.82', 'SPECTRUM_SIGN_LIMIT': '.86'}):
             revised = analyze(fixture('u'), {**FIELDS, 'features': ['size', 'rate', 'group']}, diagnostics=False)
-        self.assertEqual(revised['reliabilityThresholds'], {'residualAndAggregate': .21, 'rank': .82, 'sign': .86})
+        self.assertEqual(revised['reliabilityThresholds'],
+                         {'residualAndAggregate': .21, 'rank': .82, 'sign': .86, 'magnitude': .5,
+                          'absoluteResolution': 8 * math.ulp(max(abs(revised['start']), abs(revised['end'])))})
         self.assertEqual(revised['model'], report['model'])
         report = analyze(fixture('mixed'), {**FIELDS, 'features': ['size', 'rate', 'corr_proxy']})
         plots = next(item['plots'] for item in report['effects'] if item['key'] == 'size')
@@ -173,8 +216,8 @@ class MLDiagnosticsTest(unittest.TestCase):
         self.assertEqual(null['model']['key'], 'median')
         self.assertEqual(null['modelChange'], 0)
         self.assertIn(null['status'], ('caution', 'insufficient'))
-        with self.assertRaisesRegex(ValueError, 'суммируемую'):
-            analyze(fixture('linear'), {**FIELDS, 'aggregation': 'mean'})
+        with self.assertRaisesRegex(ValueError, 'отдельную числовую колонку'):
+            analyze(fixture('linear'), {**FIELDS, 'aggregation': 'weighted_mean'})
 
     def test_sign_can_be_unstable_even_when_the_bootstrap_agrees(self):
         def invert_one_refit(training, first, last, features, kinds, name, reference, *, keep_models=False):

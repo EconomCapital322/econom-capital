@@ -57,7 +57,7 @@ function nice(value, floor = 0.01) {
   return ([1, 2, 2.5, 5, 10].find((t) => t * magnitude >= value) ?? 10) * magnitude;
 }
 
-export function waterfall({ start, end, bars, active, unit }) {
+export function waterfall({ start, end, bars, active, unit, changeUnit = unit }) {
   const w = 920, h = 260, l = 74, r = 19, t = 24, b = 220;
   const values = [{ key: 'start', label: 'Начало', value: start, total: true }];
   let current = start;
@@ -83,7 +83,7 @@ export function waterfall({ start, end, bars, active, unit }) {
   const figureText = (entry) => entry.gap?.belowCent ? '< 0,01' : entry.total ? short(entry.value) : displayNumber(entry.value, '', 'change');
   const waterfallId = ++nextPlot;
   const barControl = (entry, id) => {
-    const figure = entry.gap?.hint || (entry.total ? exact(entry.value, unit) : signed(entry.value, unit));
+    const figure = entry.gap?.hint || (entry.total ? exact(entry.value, unit) : signed(entry.value, changeUnit));
     return `<g tabindex="0" role="button" aria-pressed="${active === entry.key}" data-key="${esc(entry.key)}" data-action="factor"
       data-tip-title="${esc(entry.label)}" data-tip-value="${esc(figure)}" aria-labelledby="${id}-label ${id}-value" aria-describedby="${id}-exact">
       <desc id="${id}-exact">${esc(entry.label)} · ${esc(figure)}</desc>`;
