@@ -43,7 +43,7 @@
   --report-width: 1364px;
   --sheet-inset: clamp(16px, 2.4vw, 28px);
   --ease-ui: cubic-bezier(.22, 1, .36, 1);
-  --ease-exit: cubic-bezier(.4, 0, 1, 1);
+  --ease-exit: cubic-bezier(.32, 0, .30, 1);
   --fast: 140ms;
   --enter: 215ms;
   --motion-tab: 215ms;
@@ -51,7 +51,8 @@
   --motion-pane: 340ms;
   --motion-chart: 360ms;
   --motion-spinner: 850ms;
-  --motion-exit: 175ms;
+  --motion-exit: 240ms;
+  --motion-dock: 320ms;
   --accent: #1eaff7;
   --accent-focus: #007fba;
   --accent-dark: #076f9d;
@@ -60,7 +61,6 @@
   --accent-soft: #e6f6ff;
   --accent-line: #b7dff4;
   --canvas: #f3f7fa;
-  --canvas-light: #e6f4fb;
   --surface: #fff;
   --surface-subtle: #f3f6f9;
   --surface-hover: #eff7fc;
@@ -126,7 +126,6 @@
   --accent-soft: #1c3445;
   --accent-line: #35617c;
   --canvas: #14151c;
-  --canvas-light: #1b2533;
   --surface: #1b1d27;
   --surface-subtle: #222633;
   --surface-hover: #222d3a;
@@ -267,7 +266,6 @@ p.note + p.note { margin-top: 6px; }
 .report-summary {
   margin-top: var(--s5);
   padding: var(--s4) var(--sheet-inset) 0;
-  background: linear-gradient(135deg, var(--surface) 36%, var(--report-tint));
 }
 .report-sheet { margin-top: var(--s4); }
 .report-totals {
@@ -677,7 +675,7 @@ progress { width: 100%; height: 6px; accent-color: var(--accent); }
 .status p + p { margin-top: 4px; }
 .job { display: grid; gap: 6px; }
 dialog { width: min(780px, calc(100% - 22px)); max-height: calc(100dvh - 22px); padding: 18px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface); color: var(--ink); box-shadow: var(--glass-modal-shadow); }
-dialog::backdrop { background: var(--glass-veil); animation: veil-in var(--enter) var(--ease-ui) both; }
+dialog::backdrop { background: var(--glass-veil); }
 #factor-drawer, #assistant-drawer { inset: 0 0 0 auto; margin: 0; width: min(474px, 100%); height: 100dvh; max-height: none; max-width: none; padding: 0; border-radius: 18px 0 0 18px; border-right: 0; }
 #factor-drawer[open] { display: grid; grid-template-rows: auto minmax(0,1fr) auto; }
 #assistant-drawer[open] { display: grid; grid-template-rows: auto minmax(0,1fr) auto; }
@@ -701,10 +699,6 @@ dialog::backdrop { background: var(--glass-veil); animation: veil-in var(--enter
 @keyframes lift-in {
   from { opacity: 0; transform: translateY(5px); }
   to { opacity: 1; transform: translateY(0); }
-}
-@keyframes veil-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
 }
 
 @media (max-width: 780px) {

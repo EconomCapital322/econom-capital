@@ -141,6 +141,38 @@ test('workspace keeps report context and adapts panels to motion and display pre
     await launcher.click();
     await assistant.waitFor({ state: 'hidden' });
 
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.waitForFunction(() => document.documentElement.dataset.motion === 'full');
+    await launcher.click();
+    await page.waitForFunction(() => !document.body.getAnimations().some(item => item.transitionProperty === 'grid-template-columns'));
+    assert.equal(await page.locator('#waterfall .chart-waterfall').isVisible(), true,
+      'Docking at desktop width leaves the waterfall in its regular orientation.');
+    const collapse = await assistant.evaluate(dialog => {
+      const workspace = document.querySelector('.workspace');
+      const start = workspace.getBoundingClientRect().width;
+      dialog.querySelector('.drawer-head form button').click();
+      const layout = document.body.getAnimations().find(item => item.transitionProperty === 'grid-template-columns');
+      if (!layout) return null;
+      layout.pause();
+      layout.currentTime = layout.effect.getComputedTiming().duration / 2;
+      const report = workspace.getBoundingClientRect();
+      const gap = dialog.getBoundingClientRect().left - report.right;
+      const open = dialog.open;
+      const scrollWidth = document.documentElement.scrollWidth;
+      const launcher = document.querySelector('[data-action="open-global-assistant"]');
+      launcher.click();
+      const reversed = workspace.getBoundingClientRect().width;
+      return { start, mid: report.width, end: innerWidth, gap, open, reversed, scrollWidth };
+    });
+    assert.ok(collapse?.open && collapse.mid > collapse.start + 1 && collapse.mid < collapse.end - 1,
+      'Closing the assistant keeps the panel present while the report regains width.');
+    assert.ok(Math.abs(collapse.gap) <= 1, 'The assistant edge follows the report as it reflows.');
+    assert.ok(collapse.scrollWidth <= collapse.end + 1, 'Moving the assistant leaves the document width unchanged.');
+    assert.ok(Math.abs(collapse.reversed - collapse.mid) <= 1, 'Reopening reverses the transition from its current width.');
+    await launcher.click();
+    await assistant.waitFor({ state: 'hidden' });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+
     await page.getByRole('button', { name: 'Подробный анализ', exact: true }).click();
     await page.getByRole('button', { name: 'Сделки', exact: true }).click();
     const methodology = page.locator('#analysis-methodology');

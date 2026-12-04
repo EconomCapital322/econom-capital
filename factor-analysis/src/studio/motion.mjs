@@ -7,11 +7,11 @@ export const motionAllowed = () => root.dataset.motion !== 'reduced' && !documen
 
 const motionTokens = getComputedStyle(root);
 const easing = motionTokens.getPropertyValue('--ease-ui');
+const exitEasing = motionTokens.getPropertyValue('--ease-exit');
 export const motionDuration = (name) => Number.parseFloat(motionTokens.getPropertyValue(name));
 const settings = {
   indicator: { tempo: '--motion-navigation', damping: .78, frequency: 10.4 },
   panel: { tempo: '--motion-pane', damping: .9, frequency: 9.2 },
-  dismissal: { tempo: '--motion-exit', damping: .92, frequency: 8.3 },
   content: { tempo: '--motion-tab', damping: .96, frequency: 9.6 },
 };
 
@@ -74,7 +74,7 @@ function move(element, kind, from, to, render, velocity = velocityOf(element)) {
       [key, to[key] + amplitude * (distance * cos + oscillation * sin)]));
   };
   const frames = Array.from({ length: 25 }, (_, step) => render(step === 24 ? to : sample(step / 24)));
-  const animation = play(element, frames, { duration, fill: kind === 'dismissal' ? 'forwards' : 'none' });
+  const animation = play(element, frames, { duration });
   if (animation) trajectories.set(element, { animation, duration, sample });
   return animation;
 }
@@ -139,7 +139,7 @@ function panelPose(dialog) {
 }
 
 function panelOffset(dialog) {
-  if (dialog.dataset.presentation === 'docked') return { x: 0, y: 7, sx: 1, sy: 1, opacity: .8 };
+  if (dialog.dataset.presentation === 'docked') return { x: 0, y: 0, sx: 1, sy: 1, opacity: .94 };
   const side = dialog.matches('#factor-drawer, #assistant-drawer, #inspector[data-kind="deal"]');
   if (!side) return { x: 0, y: 10, sx: .984, sy: .984, opacity: .6 };
   const fullScreen = dialog.offsetWidth >= innerWidth - 1;
@@ -152,12 +152,27 @@ const panelFrame = ({ x, y, sx, sy, opacity }) => ({
   opacity: Math.max(0, Math.min(1, opacity)),
 });
 
+function movePanel(dialog, from, to, { exit = false, velocity } = {}) {
+  if (dialog.dataset.presentation === 'docked') {
+    // The grid track moves the panel and clips it at the viewport edge.
+    return play(dialog, [{ opacity: from.opacity }, { opacity: exit ? .94 : to.opacity }], {
+      duration: motionDuration('--motion-dock'), easing: exitEasing, fill: exit ? 'forwards' : 'none',
+    });
+  }
+  if (exit) {
+    return play(dialog, [panelFrame(from), panelFrame(to)], {
+      duration: motionDuration('--motion-exit'), easing: exitEasing, fill: 'forwards',
+    });
+  }
+  return move(dialog, 'panel', from, to, panelFrame, velocity);
+}
+
 export function openPanel(dialog, source, { modal = true } = {}) {
   if (dialog.open) {
     if (closing.has(dialog)) {
       closing.delete(dialog);
       delete dialog.dataset.closing;
-      move(dialog, 'panel', panelPose(dialog), restingPanel, panelFrame);
+      movePanel(dialog, panelPose(dialog), restingPanel);
     }
     return;
   }
@@ -165,7 +180,7 @@ export function openPanel(dialog, source, { modal = true } = {}) {
   if (modal && source?.focus && source !== document.activeElement) source.focus({ preventScroll: true });
   if (modal) dialog.showModal();
   else dialog.show();
-  if (motionAllowed()) move(dialog, 'panel', panelOffset(dialog), restingPanel, panelFrame, {});
+  if (motionAllowed()) movePanel(dialog, panelOffset(dialog), restingPanel, { velocity: {} });
 }
 
 export function requestClose(dialog, value) {
@@ -177,17 +192,19 @@ export function requestClose(dialog, value) {
   dialog.dataset.closing = '';
   const start = panelPose(dialog);
   const end = { ...panelOffset(dialog), opacity: 0 };
-  const animation = move(dialog, 'dismissal', start, end, panelFrame);
+  const animation = movePanel(dialog, start, end, { exit: true });
   closing.set(dialog, animation);
-  animation.finished.then(() => {
+  const layout = dialog.dataset.presentation === 'docked'
+    ? document.body.getAnimations().find(item => item.transitionProperty === 'grid-template-columns') : null;
+  Promise.allSettled([animation.finished, layout?.finished]).then(([result]) => {
     if (closing.get(dialog) !== animation) return;
     closing.delete(dialog);
-    animation.cancel();
-    if (dialog.open) dialog.close(value);
-  }, () => {
-    if (closing.get(dialog) !== animation) return;
-    closing.delete(dialog);
-    delete dialog.dataset.closing;
+    if (result.status === 'fulfilled') {
+      if (dialog.open) dialog.close(value);
+      animation.cancel();
+    } else {
+      delete dialog.dataset.closing;
+    }
   });
 }
 

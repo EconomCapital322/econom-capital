@@ -120,6 +120,24 @@
 .parameters-modal { --bs-modal-width: 542px; --bs-modal-margin: 16px; --bs-modal-border-radius: 20px; --bs-modal-border-width: 0; --bs-modal-bg: var(--color-white); font-family: var(--font-family), sans-serif; color: var(--curve-dialog-text); }
 .parameters-modal .modal-dialog { width: calc(100% - 32px); max-width: 542px; margin-inline: auto; }
 .parameters-modal .modal-content { padding: 38px 22px 25px 25px; border: 0; border-radius: 20px; box-shadow: none; }
+.parameters-modal, .parameters-backdrop {
+  --curve-dialog-duration: var(--motion-pane, 340ms);
+  --curve-dialog-ease: var(--ease-ui, cubic-bezier(.22, 1, .36, 1));
+}
+.parameters-modal[data-closing], .parameters-backdrop[data-closing] {
+  --curve-dialog-duration: var(--motion-exit, 240ms);
+  --curve-dialog-ease: var(--ease-exit, cubic-bezier(.32, 0, .30, 1));
+}
+.parameters-modal .modal-content {
+  transition: opacity var(--curve-dialog-duration) var(--curve-dialog-ease), transform var(--curve-dialog-duration) var(--curve-dialog-ease);
+}
+.parameters-backdrop { transition: opacity var(--curve-dialog-duration) var(--curve-dialog-ease); }
+.parameters-modal[data-closing] .modal-content { transform: translateY(6px) scale(.99); opacity: 0; pointer-events: none; }
+.modal-backdrop.parameters-backdrop[data-closing] { opacity: 0; }
+@starting-style {
+  .parameters-modal .modal-content { transform: translateY(6px) scale(.99); opacity: 0; }
+  .modal-backdrop.parameters-backdrop.show { opacity: 0; }
+}
 .parameters-modal .modal-header { padding: 0; border: 0; }
 .parameters-modal .modal-title { color: var(--curve-dialog-text); margin: 0; font-size: 28px; font-weight: 700; line-height: 35px; letter-spacing: 0; }
 .dialog-close { position: absolute; top: 23px; right: 18px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; background: transparent; color: #000; font-size: 0; }
@@ -238,7 +256,7 @@
 .parameter-input--edited .input-group-text { color: var(--color-text-primary); }
 
 @media (prefers-reduced-motion: reduce) {
-  .results-view-tabs::before, .results-view-tabs .nav-link { transition: none; }
+  .results-view-tabs::before, .results-view-tabs .nav-link, .parameters-modal .modal-content, .parameters-backdrop { transition: none; }
 }
 
 /* Only the data rows scroll vertically; headings stay above the scroll track. */

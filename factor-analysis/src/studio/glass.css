@@ -5,15 +5,6 @@ body {
   background: var(--canvas);
   color: var(--ink);
 }
-body::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto;
-  height: 330px;
-  pointer-events: none;
-  z-index: -1;
-  background: linear-gradient(180deg, var(--canvas-light), transparent);
-}
 .workspace { min-width: 0; container: workspace / inline-size; }
 .page-heading { margin-bottom: var(--s5); }
 .report-layout { container: report / inline-size; }
@@ -21,10 +12,10 @@ body::before {
 .overview-tools .segmented { flex-wrap: nowrap; }
 .overview-tools .segmented button { white-space: nowrap; }
 
-@container report (min-width: 960px) {
+@container report (width >= 968px) {
   .attribution:has(.driver-overview) {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) clamp(210px, 22%, 284px);
+    grid-template-columns: minmax(0, 1fr) clamp(180px, 19%, 270px);
     gap: var(--s1) var(--s5);
     align-items: start;
   }
@@ -39,7 +30,7 @@ body::before {
     border-inline-start: 1px solid var(--rule);
   }
 }
-@container report (max-width: 959px) {
+@container report (width < 968px) {
   .driver-overview {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -241,8 +232,11 @@ dialog[data-glass] {
   box-shadow: inset 0 1px 0 var(--glass-rim), var(--glass-modal-shadow);
 }
 dialog[data-closing] { pointer-events: none; }
-dialog[data-closing]::backdrop { animation: fade-veil var(--motion-exit) ease-out both; }
-@keyframes fade-veil { to { opacity: 0; } }
+dialog::backdrop { opacity: 1; transition: opacity var(--motion-pane) var(--ease-ui); }
+dialog[data-closing]::backdrop { opacity: 0; transition: opacity var(--motion-exit) var(--ease-exit); }
+@starting-style {
+  dialog[open]::backdrop { opacity: 0; }
+}
 #factor-drawer, #assistant-drawer, #inspector[data-kind="deal"] {
   inset: var(--rail-inset) var(--rail-inset) var(--rail-inset) auto; margin: 0;
   width: min(490px, calc(100% - 2 * var(--rail-inset))); height: calc(min(100dvh, var(--panel-viewport, 100dvh)) - 2 * var(--rail-inset));
@@ -264,7 +258,11 @@ dialog[data-closing]::backdrop { animation: fade-veil var(--motion-exit) ease-ou
 .factor-evidence .drawer-dl { margin: 0 0 4px; padding: 5px 0; border-top: 0; }
 .factor-evidence .text-button { display: flex; }
 .factor-method { margin: 10px 0 2px; }
-#assistant-drawer { --assistant-pad: var(--s4); }
+#assistant-drawer {
+  --assistant-pad: var(--s4);
+  background-color: var(--surface);
+  box-shadow: var(--glass-modal-shadow);
+}
 .assistant-resize, .assistant-minimize { display: none; }
 .drawer-tools { display: flex; align-items: center; gap: 5px; }
 .assistant-top { min-width: 0; border-bottom: 1px solid var(--rule); }
@@ -274,7 +272,7 @@ dialog[data-closing]::backdrop { animation: fade-veil var(--motion-exit) ease-ou
 .assistant-mark {
   position: relative; display: inline-grid; place-items: center; flex: none;
   width: 34px; height: 34px; border: 1px solid var(--accent-line); border-radius: 11px;
-  background: linear-gradient(145deg, var(--accent-soft), var(--surface)); color: var(--accent-dark);
+  background: var(--accent-soft); color: var(--accent-dark);
 }
 .assistant-mark .icon { width: 17px; height: 17px; }
 .assistant-head .drawer-tools { gap: 2px; }
@@ -307,13 +305,11 @@ dialog[data-closing]::backdrop { animation: fade-veil var(--motion-exit) ease-ou
 .assistant:has(.assistant-exchange, .assistant-notice) .assistant-welcome { display: none; }
 .assistant-welcome {
   display: grid; justify-items: center; gap: var(--s1); padding: 20px 4px 14px;
-  background: radial-gradient(ellipse 110px 86px at 50% 43px, var(--accent-soft), transparent);
   text-align: center;
 }
 .assistant-welcome .assistant-mark {
   width: 55px; height: 55px; margin-bottom: var(--s3); border-radius: 17px;
-  background: linear-gradient(140deg, var(--accent-soft), var(--surface) 65%);
-  box-shadow: inset 0 1px 0 var(--glass-rim), 0 0 0 5px var(--surface-hover), var(--sheet-shadow);
+  box-shadow: var(--sheet-shadow);
 }
 .assistant-welcome .icon { width: 27px; height: 27px; }
 .assistant-welcome h3 { margin: 0; font: 600 18px/1.35 var(--font-heading); letter-spacing: -.025em; }
@@ -354,17 +350,12 @@ dialog[data-closing]::backdrop { animation: fade-veil var(--motion-exit) ease-ou
   border: 1px solid var(--rule); background: var(--surface); overflow-wrap: anywhere;
 }
 .assistant-pending {
-  overflow: hidden; border-color: var(--accent-line);
-  background: linear-gradient(120deg, var(--accent-soft), var(--surface) 80%);
+  border-color: var(--accent-line); background: var(--report-tint);
 }
 .assistant-pending .assistant-mark { margin-inline: 3px; }
 .assistant-pending .assistant-mark::after {
   content: ""; position: absolute; inset: -4px; border: 1px solid transparent;
   border-inline-end-color: var(--accent); border-radius: 14px; pointer-events: none;
-}
-.assistant-pending::after {
-  content: ""; position: absolute; inset-block-end: 0; inset-inline-start: 0; width: 32%; height: 2px;
-  background: linear-gradient(90deg, transparent, var(--accent), transparent); pointer-events: none;
 }
 .assistant-pending button { justify-self: start; min-height: 32px; font-size: 12px; }
 .assistant-author { font-size: 13px; font-weight: 710; line-height: 1.4; }
@@ -404,7 +395,7 @@ dialog[data-closing]::backdrop { animation: fade-veil var(--motion-exit) ease-ou
   outline: none; background: transparent; color: var(--ink); font-size: var(--type-body);
 }
 .ask-input input::placeholder { color: var(--muted-strong); }
-.ask-input > .button { min-width: 36px; min-height: 36px; height: 36px; padding: 0; border-radius: 9px; }
+.ask-input > .button { min-width: 36px; min-height: 36px; height: 36px; padding: 0; border-radius: 9px; background-image: none; }
 .ask-input > .button .icon { width: 17px; height: 17px; transform: rotate(-90deg); }
 .ask-input > .button:focus-visible { outline-offset: 1px; }
 .assistant-actions { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; column-gap: var(--s2); margin-top: 2px; }
@@ -418,37 +409,34 @@ dialog[data-closing]::backdrop { animation: fade-veil var(--motion-exit) ease-ou
 }
 
 :root:not([data-motion="reduced"]) .assistant-pending .assistant-mark::after { animation: assistant-orbit 1.9s linear infinite; }
-:root:not([data-motion="reduced"]) .assistant-pending .assistant-mark .icon { animation: assistant-spark 1.9s ease-in-out infinite; }
-:root:not([data-motion="reduced"]) .assistant-pending::after { animation: assistant-sweep 1.9s ease-in-out infinite; }
-.assistant-exchange[data-enter="sent"] .user-question { animation: assistant-question-in 280ms var(--ease-ui) both; }
-.assistant-exchange[data-enter="reply"] .assistant-reply { animation: assistant-reply-in 470ms var(--ease-ui) both; }
-.assistant-exchange[data-enter="reply"] .assistant-mark .icon { animation: assistant-reply-spark 470ms var(--ease-ui) both; }
-.assistant-exchange[data-enter="reply"] .assistant-lead { animation: assistant-reply-in 410ms 70ms var(--ease-ui) both; }
+.assistant-exchange[data-enter="sent"] .user-question { animation: assistant-question-in var(--motion-tab) var(--ease-ui) both; }
+.assistant-exchange[data-enter="reply"] .assistant-reply { animation: assistant-reply-in var(--motion-navigation) var(--ease-ui) both; }
 .assistant-notice[data-enter="cancelled"] { animation: lift-in var(--enter) var(--ease-ui) both; }
 @keyframes assistant-orbit { to { transform: rotate(1turn); } }
-@keyframes assistant-spark { 50% { transform: rotate(14deg) scale(1.18); } }
-@keyframes assistant-sweep { from { transform: translateX(-100%); } to { transform: translateX(320%); } }
-@keyframes assistant-question-in { from { opacity: 0; transform: translate(9px, 5px); } }
-@keyframes assistant-reply-in { from { opacity: 0; transform: translateY(9px); } }
-@keyframes assistant-reply-spark {
-  from { transform: rotate(-24deg) scale(.7); }
-  55% { transform: rotate(9deg) scale(1.13); }
-  to { transform: none; }
-}
+@keyframes assistant-question-in { from { opacity: 0; transform: translate(4px, 3px); } }
+@keyframes assistant-reply-in { from { opacity: 0; transform: translateY(6px); } }
 
-#assistant-restore { position: fixed; z-index: 15; inset: auto var(--rail-inset) var(--rail-inset) auto; border-radius: 99px; }
+#assistant-slot { display: contents; }
+#assistant-restore { position: fixed; z-index: 15; inset: auto var(--rail-inset) var(--rail-inset) auto; border-radius: 99px; background: var(--surface); }
 @media (min-width: 1180px) {
   body { display: grid; grid-template-columns: minmax(0, 1fr) var(--assistant-column, 0px); grid-template-rows: auto 1fr; column-gap: 0; }
   .navigation-shell { grid-column: 1 / -1; grid-row: 1; align-self: start; }
   .workspace { grid-column: 1; grid-row: 2; }
-  :root[data-assistant="docked"] { --assistant-column: calc(var(--assistant-width, 376px) + var(--rail-inset)); }
-  #assistant-drawer[data-presentation="docked"] {
-    position: sticky; align-self: start; justify-self: end; grid-column: 2; grid-row: 2; z-index: var(--layer-dock);
-    top: var(--dock-top); right: auto; bottom: auto; margin: var(--s2) var(--rail-inset) var(--rail-inset) 0;
-    width: var(--assistant-width, 376px); overflow: visible;
-    height: calc(min(100dvh, var(--panel-viewport, 100dvh)) - var(--dock-top) - var(--rail-inset));
+  :root[data-assistant="docked"]:has(#assistant-drawer[open]:not([data-closing])) {
+    --assistant-column: calc(var(--assistant-width, 376px) + var(--rail-inset));
   }
-  #assistant-drawer[data-presentation="docked"] { --assistant-pad: var(--density-pad); }
+  #assistant-slot:has(#assistant-drawer[open][data-presentation="docked"]) {
+    display: block; position: sticky; align-self: start; grid-column: 2; grid-row: 2; z-index: var(--layer-dock);
+    top: var(--dock-top); min-width: 0; margin-inline-start: calc(-1 * var(--s2));
+    height: calc(min(100dvh, var(--panel-viewport, 100dvh)) - var(--dock-top));
+    overflow: clip;
+  }
+  #assistant-drawer[data-presentation="docked"] {
+    --assistant-pad: var(--density-pad);
+    position: absolute; inset: auto; inset-block: var(--s2) var(--s1); inset-inline-start: var(--s2); margin: 0;
+    width: var(--assistant-width, 376px); height: auto; overflow: visible;
+    box-shadow: var(--glass-shadow);
+  }
   #assistant-drawer[data-presentation="docked"] .drawer-tools .icon-button { width: 36px; height: 36px; }
   #assistant-drawer[data-presentation="docked"] :is(.assistant-resize, .assistant-minimize) { display: inline-flex; }
   .assistant-resize {
@@ -628,7 +616,16 @@ dialog[data-closing]::backdrop { animation: fade-veil var(--motion-exit) ease-ou
 :root[data-interactive], :root[data-interactive] body {
   transition: background-color var(--enter) ease, color var(--enter) ease;
 }
-:root[data-interactive] :is(.navigation-shell, .report-sheet, .research-sheet, dialog[data-glass], .scenario-layout, .portfolio-layout, .holdings, .data-import) {
+@media (min-width: 1180px) {
+  :root[data-interactive]:not([data-assistant-resizing], [data-motion="reduced"]) body {
+    transition: grid-template-columns var(--motion-dock) var(--ease-exit), background-color var(--enter) ease, color var(--enter) ease;
+  }
+  :root[data-interactive]:not([data-assistant-resizing], [data-motion="reduced"]) #factor-drawer[data-adjacent] {
+    transition: right var(--motion-dock) var(--ease-exit), background-color var(--enter) ease, border-color var(--enter) ease;
+  }
+}
+:root[data-interactive] :is(.navigation-shell, .report-summary, .report-sheet, .research-sheet, dialog[data-glass], #assistant-drawer, .scenario-layout, .portfolio-layout, .holdings, .data-import),
+:root[data-interactive] #assistant-drawer :is(.assistant-mark, .assistant-context, .assistant-composer, .assistant-pending, .assistant-reply, .user-question) {
   transition: background-color var(--enter) ease, border-color var(--enter) ease;
 }
 :root[data-interactive] .chart :is(text, path, rect, polyline, circle) {
@@ -715,6 +712,7 @@ dialog[data-closing]::backdrop { animation: fade-veil var(--motion-exit) ease-ou
   --motion-chart: 0ms;
   --motion-spinner: 0ms;
   --motion-exit: 0ms;
+  --motion-dock: 0ms;
 }
 @media (forced-colors: active) {
   [data-glass], .selection-pill { border-color: CanvasText; box-shadow: none; }
