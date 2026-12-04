@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime
+from decimal import Decimal, localcontext
 from math import fsum
 import re
 
@@ -63,6 +64,11 @@ def related(pair, groups=None):
            and all(number(fact['value']) for fact in pair) and (groups is None or first['group'] in groups))
 
 
+def fact_value(fact):
+    exact = fact['meta'].get('decimal')
+    return Decimal(exact) if exact is not None else fact['value']
+
+
 def operation(request, facts, *, allow_arithmetic=True):
     expect(isinstance(request, dict) and set(request) == {'name', 'arguments'} and isinstance(request['arguments'], dict))
     name, args = request['name'], request['arguments']
@@ -79,24 +85,30 @@ def operation(request, facts, *, allow_arithmetic=True):
         expect(len(values) == 2)
         related(values)
         left, right = values
-        result = left['value'] - right['value']
         message = f'Подписанная разность «{left["title"]}» минус «{right["title"]}»'
     else:
         expect(all(item['group'] == 'contribution' and number(item['value']) for item in values))
-        result = fsum(item['value'] for item in values)
         message = 'Сумма вкладов «' + '», «'.join(item['title'] for item in values) + '»'
         if name == 'without':
             expect('metric.change' in facts)
-            result = facts['metric.change']['value'] - result
             ids = [*ids, 'metric.change']
             message = 'Изменение за вычетом вкладов «' + '», «'.join(item['title'] for item in values) + '»'
+    operands = [fact_value(facts[key]) for key in ids]
+    with localcontext() as context:
+        context.prec = 44
+        if name == 'compare':
+            operands[1] = -operands[1]
+        elif name == 'without':
+            operands = [operands[-1], *(-value for value in operands[:-1])]
+        result = sum(operands, Decimal(0)) if all(isinstance(value, Decimal) for value in operands) else fsum(operands)
     first = values[0]
     suffix = (' Это арифметика существующего разложения. Сделки, потоки и условия при этом не пересчитывались.'
               if name == 'without' else '')
     key = f'derived.{name}'
     fact = evidence(message, f'{message}: {amount(result, first["unit"])}.' + suffix,
-                    first['source'], detail=first['detail'], value=result, unit=first['unit'],
-                    group='derived', meta={'inputs': ids, 'operation': name})
+                    first['source'], detail=first['detail'], value=float(result), unit=first['unit'],
+                    group='derived', meta={'inputs': ids, 'operation': name,
+                                           **({'decimal': str(result)} if isinstance(result, Decimal) else {})})
     return {key: fact}
 
 
@@ -113,7 +125,7 @@ def grammar(kind, keys, selected, all_facts):
     if kind == 'value':
         expect(len(keys) == 1 and number(value))
         expect(keys[0] != 'derived.without')
-        return (TITLE + DASH + VAL, {'label': item['title'], 'value': amount(value, item['unit'])})
+        return (TITLE + DASH + VAL, {'label': item['title'], 'value': amount(fact_value(item), item['unit'])})
     if kind in MOVEMENT:
         expect(keys == ['metric.change'] and number(value))
         expect((value > 0 if kind == 'rise' else value < 0 if kind == 'fall' else value == 0))
@@ -123,15 +135,17 @@ def grammar(kind, keys, selected, all_facts):
         dates = r'(?: с \{\{before\}\} по \{\{after\}\})?'
         bridge = r'(?: с \{\{start\}\} до \{\{end\}\})?' if kind != 'flat' else ''
         return (TITLE + dates + ' ' + change + bridge,
-                {'label': meta['metric'], 'size': amount(abs(value), unit), 'before': day(meta['before']),
-                 'after': day(meta['after']), 'start': amount(meta['start'], unit), 'end': amount(meta['end'], unit)})
+                {'label': meta['metric'], 'size': amount(abs(fact_value(item)), unit), 'before': day(meta['before']),
+                 'after': day(meta['after']),
+                 'start': amount(Decimal(meta['startDecimal']) if meta.get('startDecimal') is not None else meta['start'], unit),
+                 'end': amount(Decimal(meta['endDecimal']) if meta.get('endDecimal') is not None else meta['end'], unit)})
     if kind in ('positive', 'negative'):
         expect(len(keys) == 1 and item['group'] == 'contribution' and number(value))
         expect(value > 0 if kind == 'positive' else value < 0)
         verb = r'(?:увеличил(?:а|и|о)?|поддержал(?:а|и|о)?)' if kind == 'positive' else r'(?:снизил(?:а|и|о)?|уменьшил(?:а|и|о)?)'
         attribution = r'(?:Модельный вклад |Вклад )' if model else r'(?:Вклад )?'
         return (attribution + TITLE + ' ' + verb + r' (?:оценку|прогноз|показатель|итог) на ' + ABS,
-                {'label': item['title'], 'size': amount(abs(value), item['unit'])})
+                {'label': item['title'], 'size': amount(abs(fact_value(item)), item['unit'])})
     if kind == 'relative':
         share = item['meta'].get('shareOfNetChange')
         expect(len(keys) == 1 and item['group'] == 'contribution' and number(share))
@@ -157,6 +171,8 @@ def grammar(kind, keys, selected, all_facts):
         expect(len(keys) == 1 and number(value))
         group = 'interaction' if kind == 'strongest' else 'contribution'
         expect(item['group'] == group)
+        if group == 'interaction':
+            expect(item['meta'].get('stable') is not False)
         pool = [fact['value'] for fact in all_facts.values() if fact['group'] == group and fact['unit'] == item['unit']]
         conditions = {'largest_positive': value > 0 and value == max(pool), 'largest_negative': value < 0 and value == min(pool),
                       'largest_absolute': abs(value) == max(map(abs, pool)), 'strongest': value > 0 and value == max(pool)}
@@ -185,6 +201,7 @@ def grammar(kind, keys, selected, all_facts):
         return pattern, slots
     if kind in ('pair_rises', 'pair_falls'):
         expect(len(keys) == 1 and item['group'] == 'interaction' and number(item['meta'].get('change')))
+        expect(item['meta'].get('changeStable') is not False)
         change = item['meta']['change']
         expect(change > 0 if kind == 'pair_rises' else change < 0)
         movement = MOVEMENT['rise' if kind == 'pair_rises' else 'fall']

@@ -20,7 +20,7 @@
 }
 
 :root:not([data-theme="dark"]) {
-  --canvas: #ffffff;
+  --canvas: #f5f8fa;
   --canvas-light: #e1f6ff;
   --canvas-secondary: #ffffff;
   --surface-subtle: #f5f5f5;
@@ -28,6 +28,8 @@
   --rule: #e7ebef;
   --control-line: #dbe4eb;
   --chart-guide: #747988;
+  --accent-solid: #006c9e;
+  --accent-hover: #075a86;
   --table-heading: #e6f6ff;
   --sheet-shadow: none;
   --glass-edge: #565c743b;
@@ -92,7 +94,7 @@ body {
   display: block; min-height: 100vh; padding: 0; isolation: isolate;
   background: var(--canvas); color: var(--ink);
 }
-body::before { content: ''; position: fixed; inset: 0; pointer-events: none; z-index: -1; box-shadow: inset 0 2px 250px rgb(0 180 251 / 14%); }
+body::before { content: ''; position: fixed; inset: 0; pointer-events: none; z-index: -1; box-shadow: inset 0 2px 250px rgb(0 180 251 / 4%); }
 .workspace { min-width: 0; container: workspace / inline-size; }
 main, .alert-container { --page-width: 1440px; }
 main { --report-width: 1364px; padding-top: 26px; }
@@ -112,6 +114,28 @@ h2, h3 { letter-spacing: 0; }
 .overview-tools { justify-content: flex-end; }
 .overview-tools .segmented { flex-wrap: nowrap; }
 .overview-tools .segmented button { white-space: nowrap; }
+
+.instrument-filter {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 12px;
+  align-items: end;
+  margin-block: 18px 14px;
+}
+.instrument-filter > button { justify-self: start; }
+.instrument-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-block: 12px 4px;
+}
+.instrument-pagination > .note { margin-inline-end: auto; }
+.deal-attribution .table-wrap { min-height: 0; }
+.deal-attribution th[scope="row"] { min-width: 7rem; }
+.deal-attribution td.num { white-space: nowrap; }
+.interaction-matrix .heatmap { min-width: max(580px, calc(120px + var(--pair-columns, 0) * 63px)); }
+.interaction-confirmed { border-color: var(--rule); background: var(--surface-subtle); }
 
 [data-glass="clear"] { --glass-fill: var(--glass-clear); --glass-fallback: var(--surface); --glass-blur: 10px; }
 [data-glass="frosted"] { --glass-fill: var(--glass-frosted); --glass-fallback: var(--surface-subtle); --glass-blur: 19px; }

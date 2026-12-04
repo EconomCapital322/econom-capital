@@ -169,7 +169,8 @@ def export(report, filename, ai=None):
         if report['mode'] == 'valuation':
             return csv_bytes([('cash_flow_factor', 'discount_factor', 'joint_already_allocated'),
                               ('cash_effect', 'discount_effect', report['decimal']['joint'])]), 'text/csv'
-        fields = ('a', 'b', 'strengthBefore', 'strength', 'change', 'rows', 'population', 'low', 'high', 'stable')
+        fields = ('a', 'b', 'strengthBefore', 'strength', 'change', 'rows', 'population', 'low', 'high', 'stable',
+                  'changeLow', 'changeHigh', 'changeStable', 'holdoutGain')
         return csv_bytes([fields, *[tuple(item.get(key) for key in fields) for item in report['interactions']]]), 'text/csv'
     fields = ('date', 'mae', 'rmse', 'r2', 'rows', 'bias', 'aggregateError', 'observedTotal', 'predictedTotal')
     if filename == 'quality.csv':

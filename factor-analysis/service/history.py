@@ -10,7 +10,7 @@ import shutil
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
 from .integration import (curve_metadata, discount_flows, read_rows, save_curves, summarize, write_rows)
-from .valuation import FILES, METHOD, load_snapshot, report_date
+from .valuation import FILES, METHOD, load_snapshot, report_date, verify_snapshot_source
 
 MAX_ARCHIVE = 16_000_000
 MAX_EXPANDED = 96_000_000
@@ -29,17 +29,23 @@ def classify(value):
 def pack(folder, periods, provenance):
     buffer = BytesIO()
     with ZipFile(buffer, 'w', compression=ZIP_DEFLATED, compresslevel=4) as archive:
-        archive.writestr('manifest.json', json.dumps({'format': FORMAT, 'method': METHOD, 'portfolioSource': classify(provenance),
-                         'dates': [{key: item[key] for key in ('date', 'runId', 'sha256')} for item in periods]}))
         expanded = 0
+        dates = []
         for period in periods:
             day = report_date(period['date']).isoformat()
+            snapshot = load_snapshot(folder, day)
+            verify_snapshot_source(snapshot, period)
+            dates.append({key: snapshot.source[key] for key in ('date', 'runId', 'sha256', 'fileSha256')})
             for name in FILES:
                 entry = folder / day / name
                 expanded += entry.stat().st_size
                 if expanded > MAX_EXPANDED:
                     raise ValueError('История слишком велика для ZIP. Выгрузите файлы по датам.')
                 archive.write(entry, f'{day}/{name}')
+        manifest = json.dumps({'format': FORMAT, 'method': METHOD, 'portfolioSource': classify(provenance), 'dates': dates}).encode()
+        if expanded + len(manifest) > MAX_EXPANDED:
+            raise ValueError('История слишком велика для ZIP. Выгрузите файлы по датам.')
+        archive.writestr('manifest.json', manifest)
     result = buffer.getvalue()
     if len(result) > MAX_ARCHIVE:
         raise ValueError('История слишком велика для ZIP. Выгрузите файлы по датам.')
@@ -53,7 +59,10 @@ def unpack(raw, folder, update):
         with ZipFile(BytesIO(raw)) as archive:
             entries = defaultdict(set)
             seen = set()
-            files = [entry for entry in archive.infolist() if not entry.is_dir()]
+            members = archive.infolist()
+            if len(members) > 12 * (len(FILES) + 3) + 1:
+                raise ValueError('В ZIP слишком много файлов или каталогов.')
+            files = [entry for entry in members if not entry.is_dir()]
             if len(files) > 12 * len(FILES) + 1 or sum(entry.file_size for entry in files) > MAX_EXPANDED:
                 raise ValueError('В ZIP допускается не более 12 дат и 96 МБ распакованных данных.')
             for member in files:
@@ -93,8 +102,11 @@ def unpack(raw, folder, update):
     for i, day in enumerate(sorted(entries)):
         update(i, len(entries), f'{day} · проверка выгрузок калькулятора и кривых')
         snapshot = load_snapshot(folder, day)
-        if day in checks and any(checks[day].get(key) != snapshot.source[key] for key in ('runId', 'sha256')):
-            raise ValueError(f'{day}. Снимок кривых не совпадает с контрольной суммой или ID в манифесте.')
+        if day in checks:
+            expected = checks[day]
+            if not {'runId', 'sha256'} <= expected.keys():
+                raise ValueError(f'{day}. В манифесте нет Run ID или контрольной суммы кривых.')
+            verify_snapshot_source(snapshot, expected)
         root = folder / day
         inputs = root / FILES[0]
         core = root / 'core'
@@ -126,6 +138,7 @@ def revalue(source, destination, workspace, day, curves, raw, update):
     for index, period in enumerate(periods):
         selected = period["date"]
         update(index, len(periods), f"{selected} · сохраняем исходные договоры и платежи")
+        verify_snapshot_source(load_snapshot(source, selected), period)
         shutil.copytree(source / selected, destination / selected)
     root = destination / day.isoformat()
     inputs, core = root / FILES[0], root / "core"
@@ -135,11 +148,12 @@ def revalue(source, destination, workspace, day, curves, raw, update):
     contracts = {row["deal_id"]: row for row in read_rows(inputs, ";")}
     flows = read_rows(root / FILES[1])
     rows, metrics = summarize(day, contracts, curves, core, flows, scenario)
-    updated = {**metrics, **curve_metadata(curves), "runId": curves["runId"], "sha256": link["sha256"], "curveSource": "pinned"}
+    snapshot = load_snapshot(destination, day.isoformat())
+    updated = {**metrics, **snapshot.source, **curve_metadata(curves), "sha256": link["sha256"], "curveSource": "pinned"}
     dataset = [row for row in read_rows(source / "dataset.csv") if row["date"] != day.isoformat()]
     dataset.extend(rows)
     dataset.sort(key=lambda row: row["date"])
     write_rows(destination / "dataset.csv", dataset, rows[0].keys())
-    return {**workspace, "id": destination.name, "periods": [
+    return {**{key: value for key, value in workspace.items() if key != "datasetSha256"}, "id": destination.name, "periods": [
         {**p, **updated} if p["date"] == day.isoformat() else p for p in periods
     ]}

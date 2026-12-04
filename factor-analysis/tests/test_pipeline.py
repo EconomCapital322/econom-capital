@@ -1,7 +1,8 @@
+import base64
 import csv
 from datetime import date, timedelta
 from decimal import Decimal
-from io import StringIO
+from io import BytesIO, StringIO
 import json
 import math
 import os
@@ -10,6 +11,7 @@ from shutil import copytree
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from service import server
 from service.cash_details import calculate_cash_details
@@ -55,6 +57,7 @@ class PipelineTest(unittest.TestCase):
         self.assertTrue(any(value < 0 for value in snapshot.actual['base'].values()))
         self.assertAlmostEqual(report['change'], math.fsum([report['cash'], report['discount'], report['additions'], report['exclusions']]), places=6)
         self.assertTrue(all(item.get('sha256') for item in report['sources']))
+        self.assertTrue(all(set(s['fileSha256']) == set(FILES) for s in report['snapshotSources']))
         with patch.dict(os.environ, {'SPECTRUM_LLM_ENABLED': '0'}):
             answer = explain(work, 'Как повлияло изменение кривой?')
         self.assertEqual(answer['analysisId'], report['analysisId'])
@@ -79,6 +82,55 @@ class PipelineTest(unittest.TestCase):
                     expected = next(line['delta'] for line in work['periods'][-1]['scenarios'] if line['code'] == code)
                     self.assertAlmostEqual(report['end'], expected, places=6)
 
+    def test_history_hashes_detect_a_changed_calculator_file_and_support_legacy_manifest(self):
+        work = self.workspace
+        raw = pack(self.folder, work['periods'], 'synthetic')
+        stamp = work['periods'][-1]['date']
+        with ZipFile(BytesIO(raw)) as original:
+            for unchanged in (True, False):
+                output = BytesIO()
+                with ZipFile(output, 'w', compression=ZIP_DEFLATED) as archive:
+                    for member in original.namelist():
+                        content = original.read(member)
+                        if unchanged and member == 'manifest.json':
+                            manifest = json.loads(content)
+                            for item in manifest['dates']:
+                                del item['fileSha256']
+                            content = json.dumps(manifest)
+                        elif not unchanged and member == f'{stamp}/{FILES[2]}':
+                            content += b'\n'
+                        archive.writestr(member, content)
+                with TemporaryDirectory() as name, patch.object(server, 'DATA', Path(name)):
+                    if unchanged:
+                        legacy = unpack(output.getvalue(), Path(name), self.update)
+                        self.assertEqual(legacy['periods'][-1]['runId'], work['periods'][-1]['runId'])
+                    else:
+                        encoded = base64.b64encode(output.getvalue()).decode()
+                        with self.assertRaisesRegex(ValueError, 'контрольная сумма'):
+                            server.import_history(encoded, self.update)
+                        self.assertEqual(list(Path(name).iterdir()), [])
+
+    def test_published_instrument_pages_are_snapshot_bound(self):
+        work = self.workspace
+        report = work['report']
+        page = server.instrument_page(self.folder, report, {'group': ['added'], 'sort': ['id']})
+        self.assertEqual(page['total'], report['added'])
+        self.assertTrue(all(row['group'] == 'added' and row['start'] == '0' for row in page['rows']))
+        self.assertEqual(server.instrument_page(self.folder, report, {'q': ['нет такого ID']})['rows'], [])
+        self.assertEqual(server.instrument_page(self.folder, report, {'page': ['999']})['page'], 2)
+
+    def test_import_digest_survives_profile_edits_and_rejects_replaced_table(self):
+        with TemporaryDirectory() as name, patch.object(server, 'DATA', Path(name)):
+            text = 'date,id,y\n2026-01-31,A,1\n2026-02-28,A,2\n'
+            work = server.import_dataset(text, 'input.csv')
+            folder = Path(name) / work['id']
+            settings = {'workspaceId': work['id'], 'dateColumn': 'date', 'idColumn': 'id', 'target': 'y'}
+            analyzed = server.analysis_task(settings)
+            self.assertEqual(work['datasetSha256'], analyzed['report']['datasetSha256'])
+            (folder / 'dataset.csv').write_text(text.replace(',2', ',3'))
+            with self.assertRaisesRegex(ValueError, 'Таблица изменилась'):
+                server.analysis_task(settings)
+
     def test_cash_details_replay_changed_contract_and_reconcile_base_and_stress(self):
         work = self.workspace
         periods = work['periods'][-2:]
@@ -100,6 +152,8 @@ class PipelineTest(unittest.TestCase):
             run([str(core_path()), '--input', str(source), '--output-dir', str(output), '--threads', '2'])
             curves = json.loads((folder / after / FILES[-1]).read_bytes(), parse_float=Decimal)
             discount_flows(output, source, curves, 'all')
+            # The replay produced a new snapshot. Register its checksums before attributing it.
+            periods = [periods[0], load_snapshot(folder, after).source]
 
             for scenario in ('base', 'parallel_up'):
                 report = analyze_valuation(folder, periods, scenario=scenario)

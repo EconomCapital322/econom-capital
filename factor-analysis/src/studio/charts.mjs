@@ -15,6 +15,12 @@ export const exact = (value, unit = '') => Number.isFinite(value)
 export const short = (value, unit = '') => Number.isFinite(value)
   ? (Math.abs(value) > 0 && Math.abs(value) < .05 ? smallFormat : scaleFormat).format(unsignedZero(value)) + unit : '—';
 export const signed = (value, unit = '') => (value > 0 ? '+' : '') + exact(value, unit);
+export function signedDecimal(value, unit = '') {
+  const approximate = Number(value);
+  if (!Number.isFinite(approximate)) return '—';
+  const formatter = approximate !== 0 && Math.abs(approximate) < .005 ? smallFormat : exactFormat;
+  return (approximate > 0 ? '+' : '') + formatter.format(approximate === 0 ? 0 : value) + unit;
+}
 export const tone = (value) => value > 0 ? 'positive' : value < 0 ? 'negative' : '';
 export const day = (iso) => /^\d{4}-\d{2}-\d{2}$/.test(iso ?? '') ? iso.split('-').reverse().join('.') : '';
 

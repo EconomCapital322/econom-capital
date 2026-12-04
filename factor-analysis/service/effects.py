@@ -34,7 +34,7 @@ def form(x, y, support, scale):
         vertex = -quadratic[1] / (2 * quadratic[2])
         if .15 < vertex < .85 and abs(quadratic[2]) * min(vertex, 1 - vertex) ** 2 >= .075:
             return ('u' if quadratic[2] > 0 else 'inverted_u'), int(np.argmin(abs(x - vertex)))
-    if linear_error < 0.085 or error > linear_error * 0.7:
+    if linear_error < 0.025 or error > linear_error * 0.7:
         swings = np.diff(y)
         if linear_error > 0.12 and np.any(swings > .18) and np.any(swings < -.18):
             return 'nonmonotonic', None
@@ -49,7 +49,9 @@ def form(x, y, support, scale):
         return 'threshold', at
     if abs(second) < .5 * abs(first) and abs(left) > .4:
         return 'saturation', at
-    return 'regimes', at
+    if min(abs(left), abs(right)) >= .12 and abs(first - second) >= .4 * max(abs(first), abs(second)):
+        return 'regimes', at
+    return ('linear' if linear_error < .085 else 'unconfirmed'), None
 
 
 def center(values, support):
@@ -73,6 +75,12 @@ def ale_intervals(model, data, column):
     return edges, bounds, diffs
 
 
+def on_training_support(encoding, name, sample):
+    low, high = encoding.bounds[name]
+    return [i for i, row in enumerate(sample) if (value := number(row['values'][name])) is not None
+            and low <= value <= high]
+
+
 def effect_curve(model, encoding, feature, sample, attributed, groups, scale, seed):
     name = feature['key']
     points = []
@@ -91,8 +99,10 @@ def effect_curve(model, encoding, feature, sample, attributed, groups, scale, se
                       for level, values in groups_by_value.items() if len(values) >= 3)
         result.update(support=sum(item['support'] for item in points), shapeLabel='Средний SHAP по категориям')
         return result
-    valid = np.array([number(row['values'][name]) is not None for row in sample])
-    data = encoding.transform(sample)[valid]
+    indices = on_training_support(encoding, name, sample)
+    observed = sum(number(row['values'][name]) is not None for row in sample)
+    result.update(observedRows=observed, outsideTrainingRows=observed - len(indices), confirmed=False)
+    data = encoding.transform([sample[index] for index in indices])
     values = data[:, column]
     if len(values) < 20:
         return result
@@ -120,22 +130,27 @@ def effect_curve(model, encoding, feature, sample, attributed, groups, scale, se
     return result
 
 
-def interaction_plot(pair, panel_rows, key_a, key_b):
+def interaction_plot(pair, panel_rows, key_a, key_b, kinds):
     """Summarize observed pair contributions across observed feature ranges."""
-    def bands(values, split):
-        nums = [number(raw) for raw in values]
-        good = [value for value in nums if value is not None]
-        categories = dict(Counter(values).most_common(split))
-        if len(good) == len(values) and len(set(good)) > split:
+    def bands(values, split, kind):
+        if kind == 'numeric':
+            nums = [number(raw) for raw in values]
+            good = sorted({value for value in nums if value is not None})
+            if not good:
+                return [-1] * len(nums), {}
+            if len(good) <= split:
+                positions = {value: i for i, value in enumerate(good)}
+                return [positions.get(value, -1) for value in nums], {i: (value, value) for i, value in enumerate(good)}
+            good = [value for value in nums if value is not None]
             edges = np.unique(np.quantile(good, np.linspace(0, 1, split + 1)))
-            groups = np.searchsorted(edges[1:-1], good, side='left')
+            groups = [int(np.searchsorted(edges[1:-1], value, side='left')) if value is not None else -1 for value in nums]
             ranges = {i: (float(lo), float(hi)) for i, (lo, hi) in enumerate(zip(edges[:-1], edges[1:]))}
             return groups, ranges
-        labels = list(categories)
-        return [labels.index(raw) if raw in categories else -1 for raw in values], dict(enumerate(labels))
+        labels = [label for label, _ in Counter(values).most_common(split)]
+        return [labels.index(raw) if raw in labels else -1 for raw in values], dict(enumerate(labels))
 
-    a, ranges_a = bands([row['values'][key_a] for row in panel_rows], 5)
-    b, ranges_b = bands([row['values'][key_b] for row in panel_rows], 3)
+    a, ranges_a = bands([row['values'][key_a] for row in panel_rows], 5, kinds[key_a])
+    b, ranges_b = bands([row['values'][key_b] for row in panel_rows], 3, kinds[key_b])
     support = defaultdict(list)
     for first, second, value in zip(a, b, pair, strict=True):
         if first >= 0 and second >= 0:
@@ -150,7 +165,7 @@ def sampled_shape(model, encoding, name, sample, scale):
     indices = encoding.indices.get(name)
     if indices is None or len(indices) != 1:
         return 'unconfirmed'
-    rows = [row for row in sample if number(row['values'][name]) is not None]
+    rows = [sample[index] for index in on_training_support(encoding, name, sample)]
     if len(rows) < 25:
         return 'unconfirmed'
     _, bounds, diffs = ale_intervals(model, encoding.transform(rows), indices[0])

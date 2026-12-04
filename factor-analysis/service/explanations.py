@@ -1,6 +1,7 @@
 """Create and explain revision-bound, verified analytical facts."""
 
 from collections import OrderedDict
+from decimal import Decimal
 from hashlib import sha256
 import json
 from math import fsum
@@ -37,7 +38,11 @@ CLOUD_CATEGORIES = {
 }
 
 def fact_library(report, labels, unit):
-    def amount(value):
+    decimals = report.get('decimal', {})
+
+    def amount(value, key=None):
+        if key in decimals:
+            value = Decimal(decimals[key])
         return f"{value:z,.2f}".replace(",", "\xa0").replace(".", ",") + unit
 
     first, last = day(report["before"]), day(report["after"])
@@ -45,13 +50,14 @@ def fact_library(report, labels, unit):
     facts = {
         "overview": {
             "title": "Изменение показателя", "source": "#waterfall",
-            "text": f"Показатель «{target}» изменился с {amount(report['start'])} на {first} "
-                    f"до {amount(report['end'])} на {last}. Изменение составило {amount(report['change'])}.",
+            "text": f"Показатель «{target}» изменился с {amount(report['start'], 'start')} на {first} "
+                    f"до {amount(report['end'], 'end')} на {last}. Изменение составило {amount(report['change'], 'change')}.",
         },
         "cohort": {
             "title": "Состав портфеля", "source": "#waterfall",
             "text": f"На обе даты найдено {report['matched']} общих сделок. "
-                    f"Появившиеся сделки дали {amount(report['additions'])}, выбывшие дали {amount(report['exclusions'])}.",
+                    f"Появившиеся сделки дали {amount(report['additions'], 'additions')}, "
+                    f"выбывшие дали {amount(report['exclusions'], 'exclusions')}.",
         },
         "residual": {
             "title": "Необъяснённая часть", "source": "#waterfall",
@@ -67,14 +73,14 @@ def fact_library(report, labels, unit):
     if exact:
         facts["residual"] = {
             "title": "Расчётная сверка", "source": "#waterfall",
-            "text": f"Невязка с выгрузкой калькулятора составила {amount(report['reconciliation'])}. "
+            "text": f"Невязка с выгрузкой калькулятора составила {amount(report['reconciliation'], 'reconciliation')}. "
                     "Сверка проверяет арифметику по заданному контракту.",
         }
         facts["caution"]["text"] = "Эффект потоков объединяет погашения, изменения договоров и перенос потоков по срокам."
         facts["caution"]["source"] = "#valuation-detail"
         facts["cash_discount_joint"] = {
             "title": "Совместный эффект потоков и дисконтирования", "source": "#valuation-detail",
-            "text": f"Совместный эффект составил {amount(report['joint'])}. Он уже распределён между эффектами потоков и дисконтирования.",
+            "text": f"Совместный эффект составил {amount(report['joint'], 'joint')}. Он уже распределён между эффектами потоков и дисконтирования.",
         }
         if detail := report.get('cashDetails'):
             largest = max(detail['parts'], key=lambda item: abs(item['value']))
@@ -89,16 +95,16 @@ def fact_library(report, labels, unit):
                     'text': f"«{item['label']}» даёт {amount(item['value'])} в составе изменения оценки общих сделок."}
     for i, item in enumerate(report["factors"]):
         title = labels.get(item["key"], item["key"])
+        key = {'cash_effect': 'cash', 'discount_effect': 'discount'}.get(item['key'])
         facts[f"factor_{i}"] = {
             "title": title, "source": "#waterfall", "detail": "factor:" + item["key"],
-            "text": f"{'Расчётный эффект' if exact else 'Модельный вклад'} «{title}» по общим сделкам составил {amount(item['value'])}.",
+            "text": f"{'Расчётный эффект' if exact else 'Модельный вклад'} «{title}» по общим сделкам составил {amount(item['value'], key)}.",
         }
     for i, item in enumerate(report["interactions"]):
-        first = labels.get(item["a"], item["a"])
-        second = labels.get(item["b"], item["b"])
+        left, right = (labels.get(item[axis], item[axis]) for axis in ('a', 'b'))
         facts[f"pair_{i}"] = {
-            "title": f"{first} × {second}", "source": "#interactions", "detail": str(i),
-            "text": f"Средний абсолютный совместный вклад «{first}» и «{second}» на конечную дату "
+            "title": f"{left} × {right}", "source": "#interactions", "detail": str(i),
+            "text": f"Средний абсолютный совместный вклад «{left}» и «{right}» на конечную дату "
                     f"составил {amount(item['strength'])} на сделку по {item['rows']} наблюдениям.",
         }
     if not report["interactions"]:
@@ -123,10 +129,11 @@ def fact_library(report, labels, unit):
         }
     for i, item in enumerate(report.get("effects", [])):
         title = labels.get(item["key"], item["key"])
+        shape = ('Тип зависимости не подтверждён' if item.get('confirmed') is False else item['shapeLabel'])
         facts[f"effect_{i}"] = {"title": title, "source": "#effects", "detail": item["key"],
-            "text": f"«{title}». {item['shapeLabel']}. В показанных диапазонах {item['support']} наблюдений."
+            "text": f"«{title}». {shape}. В показанных диапазонах {item['support']} наблюдений."
                     + (f" Граница изменения режима лежит в диапазоне {item['turningRange'][0]:.3g}–{item['turningRange'][1]:.3g}."
-                       if item.get("turningRange") else "")}
+                       if item.get("turningRange") and item.get('confirmed') is not False else "")}
     facts["method"] = {"title": "Метод анализа", "source": "#waterfall",
         "text": ("Расчётный режим использует потоки и готовые коэффициенты дисконтирования по относительным срокам. "
                  "ML-режим оценивает вклады признаков по предсказанию модели.")}
@@ -193,7 +200,7 @@ def scope(facts, question):
             key = "cash_discount_joint" if "cash_discount_joint" in facts else "no_pair"
             catalog = [key, "quality", "caution"]
             required = [key]
-    elif any(fragment in text for fragment in ("устойч", "довер", "качеств", "ошибк", "точност", "mae", "проверк")):
+    elif any(fragment in text for fragment in ("устойч", "довер", "надёж", "надеж", "качеств", "ошибк", "точност", "mae", "проверк")):
         intent, effect = 'quality', 'valuation_check' if 'cash_discount_joint' in facts else 'model_validation'
         catalog = ["quality", "warning", "caution"]
         required = ["quality"]
@@ -281,7 +288,7 @@ def strongest(facts, group, *, signs=(1, -1)):
 
 def summary_facts(facts):
     main = ['metric.change', *strongest(facts, 'contribution')]
-    interaction = first_keys(facts, 'interaction.')
+    interaction = [key for key in first_keys(facts, 'interaction.') if facts[key]['meta'].get('stable') is not False]
     shapes = [key for key in first_keys(facts, 'effect.')
               if facts[key]['meta'].get('shape') not in (None, 'unconfirmed', 'linear')]
     details = [*interaction[:1], *shapes[:1], *first_keys(facts, 'model.residual', 'validation.reconciliation',
@@ -320,7 +327,8 @@ def question_facts(facts, old, report, question, focus_key, history, page, selec
         main = [key for key in history[-1][0] if key in facts][:1]
     if intent == 'quality':
         main = first_keys(facts, 'validation.reconciliation', 'model.quality')[:1]
-        ordered = [*main, *first_keys(facts, 'model.selection', 'validation.holdout_', 'model.stability'), *ordered]
+        ordered = [*main, *first_keys(facts, 'model.selection', 'validation.holdout_', 'model.stability',
+                                     'model.additive_reference'), *ordered]
     if intent == 'model_dependence':
         main = main or first_keys(facts, 'limitation.effects')
     if intent == 'cashflows':

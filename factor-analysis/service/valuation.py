@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation, localcontext
 from functools import lru_cache
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 from pathlib import Path
 
@@ -106,8 +106,12 @@ def read_snapshot(folder, text, signature):
                 for key, value in actual[code].items():
                     require(abs(pv(flows[key], dfs[code]) - value) <= TOLERANCE,
                             'PV в выгрузке калькулятора расходится с денежными потоками и исходными DF.')
+        digests = {FILES[-1]: sha256(raw).hexdigest()}
+        for name in FILES[:-1]:
+            with (folder / name).open('rb') as source:
+                digests[name] = file_digest(source, 'sha256').hexdigest()
         return Snapshot(text, sides, flows, dfs, actual, {
-            'date': text, 'runId': curve_result['runId'], 'sha256': sha256(raw).hexdigest(),
+            'date': text, 'runId': curve_result['runId'], 'sha256': digests[FILES[-1]], 'fileSha256': digests,
             'method': METHOD, 'files': list(FILES),
             **curve_metadata(curve_result),
         })
@@ -126,6 +130,12 @@ def load_snapshot(root: Path, text: str):
         raise ValueError(f'{text}. Нужны совместимые выгрузки платежей, PV и кривых на выбранную дату.') from error
     except ValueError as error:
         raise ValueError(f'{text}. {error}') from error
+
+
+def verify_snapshot_source(snapshot, expected):
+    for key in ('runId', 'sha256', 'fileSha256'):
+        require(key not in expected or snapshot.source[key] == expected[key],
+                f'{snapshot.day}. Изменился ID или контрольная сумма исходного файла снимка.')
 
 
 def weights(snapshot, scenario):
@@ -147,12 +157,15 @@ def aggregate(snapshot, keys):
     return result
 
 
+def shapley(v00, v10, v01, v11):
+    return (((v10 - v00) + (v11 - v01)) / 2, ((v01 - v00) + (v11 - v10)) / 2)
+
+
 def diagnostics(first, last, common, scenario):
     cf0, cf1 = aggregate(first, common), aggregate(last, common)
     df0, df1 = weights(first, scenario), weights(last, scenario)
     v00, v10, v01, v11 = pv(cf0, df0), pv(cf1, df0), pv(cf0, df1), pv(cf1, df1)
-    cash = ((v10 - v00) + (v11 - v01)) / 2
-    discount = ((v01 - v00) + (v11 - v10)) / 2
+    cash, discount = shapley(v00, v10, v01, v11)
     detail = []
     for bucket, kind in sorted(cf0.keys() | cf1.keys(), key=lambda cell: (BUCKETS.index(cell[0]), cell[1])):
         amount0, amount1 = cf0[bucket, kind], cf1[bucket, kind]
@@ -213,16 +226,61 @@ def bridge(first, last, scenario='base'):
     }
 
 
+def instrument_bridge(first, last, scenario):
+    """Apply the same two-player game to each instrument without rounding the sums."""
+    df0, df1 = weights(first, scenario), weights(last, scenario)
+    rows = []
+    with localcontext() as context:
+        context.prec = 44
+        for key in sorted(first.sides.keys() | last.sides.keys()):
+            side = last.sides.get(key) or first.sides[key]
+            old = actual_pv(first, key, scenario) if key in first.sides else ZERO
+            new = actual_pv(last, key, scenario) if key in last.sides else ZERO
+            change = new - old
+            cash = discount = joint = composition = ZERO
+            if key not in first.sides:
+                group, composition = 'added', new
+            elif key not in last.sides:
+                group, composition = 'removed', -old
+            else:
+                require(first.sides[key] == side, 'Сторона сделки меняется между датами.')
+                group = 'common'
+                flows0, flows1 = first.flows[key], last.flows[key]
+                v00, v10, v01, v11 = pv(flows0, df0), pv(flows1, df0), pv(flows0, df1), pv(flows1, df1)
+                cash, discount = shapley(v00, v10, v01, v11)
+                joint = v11 - v10 - v01 + v00
+            rows.append({'id': key, 'side': side, 'group': group, 'start': old, 'end': new, 'change': change,
+                         'cash': cash, 'discount': discount, 'composition': composition, 'joint': joint,
+                         'reconciliation': change - cash - discount - composition})
+    return rows
+
+
+def report_instruments(folder, report):
+    require(report['mode'] == 'valuation', 'Разложение по сделкам доступно для расчётного режима.')
+    snapshots = []
+    sources = {item['date']: item for item in report.get('sources', [])}
+    for day in (report['before'], report['after']):
+        snapshot = load_snapshot(folder, day)
+        verify_snapshot_source(snapshot, sources.get(day, {}))
+        snapshots.append(snapshot)
+    return instrument_bridge(*snapshots, report['scenario'])
+
+
 def analyze_valuation(folder, periods, before=None, after=None, scenario='base'):
     days = sorted(period['date'] for period in periods)
     require(len(days) >= 2 and len(days) == len(set(days)), 'Для расчётного режима нужны минимум два снимка на разные даты.')
     before, after = before or days[-2], after or days[-1]
     require(before in days and after in days and before < after, 'Выберите две имеющиеся даты в хронологическом порядке.')
-    snapshots = [load_snapshot(folder, day) for day in days]
+    snapshots = []
+    for period in sorted(periods, key=lambda item: item['date']):
+        snapshot = load_snapshot(folder, period['date'])
+        verify_snapshot_source(snapshot, period)
+        snapshots.append(snapshot)
     lookup = {item.day: item for item in snapshots}
     result = bridge(lookup[before], lookup[after], scenario)
     result['timeline'] = [{'date': s.day, 'count': len(s.sides),
                            'value': float(sum((actual_pv(s, key, scenario) for key in s.sides), ZERO))} for s in snapshots]
     result['profile'] = {'dates': days}
+    result['snapshotSources'] = [snapshot.source for snapshot in snapshots]
     result['scenarioLabel'] = SCENARIOS[scenario]
     return result
