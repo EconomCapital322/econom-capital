@@ -64,11 +64,11 @@ export const option = (key, label, selected) => `<option value="${esc(key)}"${ke
 const heading = (title, note, action = '') => `<header class="page-heading"><div><h1>${title}</h1>${note ? `<p class="sub">${note}</p>` : ''}</div>${action}</header>`;
 const h2 = (title, note) => `<div class="panel-head"><div><h2>${title}</h2>${note ? `<p class="note">${note}</p>` : ''}</div></div>`;
 const link = (url, text) => `<a class="button small" href="${esc(url)}">${esc(text)}</a>`;
-const assistantButton = `<button class="button small assistant-button" type="button" data-glass="clear" data-light data-action="open-assistant">${icon('spark')}Спросить AI</button>`;
+const assistantButton = `<button class="button small assistant-button" type="button" data-glass="clear" data-action="open-assistant" aria-haspopup="dialog">${icon('spark')}Спросить AI</button>`;
 const uploadHistoryLink = (label, style = 'button small') => `<a class="${style}" href="#data" data-action="upload-history">${icon('upload')}${label}</a>`;
 const empty = (title, body, actions = '') => `<section class="panel empty"><h2>${title}</h2><p class="sub">${body}</p>${actions ? `<div class="form-actions">${actions}</div>` : ''}</section>`;
 const table = (heads, rows, label) => `${heads.length >= 3 ? `<p class="table-hint note" data-columns="${heads.length}">Таблицу можно листать вправо.</p>` : ''}
-  <div class="table-wrap" tabindex="0" aria-label="${esc(label)}"><table class="datagrid" style="--columns:${heads.length}" aria-label="${esc(label)}">
+  <div class="table-wrap" tabindex="0" role="region" aria-label="${esc(label)}"><table class="datagrid" style="--columns:${heads.length}" aria-label="${esc(label)}">
   <thead><tr>${heads.map((head) => `<th scope="col" class="${head[1] ?? ''}">${head[0]}</th>`).join('')}</tr></thead>
   <tbody>${rows.join('')}</tbody></table></div>`;
 
@@ -262,7 +262,7 @@ function contributionTable(work) {
   return h2('Полное разложение', `${n(r.matched)} общих, ${n(r.added)} новых, ${n(r.removed)} выбывших.${relative}`)
     + table([['Компонент'], ['Значение', 'num']], rows.map(({ key, label, value }) =>
       `<tr data-link-key="${esc(key)}"><th scope="row"><button type="button" class="ghost" data-action="factor" data-key="${esc(key)}">${esc(label)}</button></th>
-        <td class="num">${key === tail.key ? gapMarkup(tail.gap) : fmt(value, ['start', 'end'].includes(key) ? unit : changeUnitOf(work))}</td></tr>`), 'Полное разложение');
+        <td class="num ${key === tail.key || key === 'start' || key === 'end' ? '' : tone(value)}">${key === tail.key ? gapMarkup(tail.gap) : fmt(value, ['start', 'end'].includes(key) ? unit : changeUnitOf(work))}</td></tr>`), 'Полное разложение');
 }
 
 function driverOverview(work) {
@@ -406,24 +406,26 @@ export function analysisPage(state) {
   return `<div class="report-layout">
     <header class="report-header overview-header"><h1>${esc(metricName(work))}</h1>
       <div class="data-actions overview-tools">${modes}${settings}</div>${scope}</header>
-    <div class="report-sheet">
-      <section class="report-totals" aria-label="Итог сравнения">
+    <section class="report-summary" aria-label="Итог сравнения">
+      <div class="report-totals">
         <div class="report-hero"><span>Изменение за период</span><strong class="hero-value ${tone(r.change)}" title="${delta(r.change, changeUnitOf(work))}">${numberMarkup(numberKey + ':change', r.change, changeUnitOf(work), 'headline')}</strong>
           ${relative === null ? '' : `<span class="relative-change">${delta(relative, '%')} к началу периода</span>`}</div>
         <dl class="period-figures">
           <div><dt>На начало периода</dt><dd title="${fmt(r.start, unit)}">${numberMarkup(numberKey + ':start', r.start, unit)}</dd></div>
           <div class="period-end"><dt>На конец периода</dt><dd title="${fmt(r.end, unit)}">${icon('arrow')}${numberMarkup(numberKey + ':end', r.end, unit)}</dd></div>
         </dl>
-      </section>
+      </div>
       <div class="result-check" role="group" aria-label="Проверка результата">${statusBadge(r.status)}
         <span class="difference" title="${difference.hint}"><span>${difference.label}</span><strong>${gapMarkup(difference.gap)}</strong></span></div>
+    </section>
+    <div class="report-sheet">
       <section class="attribution" id="waterfall">
         <header class="chart-head"><h2>Вклады факторов</h2>
           <div class="chart-tools">
           ${segments('analysis-chart', chart, [['waterfall', 'Водопад'], ['contributions', 'Вклады']], 'Вид графика', false, 'bridge-chart')}
           ${expandChart('#bridge-chart')}</div></header>
-        ${driverOverview(work)}
         <div id="bridge-chart" data-chart-title="Вклады факторов" data-chart-scope="${esc(numberKey)}">${analysisChart(state)}</div>
+        ${driverOverview(work)}
       </section>
       <div class="report-actions"><button type="button" class="button primary" data-action="research">Подробный анализ${icon('arrow')}</button>${ask}</div>
     </div>
@@ -696,7 +698,7 @@ function effectPanel(state, work, unit) {
   let chart;
   if (!numeric) chart = bars(effect.points.map((item) => ({ label: item.x, value: item.value })), { unit, label: sourceLabel });
   else if (mode === 'ice') {
-    chart = plots?.ice?.length ? lineChart(plots.ice.map((points, i) => ({ name: `Наблюдение ${i + 1}`, color: i % 3 ? '#9089c3' : 'var(--accent)', points })),
+    chart = plots?.ice?.length ? lineChart(plots.ice.map((points, i) => ({ name: `Наблюдение ${i + 1}`, color: i % 3 ? 'var(--chart-observation)' : 'var(--accent)', points })),
       { title: labels.ice, unit, xLabel: name + xUnit, yLabel: 'Изменение прогноза' + (unit ? ' / ' + unit.trim() : ''), inspect: true }) : '';
   } else {
     const points = mode === 'ale' ? effect.points : plots?.[mode];
@@ -779,9 +781,11 @@ export function assistantStatus(state) {
     tone = 'ready';
   } else if (answer?.status === 'forbidden' || !answer && health?.ai?.status === 'forbidden') {
     title = 'Внешний AI запрещён';
+    tone = 'limited';
   } else if (['unavailable', 'timeout', 'authorization', 'payment', 'limited', 'model_unavailable'].includes(answer?.status)
       || !answer && health?.ai?.status === 'unavailable') {
     title = 'AI временно недоступен';
+    tone = 'limited';
   } else if (!answer && health?.llm) {
     title = provider === 'deepseek' ? 'DeepSeek настроен' : 'Локальная модель';
     tone = 'ready';
@@ -808,12 +812,12 @@ export function assistantPanel(state) {
       ${context ? `<div id="assistant-status">${assistantStatus(state)}</div>` : ''}</div>
       <div class="drawer-tools"><button class="icon-button assistant-minimize" type="button" data-action="minimize-assistant" aria-label="Свернуть помощника" title="Свернуть">${icon('minus')}</button>
       <form method="dialog"><button class="icon-button" aria-label="Закрыть помощника">${icon('close')}</button></form></div></header>`;
-  if (!context) return header + `<div class="drawer-body"><p class="note">${state.route === 'curves'
-    ? 'Выберите готовый запуск кривых и нажмите «Спросить AI», чтобы обсудить его.' : 'Загрузите данные или откройте готовый расчёт, чтобы задать вопрос.'}</p></div>`;
+  if (!context) return header + `<div class="drawer-body assistant-empty"><h3>Выберите расчёт</h3><p class="note">${state.route === 'curves'
+    ? 'Откройте готовый запуск кривых, чтобы задать вопрос о ставках.' : 'Загрузите данные или откройте готовый расчёт, чтобы задать вопрос.'}</p></div>`;
   return header + `
     <div class="drawer-body assistant" id="assistant">
     <div class="assistant-context"><small>${esc(context.reportLabel || pages[context.page])}</small><p>${esc(context.title)}</p>${context.subtitle ? `<span>${esc(context.subtitle)}</span>` : ''}</div>
-    <div id="answer" aria-live="polite" aria-busy="${state.asking}">${assistantConversation(state)}</div>
+    <div id="answer" aria-live="polite">${assistantConversation(state)}</div>
     <div class="question-list" aria-label="Быстрые вопросы">${questions.map((question) =>
       `<button type="button" data-action="question" data-key="${esc(question)}">${esc(question)}${icon('chevron')}</button>`).join('')}</div>
     <details class="assistant-limits"><summary>Как формируется ответ</summary>
@@ -842,9 +846,10 @@ export function assistantConversation(state) {
     ${older.map(({ question, answer }) => `<section class="assistant-turn"><p class="user-question">${esc(question)}</p>${explanation(answer)}</section>`).join('')}</details>` : '';
   const summary = state.assistantContext?.page === 'analysis' && state.summary && state.answer !== state.summary
     ? `<details class="assistant-history"><summary>Сохранённое резюме</summary>${explanation(state.summary)}</details>` : '';
-  const waiting = state.asking ? `<p class="note assistant-pending">Ожидаем ответ по текущему расчёту…</p>
-    <button type="button" class="text-button" data-action="cancel-explanation">Отменить ожидание</button>` : '';
-  const active = !state.asking && state.answer ? `<section class="assistant-response">${showingTurn ? `<p class="user-question">${esc(latest.question)}</p>` : ''}
+  const waiting = state.asking ? `<div class="assistant-pending">
+    <p class="note">Ожидаем ответ по текущему расчёту…</p>
+    <button type="button" class="text-button" data-action="cancel-explanation">Отменить ожидание</button></div>` : '';
+  const active = state.answer ? `<section class="assistant-response">${showingTurn ? `<p class="user-question">${esc(latest.question)}</p>` : ''}
     ${explanation(state.answer)}</section>` : '';
   const notice = state.assistantMessage ? `<p class="note">${esc(state.assistantMessage)}</p>` : '';
   return waiting + notice + active + history + summary;
@@ -865,11 +870,11 @@ export function explanation(answer) {
     : (failures[answer.status] ? failures[answer.status] + ' ' : '') + 'Показаны проверенные факты расчёта.';
   if (answer.empty) return `<p class="note">${esc(answer.empty)}</p>`;
   const sections = answer.sections ?? [{ title: 'Результат', facts: answer.facts }];
-  return `<p class="note checks-note">${esc(mode)}</p>${sections.map((section) => `<div class="explanation-section"><h3>${esc(section.title)}</h3>
+  return `<p class="note checks-note${answer.mode !== 'llm' && failures[answer.status] && answer.status !== 'unconfigured' ? ' warning' : ''}">${esc(mode)}</p>${sections.map((section) => `<div class="explanation-section"><h3>${esc(section.title)}</h3>
     <ul class="facts">${section.facts.map((fact) => `<li><p>${esc(fact.text)}</p><div class="fact-links">
       ${(fact.sources?.length ? fact.sources : [fact]).map((ref) => `<button type="button" class="ghost source" data-action="fact-source"
         aria-label="Открыть источник · ${esc(ref.title)}" data-key="${esc(ref.source)}" data-detail="${esc(ref.detail ?? '')}">
-        ${esc(ref.title)}</button>`).join('')}</div></li>`).join('')}</ul></div>`).join('')}`;
+        ${icon('source')}${esc(ref.title)}</button>`).join('')}</div></li>`).join('')}</ul></div>`).join('')}`;
 }
 
 function termLabel(label) {
@@ -1232,7 +1237,7 @@ export function servicesList(health) {
     const facts = key === 'llm' && health.ai?.provider === 'facts';
     const status = facts ? 'Проверенные факты' : key === 'llm' && health.ai?.status === 'configured'
       ? 'Настроен' : health[key] ? 'Подключено' : 'Недоступно';
-    return `<li><span>${label}</span><span>${status}</span></li>`;
+    return `<li><span>${label}</span><span class="service-state ${status === 'Недоступно' ? 'unavailable' : 'available'}">${status}</span></li>`;
   }).join('');
 }
 

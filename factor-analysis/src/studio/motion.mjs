@@ -1,16 +1,18 @@
 const root = document.documentElement;
 const animations = new WeakMap();
 const trajectories = new WeakMap();
-const origins = new WeakMap();
 const closing = new WeakMap();
 
 export const motionAllowed = () => root.dataset.motion !== 'reduced' && !document.hidden;
 
+const motionTokens = getComputedStyle(root);
+const easing = motionTokens.getPropertyValue('--ease-ui');
+export const motionDuration = (name) => Number.parseFloat(motionTokens.getPropertyValue(name));
 const settings = {
-  indicator: { duration: 290, damping: .78, frequency: 10.4 },
-  panel: { duration: 340, damping: .9, frequency: 9.2 },
-  dismissal: { duration: 185, damping: .92, frequency: 8.3 },
-  content: { duration: 215, damping: .96, frequency: 9.6 },
+  indicator: { tempo: '--motion-navigation', damping: .78, frequency: 10.4 },
+  panel: { tempo: '--motion-pane', damping: .9, frequency: 9.2 },
+  dismissal: { tempo: '--motion-exit', damping: .92, frequency: 8.3 },
+  content: { tempo: '--motion-tab', damping: .96, frequency: 9.6 },
 };
 
 function response(time, { damping, frequency }) {
@@ -21,7 +23,7 @@ function response(time, { damping, frequency }) {
 
 function play(element, frames, options) {
   animations.get(element)?.cancel();
-  if (!motionAllowed() || !element.animate) return null;
+  if (!element?.animate || !motionAllowed()) return null;
   const animation = element.animate(frames, options);
   animations.set(element, animation);
   const forget = () => { if (animations.get(element) === animation) animations.delete(element); };
@@ -30,7 +32,7 @@ function play(element, frames, options) {
 }
 
 function spring(element, kind, frame) {
-  if (!motionAllowed() || !element.animate) return null;
+  if (!element?.animate || !motionAllowed()) return null;
   const profile = settings[kind];
   const end = response(1, profile);
   const frames = Array.from({ length: 25 }, (_, index) => {
@@ -38,7 +40,7 @@ function spring(element, kind, frame) {
     const progress = response(time, profile) / end;
     return { ...frame(progress, time), offset: time };
   });
-  return play(element, frames, { duration: profile.duration });
+  return play(element, frames, { duration: motionDuration(profile.tempo) });
 }
 
 function velocityOf(element) {
@@ -54,7 +56,8 @@ function velocityOf(element) {
 }
 
 function move(element, kind, from, to, render, velocity = velocityOf(element)) {
-  const { duration, damping, frequency } = settings[kind];
+  const { tempo, damping, frequency } = settings[kind];
+  const duration = motionDuration(tempo);
   const decay = damping * frequency;
   const rate = frequency * Math.sqrt(1 - damping ** 2);
   const axes = Object.keys(from).map(key => {
@@ -119,11 +122,14 @@ export function syncIndicators(scope, previous = new Map(), animate = true) {
 }
 
 export function animateContent(element) {
-  spring(element, 'content', (progress) => ({ transform: `translateY(${4 * (1 - progress)}px)`, opacity: Math.min(1, .62 + .38 * progress) }));
+  spring(element, 'content', (progress) => ({ transform: `translateY(${3 * (1 - progress)}px)`, opacity: Math.min(1, .86 + .14 * progress) }));
 }
 
-export function panelOrigin(element) {
-  return element?.getBoundingClientRect?.() ?? null;
+export function animatePage(screen) {
+  // Animate the leading content of long reports without compositing an entire table.
+  const content = screen.offsetHeight <= innerHeight ? screen : screen.querySelector('.report-header, .page-heading');
+  if (content) play(content, [{ transform: 'translateY(5px)', opacity: .9 }, { transform: 'none', opacity: 1 }],
+    { duration: motionDuration(settings.indicator.tempo), easing });
 }
 
 function panelPose(dialog) {
@@ -132,22 +138,12 @@ function panelPose(dialog) {
   return { x: matrix.e, y: matrix.f, sx: matrix.a, sy: matrix.d, opacity: Number(opacity) };
 }
 
-function panelTransform(dialog, source, pose = restingPanel) {
-  if (!source?.width || !source.height) return { x: 0, y: 10, sx: .98, sy: .98 };
-  const rect = dialog.getBoundingClientRect();
-  const width = dialog.offsetWidth, height = dialog.offsetHeight;
-  const left = rect.left - pose.x - width * (1 - pose.sx) / 2;
-  const top = rect.top - pose.y - height * (1 - pose.sy) / 2;
-  const sx = Math.max(.62, Math.min(.98, source.width / width));
-  const sy = Math.max(.76, Math.min(.98, source.height / height));
-  const insetX = width * (1 - sx) / 2;
-  const insetY = height * (1 - sy) / 2;
-  const clamp = (distance, min, max) => Math.max(min, Math.min(max, distance));
-  return {
-    x: clamp(source.left + source.width / 2 - left - width / 2, -left - insetX, innerWidth - left - width + insetX),
-    y: clamp(source.top + source.height / 2 - top - height / 2, -top - insetY, innerHeight - top - height + insetY),
-    sx, sy,
-  };
+function panelOffset(dialog) {
+  if (dialog.dataset.presentation === 'docked') return { x: 0, y: 7, sx: 1, sy: 1, opacity: .8 };
+  const side = dialog.matches('#factor-drawer, #assistant-drawer, #inspector[data-kind="deal"]');
+  if (!side) return { x: 0, y: 10, sx: .984, sy: .984, opacity: .6 };
+  const fullScreen = dialog.offsetWidth >= innerWidth - 1;
+  return { x: fullScreen ? 0 : 24, y: fullScreen ? 10 : 0, sx: 1, sy: 1, opacity: fullScreen ? 1 : .94 };
 }
 
 const restingPanel = { x: 0, y: 0, sx: 1, sy: 1, opacity: 1 };
@@ -156,7 +152,7 @@ const panelFrame = ({ x, y, sx, sy, opacity }) => ({
   opacity: Math.max(0, Math.min(1, opacity)),
 });
 
-export function openPanel(dialog, source = document.activeElement, { modal = true } = {}) {
+export function openPanel(dialog, source, { modal = true } = {}) {
   if (dialog.open) {
     if (closing.has(dialog)) {
       closing.delete(dialog);
@@ -165,15 +161,11 @@ export function openPanel(dialog, source = document.activeElement, { modal = tru
     }
     return;
   }
-  const origin = source?.getBoundingClientRect ? panelOrigin(source) : source;
-  origins.set(dialog, origin);
+  // Native modal focus restoration follows the invoking control, including keyboard actions.
+  if (modal && source?.focus && source !== document.activeElement) source.focus({ preventScroll: true });
   if (modal) dialog.showModal();
   else dialog.show();
-  if (!motionAllowed()) return;
-  const geometry = panelTransform(dialog, origin);
-  const start = modal ? { ...geometry, opacity: .32 }
-    : { x: Math.max(-32, Math.min(0, geometry.x)), y: 0, sx: .96, sy: .99, opacity: .72 };
-  move(dialog, 'panel', start, restingPanel, panelFrame, {});
+  if (motionAllowed()) move(dialog, 'panel', panelOffset(dialog), restingPanel, panelFrame, {});
 }
 
 export function requestClose(dialog, value) {
@@ -184,8 +176,7 @@ export function requestClose(dialog, value) {
   }
   dialog.dataset.closing = '';
   const start = panelPose(dialog);
-  const target = panelTransform(dialog, origins.get(dialog), start);
-  const end = { x: target.x * .43, y: target.y * .43, sx: 1 + (target.sx - 1) * .43, sy: 1 + (target.sy - 1) * .43, opacity: .06 };
+  const end = { ...panelOffset(dialog), opacity: 0 };
   const animation = move(dialog, 'dismissal', start, end, panelFrame);
   closing.set(dialog, animation);
   animation.finished.then(() => {
@@ -234,59 +225,15 @@ export function installPanels() {
   }
 }
 
-let viewTransition;
-let viewRevision = 0;
-export function settleChartTransition() {
-  viewRevision++;
-  viewTransition?.skipTransition();
-}
-
 export function transitionChart(element, update) {
-  const revision = ++viewRevision;
-  viewTransition?.skipTransition();
-  if (!element || !motionAllowed() || !element.startViewTransition) {
-    update();
-    if (motionAllowed()) {
-      const shape = element?.querySelector('.waterfall-frame, .contribution-chart');
-      if (shape) play(shape, [{ opacity: .86 }, { opacity: 1 }], { duration: 150, easing: 'ease-out' });
-    }
-    return;
-  }
-  const transition = element.startViewTransition(() => { if (revision === viewRevision) update(); });
-  viewTransition = transition;
-  const clear = () => {
-    if (viewTransition !== transition) return;
-    viewTransition = null;
-  };
-  transition.ready.catch(() => {});
-  transition.updateCallbackDone.catch(() => {});
-  transition.finished.then(clear, clear);
-}
-
-export function installLighting() {
-  if (!matchMedia('(hover: hover) and (pointer: fine)').matches) return;
-  let frame = 0;
-  let pointer;
-  document.addEventListener('pointermove', (event) => {
-    const surface = event.target.closest?.('[data-light], .button.primary, .workspace-nav, .segmented, .assistant-button, .chart-expand');
-    const control = surface?.querySelector(':scope > .selection-pill') ?? surface;
-    if (!control || root.dataset.transparency === 'reduced' || !motionAllowed()) return;
-    pointer = { control, x: event.clientX, y: event.clientY };
-    if (frame) return;
-    frame = requestAnimationFrame(() => {
-      frame = 0;
-      const { control, x, y } = pointer;
-      const rect = control.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-      const percent = value => Math.round(Math.max(0, Math.min(100, value * 100))) + '%';
-      control.style.setProperty('--light-x', percent((x - rect.left) / rect.width));
-      control.style.setProperty('--light-y', percent((y - rect.top) / rect.height));
-    });
-  }, { passive: true });
+  update();
+  const shape = element?.querySelector('.waterfall-frame, .contribution-chart');
+  if (shape) animateContent(shape);
 }
 
 new MutationObserver(() => {
   if (motionAllowed()) return;
-  viewTransition?.skipTransition();
-  for (const animation of document.getAnimations()) animations.get(animation.effect?.target)?.finish();
+  for (const animation of document.getAnimations()) {
+    if (animations.get(animation.effect?.target) === animation) animation.finish();
+  }
 }).observe(root, { attributeFilter: ['data-motion'] });

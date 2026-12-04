@@ -36,6 +36,7 @@ export interface CurvePreviewPanelProps {
   calculation: CurveCalculation | null
   error?: string
   message?: string
+  pending?: boolean
   graphRevision?: number
   rawPreview?: CurvePreview | null
   compact?: boolean
@@ -44,7 +45,7 @@ export interface CurvePreviewPanelProps {
   onContext?: (scenario: string | null) => void
 }
 
-export function CurvePreviewPanel({ preview, calculation, error, message, graphRevision = 0, rawPreview = null,
+export function CurvePreviewPanel({ preview, calculation, error, message, pending = false, graphRevision = 0, rawPreview = null,
   compact = false, runId, onExplain, onContext }: CurvePreviewPanelProps): ReactElement {
   const [viewState, setViewState] = useState<{ view: 'graph' | 'table'; revision: number }>({ view: 'graph', revision: graphRevision })
   const view = viewState.revision === graphRevision ? viewState.view : 'graph'
@@ -58,6 +59,8 @@ export function CurvePreviewPanel({ preview, calculation, error, message, graphR
   const [focusedPoint, setFocusedPoint] = useState<number | null>(null)
   const [pin, setPin] = useState<{ scope: string; label: string } | null>(null)
   const [legendExpanded, setLegendExpanded] = useState(true)
+  const [highlightedCurve, setHighlightedCurve] = useState<string | null>(null)
+  const tableRef = useRef<HTMLDivElement | null>(null)
   const plotRef = useRef<HTMLDivElement | null>(null)
   const [plotSize, setPlotSize] = useState({ width: 1319, height: 263 })
   const panelId = useId()
@@ -65,8 +68,8 @@ export function CurvePreviewPanel({ preview, calculation, error, message, graphR
     const plot = plotRef.current
     if (!plot) return
     const observer = new ResizeObserver(([entry]) => {
-      const width = Math.max(compact ? 250 : 1000, entry.contentRect.width)
-      const height = Math.max(180, entry.contentRect.height)
+      const width = Math.max(compact ? 250 : 1000, Math.round(entry.contentRect.width))
+      const height = Math.max(180, Math.round(entry.contentRect.height))
       setPlotSize(current => current.width === width && current.height === height ? current : { width, height })
     })
     observer.observe(plot)
@@ -77,6 +80,13 @@ export function CurvePreviewPanel({ preview, calculation, error, message, graphR
   const activeScenario = selectedCurves.findLast(code => code !== 'base' && result?.stressCurves.some(curve => curve.code === code)) ?? 'base'
   const scenarioCode = activeScenario.startsWith('short-') ? activeScenario.replace('short-', 'short_rate_') : activeScenario.replace('-', '_')
   const pinScope = `${scope}:${runId ?? ''}:${showSource}`
+  const pinnedLabel = pin?.scope === pinScope ? pin.label : undefined
+
+  useEffect(() => {
+    const table = tableRef.current
+    const row = table?.querySelector<HTMLTableRowElement>('[data-curve-pinned]')
+    if (table && row) table.scrollTop = row.offsetTop - (row.parentElement?.offsetTop ?? 0)
+  }, [view, pinnedLabel])
 
   useEffect(() => {
     onContext?.(result && !showSource && !error && !message ? scenarioCode : null)
@@ -97,13 +107,15 @@ export function CurvePreviewPanel({ preview, calculation, error, message, graphR
   )
 
   if (message) return (
-    <section className="results-panel results-panel--error" role="status"><p>{message}</p></section>
+    <section className={`results-panel results-panel--empty${pending ? ' results-panel--pending' : ''}`} role="status">
+      <p>{pending && <span className="spinner-border spinner-border-sm" aria-hidden="true" />}{message}</p>
+      {pending && <div className="curve-skeleton" aria-hidden="true" />}
+    </section>
   )
 
   if (!preview) return (
     <section className="results-panel results-panel--empty" aria-live="polite">
       <div className="empty-state">
-        <div className="empty-state__symbol" aria-hidden="true">⌁</div>
         <h2>Нет исходных данных</h2>
         <p>За выбранную дату ставки не загружены.<br />Выберите другую дату или повторите позже.</p>
       </div>
@@ -124,7 +136,8 @@ export function CurvePreviewPanel({ preview, calculation, error, message, graphR
   const visibleCurves = showSource ? curves : curves.filter(curve => selectedCurves.includes(curve.code))
   const legendOrder = ['base', 'parallel-up', 'parallel-down', 'short-up', 'short-down', 'steepener', 'flattener']
   const legendCurves = [...curves].sort((a, b) => legendOrder.indexOf(a.code) - legendOrder.indexOf(b.code))
-  const pinned = pin?.scope === pinScope ? basePoints.findIndex((point) => point.label === pin.label) : -1
+  const emphasizedCurve = visibleCurves.find(curve => curve.code === highlightedCurve)
+  const pinned = pinnedLabel ? basePoints.findIndex(point => point.label === pinnedLabel) : -1
   const activePoint = pinned >= 0 ? pinned : hoveredPoint ?? focusedPoint
   const selectedPoint = activePoint !== null ? basePoints[activePoint] : null
   const dateLabel = new Date(`${preview.reportDate}T00:00:00`).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', }).replace(' г.', '')
@@ -207,11 +220,11 @@ export function CurvePreviewPanel({ preview, calculation, error, message, graphR
               {basePoints.map((point, i) => (i === basePoints.length - 1 || (i % tickStride === 0 && i < basePoints.length - tickStride)) &&
                 <text key={point.label} x={x(i)} y={H - 15} textAnchor="middle">{point.label}</text>)}
               {visibleCurves.map(curve => (
-                <polyline key={curve.code} data-scenario={curve.code} points={curve.points.map((point, i) => `${x(i)},${y(point.rate)}`).join(' ')} fill="none" stroke={curve.color} strokeWidth={curve.code === 'base' ? '2.8' : '2.1'} strokeDasharray={curve.dash} strokeLinejoin="round" />
+                <polyline key={curve.code} data-scenario={curve.code} className={emphasizedCurve && emphasizedCurve !== curve ? 'is-muted' : undefined} points={curve.points.map((point, i) => `${x(i)},${y(point.rate)}`).join(' ')} fill="none" stroke={curve.color} strokeWidth={curve.code === 'base' ? '2.8' : '2.1'} strokeDasharray={curve.dash} strokeLinejoin="round" />
               ))}
-              {selectedPoint && activePoint !== null && <g aria-hidden="true" pointerEvents="none">
+              {selectedPoint && activePoint !== null && <g className="curve-crosshair" aria-hidden="true" pointerEvents="none">
                 <path d={`M${x(activePoint)} ${top}V${H - bottom}`} stroke="var(--page-muted)" strokeDasharray="3 4" />
-                {visibleCurves.map(curve => <circle key={curve.code} cx={x(activePoint)} cy={y(curve.points[activePoint].rate)} r="3.5" fill={curve.color} stroke="white" />)}
+                {visibleCurves.map(curve => <circle key={curve.code} cx={x(activePoint)} cy={y(curve.points[activePoint].rate)} r="3.5" fill={curve.color} stroke="var(--color-white)" />)}
               </g>}
               {basePoints.map((point, i) => (
                 <rect key={point.label} className="curve-chart__hit" x={x(i) - (W - left - right) / Math.max(1, basePoints.length - 1) / 2} y={top} width={(W - left - right) / Math.max(1, basePoints.length - 1)} height={H - top - bottom} fill="transparent" role="button" tabIndex={i === (focusedPoint ?? 0) ? 0 : -1}
@@ -235,18 +248,18 @@ export function CurvePreviewPanel({ preview, calculation, error, message, graphR
             </svg>
             {selectedPoint && activePoint !== null && <div className={`curve-chart__tooltip ${activePoint > basePoints.length / 2 ? 'curve-chart__tooltip--left' : ''}`} id={tooltipId} role="tooltip" style={{ left: `${x(activePoint) / W * 100}%` }}>
               <strong>{selectedPoint.label} · тенор {new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 4 }).format(selectedPoint.tenorYears)} года</strong>
-              {visibleCurves.map(curve => <div key={curve.code}><span>{curve.name}</span><b>{formatRate(curve.points[activePoint].rate)}%</b></div>)}
+              {visibleCurves.map(curve => <div key={curve.code}><span><i className="curve-series-dot" style={{ backgroundColor: curve.color }} aria-hidden="true" />{curve.name}</span><b>{formatRate(curve.points[activePoint].rate)}%</b></div>)}
               {pinned >= 0 && <small>Закреплено · Esc для сброса</small>}
             </div>}
             </div>}
             <p className="curve-chart__x">Срок бакета</p>
           </div>
         ) : (
-          <div className={`table-responsive curve-table ${showSource ? 'curve-table--source' : ''}`} tabIndex={0} role="region" aria-label={compact ? 'Таблица ставок с прокруткой' : 'Таблица ставок с горизонтальной прокруткой'}>
+          <div ref={tableRef} className={`table-responsive curve-table ${showSource ? 'curve-table--source' : ''}`} tabIndex={0} role="region" aria-label={compact ? 'Таблица ставок с прокруткой' : 'Таблица ставок с горизонтальной прокруткой'}>
             <table className="table mb-0">
               <thead><tr><th scope="col">Бакет</th><th scope="col">Тенор (лет)</th>{curves.map(curve => <th key={curve.code} scope="col">{curve.name}{!result ? ', % годовых' : ''}</th>)}</tr></thead>
               <tbody tabIndex={compact ? undefined : 0} aria-label={compact ? undefined : 'Строки ставок с вертикальной прокруткой'}>{basePoints.map((point, i) => (
-                <tr key={point.label}>
+                <tr key={point.label} data-curve-pinned={i === pinned ? true : undefined}>
                   <th scope="row">{point.label}</th>
                   <td>{new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 4 }).format(point.tenorYears)}</td>
                   {curves.map(curve => <td key={curve.code}>{formatRate(curve.points[i].rate)}</td>)}
@@ -262,7 +275,9 @@ export function CurvePreviewPanel({ preview, calculation, error, message, graphR
       </button>
       <div id={`${panelId}-legend`} className="curve-legend" aria-label="Выбор кривых" hidden={!legendExpanded}>
         {legendCurves.map(curve => (
-          <button key={curve.code} type="button" className={`scenario-option ${curve.code === 'base' ? 'scenario-option--base' : ''}`} aria-pressed={selectedCurves.includes(curve.code)} onClick={() => toggleScenario(curve.code)} title={SCENARIO_DETAILS[curve.code as StressScenarioCode]}>
+          <button key={curve.code} type="button" className={`scenario-option ${curve.code === 'base' ? 'scenario-option--base' : ''}`} aria-pressed={selectedCurves.includes(curve.code)} onClick={() => toggleScenario(curve.code)}
+            onPointerEnter={() => setHighlightedCurve(curve.code)} onPointerLeave={() => setHighlightedCurve(null)}
+            onFocus={() => setHighlightedCurve(curve.code)} onBlur={() => setHighlightedCurve(null)} title={SCENARIO_DETAILS[curve.code as StressScenarioCode]}>
             <svg width="23" height="10" viewBox="0 0 23 10" aria-hidden="true"><path d="M0 5H23" stroke={curve.color} strokeWidth={curve.code === 'base' ? '3' : '2.2'} strokeDasharray={curve.dash} /></svg>
             <span>{curve.name}</span>
           </button>

@@ -95,6 +95,92 @@ async function waitForJob(page, origin, id) {
   throw new Error('Расчёт ' + id + ' остался в состоянии running');
 }
 
+test('workspace keeps report context and adapts panels to motion and display preferences', { timeout: 45_000 }, async () => {
+  const data = await mkdtemp(join(tmpdir(), 'spectrum-workspace-'));
+  const server = spawn(python, ['-m', 'examples.serve_demo', '--port', '0', '--data-dir', data], {
+    env: { ...process.env, DEEPSEEK_API_KEY: '' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let browser;
+  try {
+    const origin = await waitForServer(server);
+    browser = await browserType.launch({ headless: true, executablePath: process.env.SPECTRUM_CHROME || undefined });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+    await page.goto(origin);
+    await page.locator('#waterfall').waitFor();
+    assert.equal(await page.locator('html').getAttribute('data-motion'), 'reduced');
+
+    const launchCommands = page.getByRole('button', { name: 'Быстрые действия' });
+    await launchCommands.click();
+    const commands = page.getByRole('combobox', { name: 'Поиск действий' });
+    await commands.fill('Непрозрачные панели');
+    await commands.press('Enter');
+    assert.equal(await page.locator('html').getAttribute('data-transparency'), 'reduced');
+    await page.reload();
+    await page.locator('#waterfall').waitFor();
+    assert.equal(await page.locator('.navigation-shell').evaluate(element => getComputedStyle(element).backdropFilter), 'none');
+
+    const launcher = page.getByRole('button', { name: 'Спектр AI', exact: true });
+    const assistant = page.getByRole('dialog', { name: 'Спектр AI', exact: true });
+    await launcher.click();
+    await assistant.getByRole('textbox', { name: 'Вопрос по расчёту' }).waitFor();
+    assert.equal(await launcher.getAttribute('aria-expanded'), 'true');
+    const [composer, nav] = await Promise.all([
+      assistant.locator('.assistant-composer').boundingBox(),
+      page.locator('.navigation-shell').boundingBox(),
+    ]);
+    assert.ok(composer && nav && composer.y > nav.y + nav.height && composer.y + composer.height <= 900,
+      'The docked composer stays inside the viewport below navigation.');
+    assert.equal(await assistant.evaluate(element => element.getAnimations().length), 0);
+    const allSectionsReachable = await page.getByRole('navigation', { name: 'Разделы' }).getByRole('link').evaluateAll(links =>
+      links.every(link => {
+        const rect = link.getBoundingClientRect();
+        return link.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      }));
+    assert.ok(allSectionsReachable, 'The assistant leaves every navigation control available.');
+    await launcher.click();
+    await assistant.waitFor({ state: 'hidden' });
+
+    await page.getByRole('button', { name: 'Подробный анализ', exact: true }).click();
+    await page.getByRole('button', { name: 'Сделки', exact: true }).click();
+    const methodology = page.locator('#analysis-methodology');
+    await methodology.locator(':scope > summary').click();
+    await page.locator('#deal-attribution-results table').waitFor();
+    const position = await page.evaluate(() => {
+      window.scrollTo(0, 340);
+      return window.scrollY;
+    });
+    assert.ok(position > 0);
+    const navigation = page.getByRole('navigation', { name: 'Разделы' });
+    const scenarioLink = navigation.getByRole('link', { name: 'Сценарии', exact: true });
+    const bounds = await scenarioLink.boundingBox();
+    assert.ok(bounds && bounds.y >= 0);
+    // Click at the visible sticky position without a scroll-to-element action.
+    await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    await navigation.getByRole('link', { name: 'Анализ', exact: true }).click();
+    assert.match(page.url(), /#analysis\?view=details&tab=instruments$/);
+    assert.ok(await methodology.evaluate(element => element.open));
+    await page.waitForFunction(top => Math.abs(window.scrollY - top) <= 2, position, { timeout: 5000 });
+
+    await navigation.getByRole('link', { name: 'Портфель', exact: true }).click();
+    await page.getByRole('button', { name: 'Состав портфеля', exact: true }).click();
+    const deals = page.locator('#deal-table .table-wrap');
+    await deals.getByRole('columnheader', { name: 'Остаток', exact: false }).waitFor();
+    const geometry = await deals.evaluate(region => {
+      const header = region.querySelector('thead th');
+      region.scrollTop = 90;
+      return { scroll: region.scrollTop, offset: header.getBoundingClientRect().top - region.getBoundingClientRect().top };
+    });
+    assert.ok(geometry.scroll > 0 && geometry.offset >= 0 && geometry.offset < 3,
+      'The portfolio header remains in its viewport when the rows scroll.');
+  } finally {
+    await browser?.close();
+    server.kill();
+    await once(server, 'exit').catch(() => {});
+    await rm(data, { recursive: true, force: true });
+  }
+});
+
 test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsive navigation', { timeout: 150_000 }, async () => {
   const data = await mkdtemp(join(tmpdir(), 'spectrum-browser-'));
   const server = spawn(python, ['-m', 'service.server', '--port', '0'], {
@@ -757,11 +843,14 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     const effectChart = page.getByRole('combobox', { name: 'Вид графика', exact: true });
     await effectChart.selectOption('shap');
     await page.getByRole('img', { name: 'Значение признака и вклад SHAP' }).waitFor();
+    await recordThemes(page, '06-shap', '#tab-body');
     await effectChart.selectOption('ice');
     await page.getByRole('img', { name: 'Изменение предсказания для отдельных наблюдений' }).waitFor();
+    await record(page, '06-ice', '#tab-body');
     await effectChart.selectOption('pdp');
     await page.getByRole('img', { name: 'Среднее предсказание по выбранному признаку' }).waitFor();
     await page.getByRole('columnheader', { name: 'Средний прогноз' }).waitFor();
+    await recordThemes(page, '06-pdp', '#tab-body');
     await openAI.click();
     const selectedEffect = page.waitForRequest(request => request.url().endsWith('/api/explain'));
     await assistant.getByRole('button', { name: 'Какая форма зависимости у выбранного признака?' }).click();
@@ -770,11 +859,12 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     assert.equal(await effectChart.inputValue(), 'ale');
     if (screenshotDirectory) {
       await page.locator('#effect-select').selectOption('темп');
-      await record(page, '09-pdp', '#tab-body');
+      await record(page, '06-ale', '#tab-body');
     }
     await page.getByRole('button', { name: 'Важность', exact: true }).click();
     await page.getByRole('group', { name: 'Глобальная важность по среднему модулю SHAP' }).waitFor();
     await page.getByRole('group', { name: 'Глобальная важность по росту MAE' }).waitFor();
+    await recordThemes(page, '06-importance');
     await page.getByRole('button', { name: 'Взаимодействия', exact: true }).click();
     await page.getByRole('heading', { name: 'Совместное влияние факторов' }).waitFor();
     const matrix = page.getByRole('table', { name: 'Тепловая карта попарных взаимодействий' });
@@ -1075,6 +1165,7 @@ test('embedded curves share the shell and pin a validated run to portfolio valua
     await page.getByRole('button', { name: /^Отчётная дата/ }).click();
     const dayPicker = page.getByRole('dialog').filter({ has: page.getByRole('group', { name: 'Дни месяца' }) });
     await dayPicker.waitFor();
+    await recordThemes(page, '09-calendar', undefined, false);
     const selectedDay = dayPicker.locator('[data-date="2026-08-25"]');
     await selectedDay.focus();
     await selectedDay.press('PageUp');
@@ -1112,9 +1203,14 @@ test('embedded curves share the shell and pin a validated run to portfolio valua
     await graph.locator('.curve-chart__hit').first().press('Escape');
     await page.getByRole('button', { name: 'Показать исходную MOEX' }).click();
     await page.getByText('К расчётным кривым', { exact: true }).click();
+    const tenor = graph.locator('.curve-chart__hit').nth(10);
+    const bucket = (await tenor.getAttribute('aria-label')).split(', тенор')[0];
+    await tenor.press('Enter');
     await page.getByRole('tab', { name: 'Таблица', exact: true }).click();
     const rates = page.getByRole('region', { name: 'Таблица ставок с прокруткой', exact: true });
     assert.equal(await rates.getByRole('row').count(), 24);
+    assert.equal(await rates.locator('[data-curve-pinned] th').textContent(), bucket);
+    await recordThemes(page, '09-curve-table');
     const headerGeometry = await rates.evaluate(region => {
       const header = region.querySelector('thead');
       const cell = header.querySelector('th');
@@ -1167,6 +1263,16 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     await record(page, '09-curves-mobile');
     await page.setViewportSize({ width: 1440, height: 900 });
     await recordThemes(page, '09-curves-contract');
+    if (screenshotDirectory) {
+      await page.getByRole('button', { name: 'История', exact: true }).click();
+      await page.locator('.run-history__panel').waitFor();
+      await recordThemes(page, '09-run-history', undefined, false);
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'Редактировать параметры', exact: true }).click();
+      await page.getByRole('dialog', { name: 'Смена параметров сценариев' }).waitFor();
+      await recordThemes(page, '09-stress-parameters', undefined, false);
+      await page.keyboard.press('Escape');
+    }
     await page.locator('#curve-screen').evaluate(host => { host.shadowRoot.querySelector('.curve-app').dataset.mountCheck = 'retained'; });
     await page.getByRole('link', { name: 'Данные', exact: true }).click();
     await page.goBack();

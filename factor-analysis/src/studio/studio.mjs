@@ -3,7 +3,7 @@ import { animateCharts, captureCharts, installChartInteraction, updateChartPlot 
 import { assistantDock } from './assistant-dock.mjs';
 import { installTooltips } from './tooltips.mjs';
 import { commandPalette } from './command-palette.mjs';
-import { animateContent, captureIndicators, installLighting, installPanels, motionAllowed, openPanel, settleChartTransition, syncIndicators, transitionChart } from './motion.mjs';
+import { animateContent, animatePage, captureIndicators, installPanels, motionAllowed, openPanel, requestClose, syncIndicators, transitionChart } from './motion.mjs';
 import { analysisChart, analysisPage, analysisTab, assistantConversation, assistantPanel, assistantStatus, comparisonPanel,
   codes, dataPage, dealTable, factorDetails, flowDialog, holdingsDateNote, holdingsOverview, instrumentResults, methodologyContent, metricName, pages, portfolioCurveNote, portfolioPage,
   portfolioPreview, portfolioProgress, reportTabs, scenarioPage, servicesList, titleOf, uploadBox } from './views.mjs';
@@ -16,13 +16,13 @@ const inspector = document.querySelector('#inspector');
 const drawer = document.querySelector('#factor-drawer');
 const assistant = document.querySelector('#assistant-drawer');
 const dock = assistantDock(assistant, document.querySelector('#assistant-restore'));
+const assistantLauncher = document.querySelector('[data-action="open-global-assistant"]');
 const settings = document.querySelector('#settings-dialog');
 const palette = document.querySelector('#command-palette');
 const chartFocus = document.querySelector('#chart-focus');
 const root = document.documentElement;
 const { hide: hideChartTooltip, restore: restoreChartViews } = installChartInteraction(document);
 installPanels();
-installLighting();
 installTooltips(document);
 
 const state = {
@@ -41,8 +41,10 @@ let instrumentRequest = 0;
 let flowRequest = 0;
 let healthTimer;
 let explanationRequest, mappingRequest;
-let afterNavigation;
-let curveModule, curveLoading, curveLocation;
+const pageContexts = new Map();
+let displayedPage, navigationRevision = 0;
+let curveModule, curveLoading, curveLocation, lastCurveHash;
+history.scrollRestoration = 'manual';
 
 async function api(path, { body, ...options } = {}) {
   const response = await fetch(path, body ? {
@@ -108,7 +110,8 @@ function showCurveLocation(next) {
   const hash = new URLSearchParams({ reportDate: next.reportDate });
   if (next.runId) hash.set('runId', next.runId);
   if (next.workspaceId) hash.set('workspaceId', next.workspaceId);
-  history.replaceState(history.state, '', '#curves?' + hash);
+  lastCurveHash = 'curves?' + hash;
+  history.replaceState(history.state, '', '#' + lastCurveHash);
   renderCurves(true);
   syncDockContext();
 }
@@ -163,6 +166,8 @@ function swapWorkspace(workspace) {
   flowRequest++;
   closeDialogs();
   conversations.clear();
+  pageContexts.clear();
+  lastCurveHash = null;
   if (!assistant.open && !dock.minimized()) assistant.replaceChildren();
   settings.replaceChildren();
   state.workspace = workspace;
@@ -189,8 +194,7 @@ function swapWorkspace(workspace) {
   state.sourceFormat = workspace?.periods ? 'zip' : 'csv';
 }
 
-function render() {
-  settleChartTransition();
+function render({ navigating = false } = {}) {
   syncBusy();
   for (const anchor of document.querySelectorAll('[data-route]')) {
     if (anchor.dataset.route === state.route) anchor.setAttribute('aria-current', 'page');
@@ -198,20 +202,21 @@ function render() {
   }
   hideChartTooltip();
   const curvesActive = state.route === 'curves';
+  const curvesWereActive = !curveScreen.hidden;
   curveScreen.hidden = !curvesActive;
   studioScreen.hidden = curvesActive;
-  renderCurves(curvesActive);
+  if (curvesActive || curvesWereActive) renderCurves(curvesActive);
   syncIndicators(document.querySelector('.navigation-shell'));
   if (curvesActive) { syncDockContext(); return; }
-  const previousIndicators = captureIndicators(studioScreen);
-  const previousCharts = motionAllowed() ? captureCharts(studioScreen) : null;
+  const previousIndicators = navigating ? new Map() : captureIndicators(studioScreen);
+  const previousCharts = !navigating && motionAllowed() ? captureCharts(studioScreen) : null;
   studioScreen.innerHTML = { analysis: analysisPage, scenarios: scenarioPage, portfolio: portfolioPage, data: dataPage }[state.route](state);
   syncIndicators(studioScreen, previousIndicators);
   if (previousCharts) animateCharts(studioScreen, previousCharts);
   restoreChartViews(studioScreen);
-  if (state.route === 'portfolio') void loadDeals();
-  if (state.route === 'analysis' && state.research && state.tab === 'instruments') void loadInstruments();
   syncDockContext();
+  if (state.route === 'portfolio') return loadDeals();
+  if (state.route === 'analysis' && state.research && state.tab === 'instruments') return loadInstruments();
 }
 
 function closeDialogs() {
@@ -221,18 +226,46 @@ function closeDialogs() {
   }
 }
 
-function navigate(route, enter) {
-  const hash = '#' + (route === 'analysis' ? analysisLocation() : route);
-  if (state.route === route) {
-    if (location.hash !== hash) history.pushState(history.state, '', hash);
-    render();
-    window.scrollTo(0, 0);
-    main.focus({ preventScroll: true });
-    enter?.();
-  } else {
-    afterNavigation = enter ? { route, enter } : null;
-    location.hash = hash;
+const pageKey = () => state.route === 'analysis' ? analysisLocation() : state.route;
+
+function showLocation(enter, top = false) {
+  const revision = ++navigationRevision;
+  state.route = routeName();
+  if (state.route === 'analysis') readAnalysisLocation();
+  if (state.route === 'curves') lastCurveHash = location.hash.slice(1);
+  const next = pageKey();
+  const changed = next !== displayedPage;
+  if (displayedPage && changed) {
+    const disclosures = [...studioScreen.querySelectorAll('details[id]')].map(item => [item.id, item.open]);
+    pageContexts.set(displayedPage, { top: window.scrollY, disclosures });
   }
+  if (changed) {
+    closeDialogs();
+    state.assistantFactor = null;
+  }
+  displayedPage = next;
+  const pending = render({ navigating: changed });
+  const context = changed && pageContexts.get(next);
+  for (const [id, open] of context?.disclosures ?? []) {
+    const item = document.getElementById(id);
+    if (item) item.open = open;
+  }
+  const position = enter || top ? 0 : changed ? context?.top ?? 0 : window.scrollY;
+  window.scrollTo(0, position);
+  const restored = window.scrollY;
+  if (pending && restored < position) void pending.then(() => {
+    if (navigationRevision === revision && window.scrollY === restored) window.scrollTo(0, position);
+  });
+  main.focus({ preventScroll: true });
+  if (changed && restored === 0 && motionAllowed()) animatePage(state.route === 'curves' ? curveScreen : studioScreen);
+  enter?.();
+}
+
+function navigate(route, enter, { top = false } = {}) {
+  const target = route === 'analysis' ? analysisLocation() : route === 'curves' ? lastCurveHash ?? route : route;
+  const hash = '#' + target;
+  if (location.hash !== hash) history.pushState(history.state, '', hash);
+  showLocation(enter, top);
 }
 
 function openSettings(source) {
@@ -346,9 +379,9 @@ function syncDockContext() {
   setAssistantContext(assistantScope(selectedFactor, currentCurveContext()));
 }
 
-function openAssistant(factor = null, curve = null, source) {
+function openAssistant(factor = null, curve = null, source, showEmpty = false) {
   const context = assistantScope(factor, curve);
-  if (!context) return;
+  if (!context && !showEmpty) return;
   state.assistantFactor = factor;
   const changed = setAssistantContext(context);
   const wasOpen = assistant.open;
@@ -424,7 +457,10 @@ function selectTab(tab, focus = false) {
   if (!target || !state.workspace?.report) return;
   if (state.tab !== tab) state.assistantFactor = null;
   state.tab = tab;
-  if (state.research) history.replaceState(history.state, '', '#' + analysisLocation());
+  if (state.research) {
+    history.replaceState(history.state, '', '#' + analysisLocation());
+    displayedPage = analysisLocation();
+  }
   hideChartTooltip();
   target.innerHTML = analysisTab(state);
   restoreChartViews(target);
@@ -465,6 +501,10 @@ const openCommands = commandPalette(palette, (source) => {
     appearanceCommand('theme', 'system', 'Системная тема', 'system'),
     appearanceCommand('density', 'compact', 'Компактная плотность', 'compact'),
     appearanceCommand('density', 'comfortable', 'Комфортная плотность', 'comfortable'),
+    appearanceCommand('transparency', 'full', 'Прозрачные панели', 'стекло прозрачность'),
+    appearanceCommand('transparency', 'reduced', 'Непрозрачные панели', 'стекло прозрачность'),
+    appearanceCommand('motion', 'full', 'Обычные анимации', 'движение'),
+    appearanceCommand('motion', 'reduced', 'Меньше движения', 'анимации'),
   );
   return commands;
 });
@@ -759,7 +799,6 @@ function newDialogue() {
 function refreshAnswer() {
   const host = assistant.querySelector('#answer');
   if (host) {
-    host.setAttribute('aria-busy', String(state.asking));
     const details = [...host.querySelectorAll('details')].map((item) => [item.querySelector('summary').textContent, item.open]);
     host.innerHTML = assistantConversation(state);
     for (const item of host.querySelectorAll('details')) {
@@ -779,7 +818,6 @@ async function ask(form, summary = false) {
   state.question = '';
   if (!summary) form.elements.question.value = '';
   state.assistantMessage = '';
-  if (!summary) state.answer = null;
   explanationRequest?.abort();
   const controller = new AbortController();
   explanationRequest = controller;
@@ -1078,6 +1116,10 @@ function action(element) {
   if (kind === 'analysis-chart') selectChart(key, element);
   if (kind === 'edit-parameters') openSettings(element);
   if (kind === 'open-assistant') openAssistant(null, null, element);
+  if (kind === 'open-global-assistant') {
+    if (assistant.open && !assistant.hasAttribute('data-closing')) requestClose(assistant);
+    else openAssistant(null, currentCurveContext(), element, true);
+  }
   if (kind === 'minimize-assistant') dock.minimize();
   if (kind === 'restore-assistant') { syncDockContext(); dock.open(element); }
   if (kind === 'deal-reset') {
@@ -1096,9 +1138,7 @@ function action(element) {
   if (kind === 'overview' || kind === 'research') {
     state.research = kind === 'research';
     state.assistantFactor = null;
-    navigate('analysis');
-    const target = main.querySelector('h1');
-    if (target) animateContent(target);
+    navigate('analysis', undefined, { top: true });
   }
   if (kind === 'analysis-mode') {
     const form = element.closest('form');
@@ -1194,6 +1234,12 @@ function action(element) {
 }
 
 document.addEventListener('click', (event) => {
+  const nav = event.target.closest('.workspace-nav [data-route]');
+  if (nav && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.button === 0) {
+    event.preventDefault();
+    if (state.route !== nav.dataset.route) navigate(nav.dataset.route);
+    return;
+  }
   const element = event.target.closest('[data-action]');
   if (!element) return;
   if (['new-run', 'upload-history', 'overview', 'calculation-sources'].includes(element.dataset.action) && element.tagName === 'A') {
@@ -1390,6 +1436,10 @@ document.addEventListener('spectrum-chart-period', ({ detail: { before, after, o
   openSettings(origin);
 });
 
+new MutationObserver(() => {
+  assistantLauncher.setAttribute('aria-expanded', String(assistant.open));
+}).observe(assistant, { attributeFilter: ['open'] });
+
 assistant.addEventListener('close', () => {
   if (!assistant.open && !dock.minimized() && state.asking) stopWaiting();
 });
@@ -1410,17 +1460,7 @@ window.addEventListener('resize', fitIndicators, { passive: true });
 document.fonts.ready.then(fitIndicators);
 
 window.addEventListener('hashchange', () => {
-  if (location.hash === '#content') return;
-  closeDialogs();
-  state.assistantFactor = null;
-  state.route = routeName();
-  if (state.route === 'analysis') readAnalysisLocation();
-  const next = afterNavigation;
-  afterNavigation = null;
-  render();
-  window.scrollTo(0, 0);
-  main.focus({ preventScroll: true });
-  if (next?.route === state.route) next.enter();
+  if (location.hash !== '#content') showLocation();
 });
 
 async function start() {
@@ -1428,6 +1468,8 @@ async function start() {
   try {
     swapWorkspace(await api('/api/workspace'));
     if (state.route === 'analysis') readAnalysisLocation();
+    if (state.route === 'curves') lastCurveHash = location.hash.slice(1);
+    displayedPage = pageKey();
     const job = rememberedJob();
     if (job) {
       state.generating = true;
