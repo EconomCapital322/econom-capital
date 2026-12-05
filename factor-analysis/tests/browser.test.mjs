@@ -77,6 +77,18 @@ async function noOverflow(page, viewports) {
       assert.ok(brand && navigation, `missing mobile navigation at ${width}`);
       assert.ok(brand.x + brand.width <= navigation.x || brand.y + brand.height <= navigation.y,
         `overlapping navigation at ${width}`);
+      if (width <= 600) {
+        assert.ok(navigation.y >= height - 90 && navigation.y + navigation.height <= height,
+          `navigation fits above the bottom edge at ${width}`);
+        const reachable = await page.locator('.workspace-nav').evaluate(bar => {
+          if (document.querySelector('dialog:modal, [role="dialog"][aria-modal="true"]')) return true;
+          return [...bar.querySelectorAll('a')].every(link => {
+            const rect = link.getBoundingClientRect();
+            return rect.height >= 44 && link.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+          });
+        });
+        assert.ok(reachable, `all five sections are reachable at ${width}`);
+      }
     }
   }
 }
@@ -94,6 +106,125 @@ async function waitForJob(page, origin, id) {
   }
   throw new Error('Расчёт ' + id + ' остался в состоянии running');
 }
+
+test('workspace keeps report context and adapts panels to motion and display preferences', { timeout: 45_000 }, async () => {
+  const data = await mkdtemp(join(tmpdir(), 'spectrum-workspace-'));
+  const server = spawn(python, ['-m', 'examples.serve_demo', '--port', '0', '--data-dir', data], {
+    env: { ...process.env, DEEPSEEK_API_KEY: '' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let browser;
+  try {
+    const origin = await waitForServer(server);
+    browser = await browserType.launch({ headless: true, executablePath: process.env.SPECTRUM_CHROME || undefined });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+    await page.goto(origin);
+    await page.locator('#waterfall').waitFor();
+    assert.equal(await page.locator('html').getAttribute('data-motion'), 'reduced');
+
+    const launchCommands = page.getByRole('button', { name: 'Быстрые действия' });
+    await launchCommands.click();
+    const commands = page.getByRole('combobox', { name: 'Поиск действий' });
+    await commands.fill('Непрозрачные панели');
+    await commands.press('Enter');
+    assert.equal(await page.locator('html').getAttribute('data-transparency'), 'reduced');
+    await page.reload();
+    await page.locator('#waterfall').waitFor();
+    assert.equal(await page.locator('.navigation-shell').evaluate(element => getComputedStyle(element).backdropFilter), 'none');
+
+    const launcher = page.getByRole('button', { name: 'Спектр AI', exact: true });
+    const assistant = page.getByRole('dialog', { name: 'Спектр AI', exact: true });
+    await launcher.click();
+    await assistant.getByRole('textbox', { name: 'Вопрос по расчёту' }).waitFor();
+    assert.equal(await launcher.getAttribute('aria-expanded'), 'true');
+    const [composer, nav] = await Promise.all([
+      assistant.locator('.assistant-composer').boundingBox(),
+      page.locator('.navigation-shell').boundingBox(),
+    ]);
+    assert.ok(composer && nav && composer.y > nav.y + nav.height && composer.y + composer.height <= 900,
+      'The docked composer stays inside the viewport below navigation.');
+    assert.equal(await assistant.evaluate(element => element.getAnimations().length), 0);
+    const allSectionsReachable = await page.getByRole('navigation', { name: 'Разделы' }).getByRole('link').evaluateAll(links =>
+      links.every(link => {
+        const rect = link.getBoundingClientRect();
+        return link.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      }));
+    assert.ok(allSectionsReachable, 'The assistant leaves every navigation control available.');
+    await launcher.click();
+    await assistant.waitFor({ state: 'hidden' });
+
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.waitForFunction(() => document.documentElement.dataset.motion === 'full');
+    await launcher.click();
+    await page.waitForFunction(() => !document.body.getAnimations().some(item => item.transitionProperty === 'grid-template-columns'));
+    assert.equal(await page.locator('#waterfall .chart-waterfall').isVisible(), true,
+      'Docking at desktop width leaves the waterfall in its regular orientation.');
+    const collapse = await assistant.evaluate(dialog => {
+      const workspace = document.querySelector('.workspace');
+      const start = workspace.getBoundingClientRect().width;
+      dialog.querySelector('.drawer-head form button').click();
+      const layout = document.body.getAnimations().find(item => item.transitionProperty === 'grid-template-columns');
+      if (!layout) return null;
+      layout.pause();
+      layout.currentTime = layout.effect.getComputedTiming().duration / 2;
+      const report = workspace.getBoundingClientRect();
+      const gap = dialog.getBoundingClientRect().left - report.right;
+      const open = dialog.open;
+      const scrollWidth = document.documentElement.scrollWidth;
+      const launcher = document.querySelector('[data-action="open-global-assistant"]');
+      launcher.click();
+      const reversed = workspace.getBoundingClientRect().width;
+      return { start, mid: report.width, end: innerWidth, gap, open, reversed, scrollWidth };
+    });
+    assert.ok(collapse?.open && collapse.mid > collapse.start + 1 && collapse.mid < collapse.end - 1,
+      'Closing the assistant keeps the panel present while the report regains width.');
+    assert.ok(Math.abs(collapse.gap) <= 1, 'The assistant edge follows the report as it reflows.');
+    assert.ok(collapse.scrollWidth <= collapse.end + 1, 'Moving the assistant leaves the document width unchanged.');
+    assert.ok(Math.abs(collapse.reversed - collapse.mid) <= 1, 'Reopening reverses the transition from its current width.');
+    await launcher.click();
+    await assistant.waitFor({ state: 'hidden' });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+
+    await page.getByRole('button', { name: 'Подробный анализ', exact: true }).click();
+    await page.getByRole('button', { name: 'Сделки', exact: true }).click();
+    const methodology = page.locator('#analysis-methodology');
+    await methodology.locator(':scope > summary').click();
+    await page.locator('#deal-attribution-results table').waitFor();
+    const position = await page.evaluate(() => {
+      window.scrollTo(0, 340);
+      return window.scrollY;
+    });
+    assert.ok(position > 0);
+    await page.waitForFunction(() => document.documentElement.hasAttribute('data-scroll-edge'));
+    const navigation = page.getByRole('navigation', { name: 'Разделы' });
+    const scenarioLink = navigation.getByRole('link', { name: 'Сценарии', exact: true });
+    const bounds = await scenarioLink.boundingBox();
+    assert.ok(bounds && bounds.y >= 0);
+    // Click at the visible sticky position without a scroll-to-element action.
+    await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    await navigation.getByRole('link', { name: 'Анализ', exact: true }).click();
+    assert.match(page.url(), /#analysis\?view=details&tab=instruments$/);
+    assert.ok(await methodology.evaluate(element => element.open));
+    await page.waitForFunction(top => Math.abs(window.scrollY - top) <= 2, position, { timeout: 5000 });
+
+    await navigation.getByRole('link', { name: 'Портфель', exact: true }).click();
+    await page.getByRole('button', { name: 'Состав портфеля', exact: true }).click();
+    const deals = page.locator('#deal-table .table-wrap');
+    await deals.getByRole('columnheader', { name: 'Остаток', exact: false }).waitFor();
+    const geometry = await deals.evaluate(region => {
+      const header = region.querySelector('thead th');
+      region.scrollTop = 90;
+      return { scroll: region.scrollTop, offset: header.getBoundingClientRect().top - region.getBoundingClientRect().top };
+    });
+    assert.ok(geometry.scroll > 0 && geometry.offset >= 0 && geometry.offset < 3,
+      'The portfolio header remains in its viewport when the rows scroll.');
+  } finally {
+    await browser?.close();
+    server.kill();
+    await once(server, 'exit').catch(() => {});
+    await rm(data, { recursive: true, force: true });
+  }
+});
 
 test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsive navigation', { timeout: 150_000 }, async () => {
   const data = await mkdtemp(join(tmpdir(), 'spectrum-browser-'));
@@ -314,14 +445,14 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     assert.equal(await assistant.isVisible(), false);
     assert.equal(await page.locator('#analysis-tabs').count(), 0);
     assert.ok(await page.locator('#bridge-chart').evaluate((chart) => chart.getBoundingClientRect().top < innerHeight));
-    const actualPeriod = await applied.textContent();
+    const actualScope = await applied.locator('li').allTextContents();
     await edit.click();
     await settings.getByRole('button', { name: 'Расчётный анализ', exact: true }).waitFor();
     await settings.locator('#from').selectOption({ index: 0 });
     await page.keyboard.press('Escape');
     await settings.waitFor({ state: 'hidden' });
     assert.equal(await settings.isVisible(), false);
-    assert.equal(await applied.textContent(), actualPeriod);
+    assert.deepEqual(await applied.locator('li').allTextContents(), actualScope);
     const cash = page.locator('#bridge-chart [data-key="factor:cash_effect"]:visible');
     await cash.focus();
     await page.keyboard.press('Enter');
@@ -487,7 +618,7 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     assert.equal(await trend.getByLabel('Конец').inputValue(), lastAnalysisDay);
     await trend.getByRole('button', { name: 'К параметрам расчёта' }).click();
     assert.equal(await settings.locator('#from').inputValue(), firstAnalysisDay);
-    assert.equal(await applied.textContent(), actualPeriod);
+    assert.deepEqual(await applied.locator('li').allTextContents(), [...actualScope, 'Расчётный анализ']);
     await page.keyboard.press('Escape');
     await settings.waitFor({ state: 'hidden' });
     if (engine === 'chromium') {
@@ -651,17 +782,18 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     await page.getByRole('button', { name: 'Рассчитать вклады' }).click();
     await page.getByRole('heading', { name: 'ΔPV · Увеличение наклона кривой' }).waitFor();
     const periodBeforeModeSwitch = await applied.locator('li').first().textContent();
+    const reportModes = page.getByRole('group', { name: 'Сменить режим отчёта', exact: true });
     await page.getByRole('button', { name: 'ML-анализ', exact: true }).click();
-    await applied.getByText('Анализ зависимостей (ML)', { exact: true }).waitFor();
+    await reportModes.getByRole('button', { name: 'ML-анализ', exact: true, pressed: true }).waitFor();
     assert.equal(await applied.locator('li').first().textContent(), periodBeforeModeSwitch);
     await page.getByRole('button', { name: 'Расчётный', exact: true }).click();
-    await applied.getByText('Расчётный анализ', { exact: true }).waitFor();
+    await reportModes.getByRole('button', { name: 'Расчётный', exact: true, pressed: true }).waitFor();
     await edit.click();
     await settings.getByRole('button', { name: 'Анализ зависимостей (ML)', exact: true }).click();
     await settings.getByLabel('Показатель').selectOption('npv');
-    assert.match(await applied.textContent(), /Расчётный анализ/);
+    assert.equal(await reportModes.getByRole('button', { name: 'Расчётный', exact: true }).getAttribute('aria-pressed'), 'true');
     await settings.getByRole('button', { name: 'Рассчитать вклады' }).click();
-    await applied.getByText('Анализ зависимостей (ML)', { exact: true }).waitFor();
+    await reportModes.getByRole('button', { name: 'ML-анализ', exact: true, pressed: true }).waitFor();
     await openResearch.click();
     await page.getByRole('button', { name: 'Качество', exact: true }).click();
     await page.getByRole('heading', { name: 'Проверка качества модели' }).waitFor();
@@ -757,11 +889,14 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     const effectChart = page.getByRole('combobox', { name: 'Вид графика', exact: true });
     await effectChart.selectOption('shap');
     await page.getByRole('img', { name: 'Значение признака и вклад SHAP' }).waitFor();
+    await recordThemes(page, '06-shap', '#tab-body');
     await effectChart.selectOption('ice');
     await page.getByRole('img', { name: 'Изменение предсказания для отдельных наблюдений' }).waitFor();
+    await record(page, '06-ice', '#tab-body');
     await effectChart.selectOption('pdp');
     await page.getByRole('img', { name: 'Среднее предсказание по выбранному признаку' }).waitFor();
     await page.getByRole('columnheader', { name: 'Средний прогноз' }).waitFor();
+    await recordThemes(page, '06-pdp', '#tab-body');
     await openAI.click();
     const selectedEffect = page.waitForRequest(request => request.url().endsWith('/api/explain'));
     await assistant.getByRole('button', { name: 'Какая форма зависимости у выбранного признака?' }).click();
@@ -770,11 +905,12 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     assert.equal(await effectChart.inputValue(), 'ale');
     if (screenshotDirectory) {
       await page.locator('#effect-select').selectOption('темп');
-      await record(page, '09-pdp', '#tab-body');
+      await record(page, '06-ale', '#tab-body');
     }
     await page.getByRole('button', { name: 'Важность', exact: true }).click();
     await page.getByRole('group', { name: 'Глобальная важность по среднему модулю SHAP' }).waitFor();
     await page.getByRole('group', { name: 'Глобальная важность по росту MAE' }).waitFor();
+    await recordThemes(page, '06-importance');
     await page.getByRole('button', { name: 'Взаимодействия', exact: true }).click();
     await page.getByRole('heading', { name: 'Совместное влияние факторов' }).waitFor();
     const matrix = page.getByRole('table', { name: 'Тепловая карта попарных взаимодействий' });
@@ -791,8 +927,26 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     await method.getByRole('link', { name: 'Качество CSV', exact: true }).waitFor();
     await openAI.click();
     assert.equal(await assistant.locator('#answer').textContent(), '');
-    await assistant.getByRole('button', { name: 'Какие факторы главные?' }).click();
+    let releaseReply;
+    const replyGate = new Promise(resolve => { releaseReply = resolve; });
+    await page.route('**/api/explain', async (route) => {
+      await replyGate;
+      await route.continue();
+    }, { times: 1 });
+    const exchange = assistant.locator('.assistant-exchange');
+    try {
+      await assistant.getByRole('button', { name: 'Какие факторы главные?' }).click();
+      await exchange.getByText('Готовлю ответ…', { exact: true }).waitFor();
+      assert.equal(await exchange.locator('.user-question p').textContent(), 'Какие факторы главные?');
+      assert.equal(await exchange.locator('.assistant-reply').count(), 0);
+      assert.equal(await exchange.locator('.assistant-pending').evaluate(element =>
+        element.getAnimations({ subtree: true }).some(animation => animation.playState === 'running')), true);
+    } finally {
+      releaseReply();
+    }
     await assistant.getByText('Показаны проверенные факты расчёта.', { exact: true }).waitFor();
+    assert.equal(await exchange.getByRole('article', { name: 'Ответ «Спектра»' }).getByText('Спектр AI').count(), 1);
+    assert.equal(await exchange.getAttribute('data-enter'), 'reply');
     await assistant.locator('#question').fill('А без них?');
     await assistant.getByRole('button', { name: 'Объяснить', exact: true }).click();
     await assistant.locator('#answer').getByText(/арифметика существующего разложения/).waitFor();
@@ -817,9 +971,11 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
       await route.fulfill({ json: { analysisId: report.analysisId, facts: [{ text: 'Устаревший ответ' }], mode: 'facts' } }).catch(() => {});
     });
     await assistant.getByRole('button', { name: 'Какие факторы главные?' }).click();
-    await assistant.getByText('Ожидаем ответ по текущему расчёту…', { exact: true }).waitFor();
+    await assistant.getByText('Готовлю ответ…', { exact: true }).waitFor();
     await assistant.getByRole('button', { name: 'Отменить ожидание', exact: true }).click();
     await assistant.getByText('Ожидание отменено.', { exact: true }).waitFor();
+    assert.equal(await assistant.locator('#question').inputValue(), 'Какие факторы главные?');
+    assert.equal(await assistant.locator('.assistant-pending').count(), 0);
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'К обзору', exact: true }).click();
     await edit.click();
@@ -1075,6 +1231,7 @@ test('embedded curves share the shell and pin a validated run to portfolio valua
     await page.getByRole('button', { name: /^Отчётная дата/ }).click();
     const dayPicker = page.getByRole('dialog').filter({ has: page.getByRole('group', { name: 'Дни месяца' }) });
     await dayPicker.waitFor();
+    await recordThemes(page, '09-calendar', undefined, false);
     const selectedDay = dayPicker.locator('[data-date="2026-08-25"]');
     await selectedDay.focus();
     await selectedDay.press('PageUp');
@@ -1112,9 +1269,14 @@ test('embedded curves share the shell and pin a validated run to portfolio valua
     await graph.locator('.curve-chart__hit').first().press('Escape');
     await page.getByRole('button', { name: 'Показать исходную MOEX' }).click();
     await page.getByText('К расчётным кривым', { exact: true }).click();
+    const tenor = graph.locator('.curve-chart__hit').nth(10);
+    const bucket = (await tenor.getAttribute('aria-label')).split(', тенор')[0];
+    await tenor.press('Enter');
     await page.getByRole('tab', { name: 'Таблица', exact: true }).click();
     const rates = page.getByRole('region', { name: 'Таблица ставок с прокруткой', exact: true });
     assert.equal(await rates.getByRole('row').count(), 24);
+    assert.equal(await rates.locator('[data-curve-pinned] th').textContent(), bucket);
+    await recordThemes(page, '09-curve-table');
     const headerGeometry = await rates.evaluate(region => {
       const header = region.querySelector('thead');
       const cell = header.querySelector('th');
@@ -1167,6 +1329,16 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     await record(page, '09-curves-mobile');
     await page.setViewportSize({ width: 1440, height: 900 });
     await recordThemes(page, '09-curves-contract');
+    if (screenshotDirectory) {
+      await page.getByRole('button', { name: 'История', exact: true }).click();
+      await page.locator('.run-history__panel').waitFor();
+      await recordThemes(page, '09-run-history', undefined, false);
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'Редактировать параметры', exact: true }).click();
+      await page.getByRole('dialog', { name: 'Смена параметров сценариев' }).waitFor();
+      await recordThemes(page, '09-stress-parameters', undefined, false);
+      await page.keyboard.press('Escape');
+    }
     await page.locator('#curve-screen').evaluate(host => { host.shadowRoot.querySelector('.curve-app').dataset.mountCheck = 'retained'; });
     await page.getByRole('link', { name: 'Данные', exact: true }).click();
     await page.goBack();

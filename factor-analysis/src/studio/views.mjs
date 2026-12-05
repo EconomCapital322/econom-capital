@@ -64,11 +64,11 @@ export const option = (key, label, selected) => `<option value="${esc(key)}"${ke
 const heading = (title, note, action = '') => `<header class="page-heading"><div><h1>${title}</h1>${note ? `<p class="sub">${note}</p>` : ''}</div>${action}</header>`;
 const h2 = (title, note) => `<div class="panel-head"><div><h2>${title}</h2>${note ? `<p class="note">${note}</p>` : ''}</div></div>`;
 const link = (url, text) => `<a class="button small" href="${esc(url)}">${esc(text)}</a>`;
-const assistantButton = `<button class="button small assistant-button" type="button" data-glass="clear" data-light data-action="open-assistant">${icon('spark')}Спросить AI</button>`;
+const assistantButton = `<button class="button small assistant-button" type="button" data-glass="clear" data-action="open-assistant" aria-haspopup="dialog">${icon('spark')}Спросить AI</button>`;
 const uploadHistoryLink = (label, style = 'button small') => `<a class="${style}" href="#data" data-action="upload-history">${icon('upload')}${label}</a>`;
 const empty = (title, body, actions = '') => `<section class="panel empty"><h2>${title}</h2><p class="sub">${body}</p>${actions ? `<div class="form-actions">${actions}</div>` : ''}</section>`;
 const table = (heads, rows, label) => `${heads.length >= 3 ? `<p class="table-hint note" data-columns="${heads.length}">Таблицу можно листать вправо.</p>` : ''}
-  <div class="table-wrap" tabindex="0" aria-label="${esc(label)}"><table class="datagrid" style="--columns:${heads.length}" aria-label="${esc(label)}">
+  <div class="table-wrap" tabindex="0" role="region" aria-label="${esc(label)}"><table class="datagrid" style="--columns:${heads.length}" aria-label="${esc(label)}">
   <thead><tr>${heads.map((head) => `<th scope="col" class="${head[1] ?? ''}">${head[0]}</th>`).join('')}</tr></thead>
   <tbody>${rows.join('')}</tbody></table></div>`;
 
@@ -224,14 +224,15 @@ export function analysisChart(state) {
 
 const modeLabels = { valuation: 'Расчётный анализ', ml: 'Анализ зависимостей (ML)' };
 
-function reportScope(work) {
+function reportScope(work, showMode) {
   const r = work.report;
   const curves = [...new Set(work.periods?.filter((item) => item.date === r.before || item.date === r.after)
     .map((item) => curveSources[item.curveSource] ?? 'Сохранённые кривые') ?? [])];
   const source = work.periods ? [portfolioSources[work.portfolioSource] ?? 'Загруженные сделки', ...curves].join(' · ')
     : work.filename ?? 'Загруженный CSV';
   return `<ul class="report-scope" aria-label="Применённые параметры">
-    <li>${day(r.before)} — ${day(r.after)}</li><li title="${esc(source)}">${esc(source)}</li><li>${modeLabels[r.mode] ?? modeLabels.ml}</li>
+    <li>${day(r.before)} — ${day(r.after)}</li><li title="${esc(source)}">${esc(source)}</li>
+    ${showMode ? `<li>${modeLabels[r.mode] ?? modeLabels.ml}</li>` : ''}
     ${r.aggregationDetail ? `<li>${esc(r.aggregationDetail.label)}</li>` : ''}
   </ul>`;
 }
@@ -262,7 +263,7 @@ function contributionTable(work) {
   return h2('Полное разложение', `${n(r.matched)} общих, ${n(r.added)} новых, ${n(r.removed)} выбывших.${relative}`)
     + table([['Компонент'], ['Значение', 'num']], rows.map(({ key, label, value }) =>
       `<tr data-link-key="${esc(key)}"><th scope="row"><button type="button" class="ghost" data-action="factor" data-key="${esc(key)}">${esc(label)}</button></th>
-        <td class="num">${key === tail.key ? gapMarkup(tail.gap) : fmt(value, ['start', 'end'].includes(key) ? unit : changeUnitOf(work))}</td></tr>`), 'Полное разложение');
+        <td class="num ${key === tail.key || key === 'start' || key === 'end' ? '' : tone(value)}">${key === tail.key ? gapMarkup(tail.gap) : fmt(value, ['start', 'end'].includes(key) ? unit : changeUnitOf(work))}</td></tr>`), 'Полное разложение');
 }
 
 function driverOverview(work) {
@@ -380,9 +381,10 @@ export function analysisPage(state) {
   const r = work.report;
   const unit = unitOf(work);
   const difference = resultDifference(r, changeUnitOf(work));
-  const settings = `<button class="button small" type="button" data-action="edit-parameters">${icon('sliders')}Изменить параметры</button>`;
+  const settings = `<button class="button small" type="button" data-action="edit-parameters" aria-label="Изменить параметры">
+    ${icon('sliders')}<span class="parameter-label">Изменить параметры</span><span class="parameter-label-short">Параметры</span></button>`;
   const ask = assistantButton;
-  const scope = reportScope(work);
+  const scope = reportScope(work, research || !work.periods);
   if (research) {
     const menu = Object.entries(reportTabs(work)).map(([key, label]) =>
       `<button type="button" data-action="tab" data-key="${key}" aria-pressed="${tab === key}">${label}</button>`).join('');
@@ -404,26 +406,30 @@ export function analysisPage(state) {
     ? 100 * r.change / r.start : null;
   const modes = work.periods ? segments('change-mode', r.mode, [['valuation', 'Расчётный'], ['ml', 'ML-анализ']], 'Сменить режим отчёта', state.generating) : '';
   return `<div class="report-layout">
-    <header class="report-header overview-header"><h1>${esc(metricName(work))}</h1>
-      <div class="data-actions overview-tools">${modes}${settings}</div>${scope}</header>
-    <div class="report-sheet">
-      <section class="report-totals" aria-label="Итог сравнения">
-        <div class="report-hero"><span>Изменение за период</span><strong class="hero-value ${tone(r.change)}" title="${delta(r.change, changeUnitOf(work))}">${numberMarkup(numberKey + ':change', r.change, changeUnitOf(work), 'headline')}</strong>
-          ${relative === null ? '' : `<span class="relative-change">${delta(relative, '%')} к началу периода</span>`}</div>
-        <dl class="period-figures">
-          <div><dt>На начало периода</dt><dd title="${fmt(r.start, unit)}">${numberMarkup(numberKey + ':start', r.start, unit)}</dd></div>
-          <div class="period-end"><dt>На конец периода</dt><dd title="${fmt(r.end, unit)}">${icon('arrow')}${numberMarkup(numberKey + ':end', r.end, unit)}</dd></div>
-        </dl>
+    <header class="report-header overview-header">
+      <div><h1>${esc(metricName(work))}</h1>${scope}</div>
+      <div class="data-actions overview-tools">${modes}${settings}</div>
+    </header>
+    <div class="report-sheet overview-sheet">
+      <section class="report-summary" aria-label="Итог сравнения">
+        <div class="report-totals">
+          <div class="report-hero"><span>Изменение за период</span><strong class="hero-value ${tone(r.change)}" title="${delta(r.change, changeUnitOf(work))}">${numberMarkup(numberKey + ':change', r.change, changeUnitOf(work), 'headline')}</strong>
+            ${relative === null ? '' : `<span class="relative-change">${delta(relative, '%')} к началу периода</span>`}</div>
+          <dl class="period-figures">
+            <div><dt>На начало периода</dt><dd title="${fmt(r.start, unit)}">${numberMarkup(numberKey + ':start', r.start, unit)}</dd></div>
+            <div class="period-end"><dt>На конец периода</dt><dd title="${fmt(r.end, unit)}">${icon('arrow')}${numberMarkup(numberKey + ':end', r.end, unit)}</dd></div>
+          </dl>
+        </div>
+        <div class="result-check" role="group" aria-label="Проверка результата">${statusBadge(r.status)}
+          <span class="difference" title="${difference.hint}"><span>${difference.label}</span><strong>${gapMarkup(difference.gap)}</strong></span></div>
       </section>
-      <div class="result-check" role="group" aria-label="Проверка результата">${statusBadge(r.status)}
-        <span class="difference" title="${difference.hint}"><span>${difference.label}</span><strong>${gapMarkup(difference.gap)}</strong></span></div>
       <section class="attribution" id="waterfall">
         <header class="chart-head"><h2>Вклады факторов</h2>
           <div class="chart-tools">
           ${segments('analysis-chart', chart, [['waterfall', 'Водопад'], ['contributions', 'Вклады']], 'Вид графика', false, 'bridge-chart')}
           ${expandChart('#bridge-chart')}</div></header>
-        ${driverOverview(work)}
         <div id="bridge-chart" data-chart-title="Вклады факторов" data-chart-scope="${esc(numberKey)}">${analysisChart(state)}</div>
+        ${driverOverview(work)}
       </section>
       <div class="report-actions"><button type="button" class="button primary" data-action="research">Подробный анализ${icon('arrow')}</button>${ask}</div>
     </div>
@@ -696,7 +702,7 @@ function effectPanel(state, work, unit) {
   let chart;
   if (!numeric) chart = bars(effect.points.map((item) => ({ label: item.x, value: item.value })), { unit, label: sourceLabel });
   else if (mode === 'ice') {
-    chart = plots?.ice?.length ? lineChart(plots.ice.map((points, i) => ({ name: `Наблюдение ${i + 1}`, color: i % 3 ? '#9089c3' : 'var(--accent)', points })),
+    chart = plots?.ice?.length ? lineChart(plots.ice.map((points, i) => ({ name: `Наблюдение ${i + 1}`, color: i % 3 ? 'var(--chart-observation)' : 'var(--accent)', points })),
       { title: labels.ice, unit, xLabel: name + xUnit, yLabel: 'Изменение прогноза' + (unit ? ' / ' + unit.trim() : ''), inspect: true }) : '';
   } else {
     const points = mode === 'ale' ? effect.points : plots?.[mode];
@@ -770,6 +776,7 @@ export function analysisTab(state) {
 }
 
 export function assistantStatus(state) {
+  if (state.pending) return '<span class="assistant-status working"><i aria-hidden="true"></i>Готовит ответ</span>';
   const { health, answer } = state;
   const provider = health?.ai?.provider;
   let title = 'Проверенные факты';
@@ -779,9 +786,11 @@ export function assistantStatus(state) {
     tone = 'ready';
   } else if (answer?.status === 'forbidden' || !answer && health?.ai?.status === 'forbidden') {
     title = 'Внешний AI запрещён';
+    tone = 'limited';
   } else if (['unavailable', 'timeout', 'authorization', 'payment', 'limited', 'model_unavailable'].includes(answer?.status)
       || !answer && health?.ai?.status === 'unavailable') {
     title = 'AI временно недоступен';
+    tone = 'limited';
   } else if (!answer && health?.llm) {
     title = provider === 'deepseek' ? 'DeepSeek настроен' : 'Локальная модель';
     tone = 'ready';
@@ -795,6 +804,8 @@ const pageQuestions = {
   portfolio: ['Какие типы сделок в портфеле?', 'Как распределяются сроки?', 'Что показывают договорные потоки?'],
   data: ['Есть ли пропуски и выбросы?', 'Какие признаки исключены из-за утечки цели?', 'Достаточно ли истории?'],
 };
+const assistantMark = `<span class="assistant-mark" aria-hidden="true">${icon('spark')}</span>`;
+const summaryRequest = 'Сформировать аналитическое резюме';
 
 export function assistantPanel(state) {
   const { workspace: work, assistantContext: context } = state;
@@ -804,55 +815,86 @@ export function assistantPanel(state) {
         ? 'Какая форма зависимости у выбранного признака?' : 'Какие факторы взаимодействуют?', 'Насколько надёжен результат?'];
   const questions = context?.page === 'analysis' ? analysisQuestions : pageQuestions[context?.page];
   const header = `<div class="assistant-resize" role="separator" tabindex="0" aria-label="Ширина помощника" aria-orientation="vertical" data-assistant-resize></div>
-    <header class="drawer-head"><div><h2 id="assistant-title" tabindex="-1">${icon('spark')}Спектр AI</h2>
-      ${context ? `<div id="assistant-status">${assistantStatus(state)}</div>` : ''}</div>
-      <div class="drawer-tools"><button class="icon-button assistant-minimize" type="button" data-action="minimize-assistant" aria-label="Свернуть помощника" title="Свернуть">${icon('minus')}</button>
-      <form method="dialog"><button class="icon-button" aria-label="Закрыть помощника">${icon('close')}</button></form></div></header>`;
-  if (!context) return header + `<div class="drawer-body"><p class="note">${state.route === 'curves'
-    ? 'Выберите готовый запуск кривых и нажмите «Спросить AI», чтобы обсудить его.' : 'Загрузите данные или откройте готовый расчёт, чтобы задать вопрос.'}</p></div>`;
+    <div class="assistant-top">
+      <header class="drawer-head assistant-head">
+        <div class="assistant-brand">${assistantMark}<div><h2 id="assistant-title" tabindex="-1">Спектр AI</h2>
+          ${context ? `<div id="assistant-status">${assistantStatus(state)}</div>` : ''}</div></div>
+        <div class="drawer-tools">
+          <button class="icon-button assistant-minimize" type="button" data-action="minimize-assistant" aria-label="Свернуть помощника" title="Свернуть">${icon('minus')}</button>
+          <form method="dialog"><button class="icon-button" aria-label="Закрыть помощника">${icon('close')}</button></form>
+        </div>
+      </header>
+      ${context ? `<div class="assistant-context">
+        <span class="assistant-context-icon">${icon(context.page)}</span>
+        <div><p>${esc(context.title)}</p><div class="assistant-context-meta">
+          <span>${esc(context.reportLabel || pages[context.page])}</span>${context.subtitle ? `<span>${esc(context.subtitle)}</span>` : ''}
+        </div></div>
+      </div>` : ''}
+    </div>`;
+  if (!context) return header + `<div class="drawer-body assistant-empty"><h3>Выберите расчёт</h3><p class="note">${state.route === 'curves'
+    ? 'Откройте готовый запуск кривых, чтобы задать вопрос о ставках.' : 'Загрузите данные или откройте готовый расчёт, чтобы задать вопрос.'}</p></div>`;
   return header + `
-    <div class="drawer-body assistant" id="assistant">
-    <div class="assistant-context"><small>${esc(context.reportLabel || pages[context.page])}</small><p>${esc(context.title)}</p>${context.subtitle ? `<span>${esc(context.subtitle)}</span>` : ''}</div>
-    <div id="answer" aria-live="polite" aria-busy="${state.asking}">${assistantConversation(state)}</div>
-    <div class="question-list" aria-label="Быстрые вопросы">${questions.map((question) =>
-      `<button type="button" data-action="question" data-key="${esc(question)}">${esc(question)}${icon('chevron')}</button>`).join('')}</div>
-    <details class="assistant-limits"><summary>Как формируется ответ</summary>
-      <p class="note">Ассистент опирается на готовые результаты. С разрешения DeepSeek получает только допустимые агрегаты и очищенный вопрос.
-      Для загруженных данных облачная обработка требует отдельно настроенной политики. Источники открываются из ответа.</p></details>
+    <div class="drawer-body assistant" id="assistant" tabindex="-1">
+      <div id="answer" role="log" aria-label="Диалог со «Спектром»" aria-live="polite">${assistantConversation(state)}</div>
+      <div class="assistant-starters">
+        <div class="assistant-welcome">${assistantMark}
+          <h3>Что объяснить в расчёте?</h3>
+          <p>Выберите вопрос или задайте свой.</p>
+        </div>
+        <div class="question-list" role="group" aria-label="Быстрые вопросы">${questions.map((question) =>
+          `<button type="button" data-action="question" data-key="${esc(question)}">${esc(question)}${icon('arrow')}</button>`).join('')}</div>
+        <details class="assistant-limits"><summary>Как формируется ответ</summary>
+          <p class="note">Ассистент опирается на готовые результаты. С разрешения DeepSeek получает только допустимые агрегаты и очищенный вопрос.
+          Для загруженных данных облачная обработка требует отдельно настроенной политики. Источники открываются из ответа.</p>
+        </details>
+      </div>
     </div>
     <footer class="assistant-composer">
-    <form class="ask-form" id="explain-form"><label class="sr-only" for="question">Вопрос по расчёту</label>
-      <div class="ask-input"><input type="text" id="question" name="question" maxlength="300" placeholder="Задать вопрос…" value="${esc(state.question)}">
-      <button class="button primary icon-button" type="submit" aria-label="Объяснить" ${state.asking ? 'disabled' : ''}>${icon('arrow')}</button></div>
-      <label id="assistant-consent" class="check" ${state.health?.ai?.provider === 'deepseek' && state.health?.llm ? '' : 'hidden'}>
-        <input type="checkbox" name="allowExternal" ${state.allowExternal ? 'checked' : ''}> Разрешить отправку агрегатов в DeepSeek</label>
-    </form>
-    <div class="assistant-actions">
-      <button type="button" class="text-button" data-action="new-dialogue">Новый диалог</button>
-      ${context.page === 'analysis' ? '<button type="button" class="text-button" data-action="prepare-summary">Сформировать аналитическое резюме</button>' : ''}
-    </div>
+      <form class="ask-form" id="explain-form"><label class="sr-only" for="question">Вопрос по расчёту</label>
+        <div class="ask-input">
+          <input type="text" id="question" name="question" maxlength="300" placeholder="Задать вопрос…" value="${esc(state.question)}">
+          <button class="button primary icon-button" type="submit" aria-label="Объяснить" title="Отправить вопрос" ${state.pending ? 'disabled' : ''}>${icon('arrow')}</button>
+        </div>
+        <label id="assistant-consent" class="check" ${state.health?.ai?.provider === 'deepseek' && state.health?.llm ? '' : 'hidden'}>
+          <input type="checkbox" name="allowExternal" ${state.allowExternal ? 'checked' : ''}> Разрешить отправку агрегатов в DeepSeek</label>
+      </form>
+      <div class="assistant-actions">
+        <button type="button" class="text-button" data-action="new-dialogue">${icon('plus')}Новый диалог</button>
+        ${context.page === 'analysis' ? `<button type="button" class="text-button" data-action="prepare-summary" aria-label="${summaryRequest}" ${state.pending ? 'disabled' : ''}>${icon('analysis')}Аналитическое резюме</button>` : ''}
+      </div>
     </footer>`;
 }
 
+function userQuestion(question) {
+  return `<div class="user-question"><span>Вы</span><p>${esc(question)}</p></div>`;
+}
+
 export function assistantConversation(state) {
+  const { pending } = state;
   const latest = state.turns.at(-1);
-  const showingTurn = latest?.answer === state.answer;
+  const showingTurn = !pending && latest?.answer === state.answer;
   const older = showingTurn ? state.turns.slice(0, -1) : state.turns;
   const history = older.length ? `<details class="assistant-history"><summary>Предыдущие вопросы (${older.length})</summary>
-    ${older.map(({ question, answer }) => `<section class="assistant-turn"><p class="user-question">${esc(question)}</p>${explanation(answer)}</section>`).join('')}</details>` : '';
-  const summary = state.assistantContext?.page === 'analysis' && state.summary && state.answer !== state.summary
+    ${older.map(({ question, answer }) => `<section class="assistant-turn">${userQuestion(question)}${explanation(answer)}</section>`).join('')}</details>` : '';
+  const summary = state.assistantContext?.page === 'analysis' && state.summary && (pending || state.answer !== state.summary)
     ? `<details class="assistant-history"><summary>Сохранённое резюме</summary>${explanation(state.summary)}</details>` : '';
-  const waiting = state.asking ? `<p class="note assistant-pending">Ожидаем ответ по текущему расчёту…</p>
-    <button type="button" class="text-button" data-action="cancel-explanation">Отменить ожидание</button>` : '';
-  const active = !state.asking && state.answer ? `<section class="assistant-response">${showingTurn ? `<p class="user-question">${esc(latest.question)}</p>` : ''}
-    ${explanation(state.answer)}</section>` : '';
-  const notice = state.assistantMessage ? `<p class="note">${esc(state.assistantMessage)}</p>` : '';
-  return waiting + notice + active + history + summary;
+  const waiting = pending ? `<div class="assistant-exchange">
+    ${userQuestion(pending.summary ? summaryRequest : pending.question)}
+    <div class="assistant-pending">
+      <div class="assistant-byline">${assistantMark}<div><p class="assistant-author">Спектр AI</p>
+        <p class="assistant-working">${pending.summary ? 'Готовлю резюме…' : 'Готовлю ответ…'}</p></div></div>
+      <button type="button" class="text-button" data-action="cancel-explanation">Отменить ожидание</button>
+    </div>
+  </div>` : '';
+  const active = !pending && state.answer ? `<div class="assistant-exchange">
+    ${showingTurn ? userQuestion(latest.question) : ''}${explanation(state.answer)}
+  </div>` : '';
+  const notice = state.assistantMessage ? `<p class="assistant-notice note">${esc(state.assistantMessage)}</p>` : '';
+  return history + summary + waiting + active + notice;
 }
 
 export function explanation(answer) {
   if (!answer) return '';
-  if (answer.error) return `<p class="status error">${esc(answer.error)}</p>`;
   const failures = { forbidden: 'Облачная обработка для этих данных отключена.', unconfigured: 'AI не настроен.',
     protected_question: 'Вопрос обработан локально.', no_verified_answer: 'Модель не нашла подтверждённого ответа.',
     authorization: 'Провайдер отклонил авторизацию.', payment: 'Провайдер отклонил запрос из-за состояния счёта.',
@@ -863,13 +905,21 @@ export function explanation(answer) {
   const mode = answer.mode === 'llm'
     ? (answer.provider === 'deepseek' ? 'Объяснение DeepSeek проверено по источникам.' : 'Факты подобраны локальной моделью.')
     : (failures[answer.status] ? failures[answer.status] + ' ' : '') + 'Показаны проверенные факты расчёта.';
-  if (answer.empty) return `<p class="note">${esc(answer.empty)}</p>`;
   const sections = answer.sections ?? [{ title: 'Результат', facts: answer.facts }];
-  return `<p class="note checks-note">${esc(mode)}</p>${sections.map((section) => `<div class="explanation-section"><h3>${esc(section.title)}</h3>
-    <ul class="facts">${section.facts.map((fact) => `<li><p>${esc(fact.text)}</p><div class="fact-links">
-      ${(fact.sources?.length ? fact.sources : [fact]).map((ref) => `<button type="button" class="ghost source" data-action="fact-source"
-        aria-label="Открыть источник · ${esc(ref.title)}" data-key="${esc(ref.source)}" data-detail="${esc(ref.detail ?? '')}">
-        ${esc(ref.title)}</button>`).join('')}</div></li>`).join('')}</ul></div>`).join('')}`;
+  const check = answer.error || answer.empty ? '' : `<p class="checks-note${answer.mode !== 'llm' && failures[answer.status] && answer.status !== 'unconfigured' ? ' warning' : ''}">${esc(mode)}</p>`;
+  const content = answer.error ? `<p class="status error">${esc(answer.error)}</p>` : answer.empty
+    ? `<p class="note">${esc(answer.empty)}</p>`
+    : sections.map((section, index) => `<section class="explanation-section${index === 0 ? ' assistant-lead' : ''}">
+      <h3>${esc(section.title)}</h3>
+      <ul class="facts">${section.facts.map((fact) => `<li><p>${esc(fact.text)}</p><div class="fact-links">
+        ${(fact.sources?.length ? fact.sources : [fact]).map((ref) => `<button type="button" class="ghost source" data-action="fact-source"
+          aria-label="Открыть источник · ${esc(ref.title)}" data-key="${esc(ref.source)}" data-detail="${esc(ref.detail ?? '')}">
+          ${icon('source')}${esc(ref.title)}</button>`).join('')}</div></li>`).join('')}</ul>
+    </section>`).join('');
+  return `<article class="assistant-reply" aria-label="Ответ «Спектра»">
+    <header class="assistant-byline">${assistantMark}<div><p class="assistant-author">Спектр AI</p>${check}</div></header>
+    ${content}
+  </article>`;
 }
 
 function termLabel(label) {
@@ -1232,7 +1282,7 @@ export function servicesList(health) {
     const facts = key === 'llm' && health.ai?.provider === 'facts';
     const status = facts ? 'Проверенные факты' : key === 'llm' && health.ai?.status === 'configured'
       ? 'Настроен' : health[key] ? 'Подключено' : 'Недоступно';
-    return `<li><span>${label}</span><span>${status}</span></li>`;
+    return `<li><span>${label}</span><span class="service-state ${status === 'Недоступно' ? 'unavailable' : 'available'}">${status}</span></li>`;
   }).join('');
 }
 

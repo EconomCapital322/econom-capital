@@ -4,10 +4,12 @@
   const storageKey = 'spectrum-appearance';
   const choices = {
     theme: ['system', 'light', 'dark'], motion: ['full', 'reduced'], density: ['comfortable', 'compact'],
+    transparency: ['full', 'reduced'],
   };
   const system = {
     dark: matchMedia('(prefers-color-scheme: dark)'),
     reducedMotion: matchMedia('(prefers-reduced-motion: reduce)'),
+    reducedTransparency: matchMedia('(prefers-reduced-transparency: reduce)'),
   };
   let preferences;
   function read(value) {
@@ -19,17 +21,16 @@
   function apply() {
     const theme = preferences.theme === 'system' ? (system.dark.matches ? 'dark' : 'light') : preferences.theme;
     root.dataset.theme = theme;
-    root.dataset.transparency = 'reduced';
+    root.dataset.transparency = system.reducedTransparency.matches ? 'reduced' : preferences.transparency;
     root.dataset.motion = system.reducedMotion.matches ? 'reduced' : preferences.motion;
-    root.dataset.sidebar = 'expanded';
     root.dataset.density = preferences.density;
-    root.dataset.optics = 'standard';
-    themeColor.content = theme === 'dark' ? '#14151c' : '#ffffff';
+    themeColor.content = theme === 'dark' ? '#14151c' : '#f3f7fa';
     const button = document.querySelector('[data-action="toggle-theme"]');
     if (button) {
       const label = theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему';
       button.setAttribute('aria-label', label);
       button.dataset.tooltip = label;
+      button.querySelector('use').setAttribute('href', theme === 'dark' ? '#icon-sun' : '#icon-moon');
     }
   }
   function select(key, value) {

@@ -1,4 +1,4 @@
-import { motionAllowed, openPanel } from './motion.mjs';
+import { motionAllowed, motionDuration, openPanel } from './motion.mjs';
 
 const svgNamespace = 'http://www.w3.org/2000/svg';
 const plotCache = new WeakMap();
@@ -37,17 +37,18 @@ export function captureCharts(scope) {
 }
 
 const mix = (before, after, progress) => before + (after - before) * progress;
-const chartTempo = 370;
 
 export function animateCharts(scope, previous) {
   if (!motionAllowed()) return;
+  const chartTempo = motionDuration('--motion-chart');
+  const departureTempo = motionDuration('--motion-exit');
   const tasks = [];
   for (const element of scope.querySelectorAll('[data-number-key]')) {
     const { numberKey, numberValue } = element.dataset;
     const from = previous.numbers.get(numberKey), to = Number.parseFloat(numberValue);
     if (!Number.isFinite(from) || !Number.isFinite(to) || from === to) continue;
     element.animate?.([{ transform: 'translateY(2px)', opacity: .74 }, { transform: 'none', opacity: 1 }],
-      { duration: 195, easing: 'cubic-bezier(.22,1,.36,1)' });
+      { duration: motionDuration('--motion-tab'), easing: 'cubic-bezier(.22,1,.36,1)' });
   }
   const currentBars = barsIn(scope);
   const groups = new Map(currentBars.map(({ group, chart }) => [group, chart]));
@@ -76,14 +77,14 @@ export function animateCharts(scope, previous) {
     Object.assign(ghost.style, { left: `${rect.left - bounds.left}px`, top: `${rect.top - bounds.top}px`,
       width: `${rect.width}px`, height: `${rect.height}px`, background: color });
     chart.append(ghost);
-    const transition = ghost.animate([{ opacity: 1 }, { opacity: 0, transform: 'scaleX(.18)' }], { duration: 160, easing: 'ease-out' });
+    const transition = ghost.animate([{ opacity: 1 }, { opacity: 0, transform: 'scaleX(.18)' }], { duration: departureTempo, easing: 'ease-out' });
     transition.finished.then(() => ghost.remove(), () => ghost.remove());
   }
   for (const svg of scope.querySelectorAll('svg[data-chart-scope]')) {
     const from = previous.curves.get(svg.dataset.chartScope);
     const to = curveGeometry(svg);
     if (!from || !to || from.key !== to.key || from.coordinates.some(([x], index) => Math.abs(x - to.coordinates[index][0]) > .01)) {
-      if (previous.hadCurves) svg.animate?.([{ opacity: .82 }, { opacity: 1 }], { duration: 160 });
+      if (previous.hadCurves) svg.animate?.([{ opacity: .82 }, { opacity: 1 }], { duration: departureTempo });
       continue;
     }
     if (from.coordinates.every(([, y], index) => y === to.coordinates[index][1])) continue;

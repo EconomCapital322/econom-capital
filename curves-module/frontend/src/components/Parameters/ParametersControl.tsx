@@ -24,7 +24,7 @@ export function ParametersControl({ value, onChange, disabled = false, active = 
 
   function close() {
     setIsOpen(false)
-    editRef.current?.focus()
+    editRef.current?.focus({ preventScroll: true })
   }
 
   return (
@@ -51,7 +51,7 @@ export function ParametersControl({ value, onChange, disabled = false, active = 
           {compact ? 'Параметры' : <img src={pencilIcon} alt="" width="25" height="25" />}
         </button>
       </div>
-      {isOpen && active && <ParametersDialog initialValue={value} initialErrors={errors} portalTarget={portalTarget} onClose={close} onApply={(next) => { onChange(next); close() }} />}
+      {isOpen && active && <ParametersDialog initialValue={value} initialErrors={errors} portalTarget={portalTarget} onClose={close} onApply={onChange} />}
     </div>
   )
 }

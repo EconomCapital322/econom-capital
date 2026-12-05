@@ -175,6 +175,7 @@ function App({ embedding }: { embedding?: CurveEmbedding } = {}): ReactElement {
               if (active) embedding.onContext?.(scenario && explainRunId ? { reportDate, runId: explainRunId, scenario } : null)
             } : undefined}
             error={embedding || preparationFailure ? undefined : state.status === 'error' ? state.message : undefined}
+            pending={!!embedding && validDate && (sourceQuery.isPending || server.isPreparing || isRunning)}
             message={previous || (embedding && rawPreview) ? undefined : !validDate ? 'Выберите отчётную дату.'
               : sourceQuery.isPending ? 'Получаем данные за выбранную дату…'
                 : server.isPreparing || isRunning ? 'Результат появится после завершения.'
