@@ -127,9 +127,9 @@ export function animateContent(element) {
 }
 
 export function animatePage(screen) {
-  // Animate the leading content of long reports without compositing an entire table.
-  const content = screen.offsetHeight <= innerHeight ? screen : screen.querySelector('.report-header, .page-heading');
-  if (content) play(content, [{ transform: 'translateY(5px)', opacity: .9 }, { transform: 'none', opacity: 1 }],
+  // Keep the work area out of the animated layer so its controls stay clickable across navigation.
+  const heading = screen.shadowRoot?.querySelector('h1') ?? screen.querySelector('.report-header, .page-heading, h1, .loading');
+  if (heading) play(heading, [{ transform: 'translateY(5px)', opacity: .9 }, { transform: 'none', opacity: 1 }],
     { duration: motionDuration(settings.indicator.tempo), easing });
 }
 
