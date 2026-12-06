@@ -30,11 +30,13 @@ export function SavedCurvePanel({ active, workspaceId, reportDate, runId, onBack
   const source = result?.dataProvenance === 'synthetic' ? 'Учебные кривые' : 'Сохранённые ставки MOEX'
   return <div className="curve-app">
     <section className="curve-page">
-      <div className="curve-page__heading">
-        <h1>Кривые из оценки портфеля</h1>
-        <p>{reportDate.split('-').reverse().join('.')}{result && <> · {source} · снимок расчёта</>}</p>
-      </div>
-      <Button className="curve-archive-back" variant="outline" onClick={onBack}>К кривым за эту дату</Button>
+      <header className="curve-archive-head">
+        <div className="curve-page__heading">
+          <h1>Кривые из оценки портфеля</h1>
+          <p>{reportDate.split('-').reverse().join('.')}{result && <> · {source} · снимок расчёта</>}</p>
+        </div>
+        <Button className="curve-archive-back" variant="outline" onClick={onBack}>К кривым за эту дату</Button>
+      </header>
       <CurvePreviewPanel compact calculation={result ?? null} runId={result?.runId}
         preview={result ? { reportDate, source, sourceTime: '', points: result.baseCurve } : null}
         onExplain={result && onExplain ? scenario => onExplain({ reportDate, runId: result.runId, workspaceId, scenario }) : undefined}

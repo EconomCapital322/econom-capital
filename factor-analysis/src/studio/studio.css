@@ -14,9 +14,9 @@
   --type-label: 13px;
   --type-body: 14px;
   --type-heading: 21px;
-  --type-page: clamp(29px, 3vw, 37px);
-  --type-metric: clamp(36px, 4vw, 56px);
-  --type-value: clamp(20px, 2.4vw, 32px);
+  --type-page: clamp(30px, 3.6vw, 50px);
+  --type-metric: clamp(36px, 4.65vw, 67px);
+  --type-value: clamp(22px, 2.7vw, 38px);
   --s1: 4px;
   --s2: 8px;
   --s3: 12px;
@@ -27,7 +27,7 @@
   --radius-sm: 7px;
   --control: 11px;
   --radius: 17px;
-  --glass-radius: 20px;
+  --glass-radius: 24px;
   --glass-inner-radius: 14px;
   --pill: 999px;
   --control-height: 40px;
@@ -38,9 +38,9 @@
   --chrome-height: 60px;
   --chrome-offset: 12px;
   --dock-top: calc(var(--chrome-height) + 2 * var(--chrome-offset) + var(--s2));
-  --gutter: clamp(20px, 3vw, 38px);
+  --gutter: clamp(20px, 4vw, 48px);
   --page-width: 1440px;
-  --report-width: 1364px;
+  --report-width: 1344px;
   --sheet-inset: clamp(16px, 2.4vw, 28px);
   --ease-ui: cubic-bezier(.22, 1, .36, 1);
   --ease-exit: cubic-bezier(.32, 0, .30, 1);
@@ -54,28 +54,29 @@
   --motion-exit: 240ms;
   --motion-dock: 320ms;
   --accent: #1eaff7;
+  --brand-wordmark: #0a6e9d;
   --accent-focus: #007fba;
-  --accent-dark: #076f9d;
-  --accent-solid: #006c9e;
+  --accent-dark: #125b88;
+  --accent-solid: #115c89;
   --accent-hover: #075a86;
-  --accent-soft: #e6f6ff;
-  --accent-line: #b7dff4;
-  --canvas: #f3f7fa;
-  --surface: #fff;
-  --surface-subtle: #f3f6f9;
-  --surface-hover: #eff7fc;
-  --report-tint: #f4faff;
-  --ink: #232b34;
-  --muted: #596777;
-  --muted-strong: #485664;
-  --rule: #dce5ed;
-  --control-line: #cdd9e4;
-  --table-heading: #edf5fa;
-  --chart-grid: #e2eaf1;
-  --chart-guide: #667d91;
-  --chart-total: #238fce;
-  --chart-positive: #148371;
-  --chart-negative: #be526b;
+  --accent-soft: #e1edf9;
+  --accent-line: #b4cde8;
+  --canvas: #edf2f8;
+  --surface: #f9fbfe;
+  --surface-subtle: #e6edf6;
+  --surface-hover: #e0ebf7;
+  --report-tint: #e8f0f9;
+  --ink: #1b2c44;
+  --muted: #52657d;
+  --muted-strong: #415670;
+  --rule: #cfdbe8;
+  --control-line: #b9c9dd;
+  --table-heading: #e8eff8;
+  --chart-grid: #ccd9e9;
+  --chart-guide: #607995;
+  --chart-total: #377caa;
+  --chart-positive: #368b78;
+  --chart-negative: #bf647b;
   --chart-neutral: #777d92;
   --chart-observation: #8078ae;
   --series-secondary: #68b7db;
@@ -93,14 +94,16 @@
   --error-line: #e8b4c0;
   --scroll-thumb: #a0b0bf;
   --sheet-shadow: 0 1px 2px #14385309, 0 12px 30px -22px #14385338;
-  --glass-edge: #c8dce9;
-  --glass-rim: #fff;
-  --glass-clear: #f9fbfce0;
-  --glass-dense: #fcfdfff5;
+  --glass-edge: #b3c9e0;
+  --glass-rim: #ffffffeb;
+  --glass-shadow-edge: #7897ba42;
+  --glass-reflection: #ffffffdd;
+  --glass-clear: #f3f8ffae;
+  --glass-dense: #f6faffeb;
   --glass-veil: #17283650;
   --glass-shadow: 0 2px 6px #17394c0d, 0 14px 28px -16px #17394c42;
   --glass-modal-shadow: 0 24px 64px -16px #142b4855;
-  --glass-filter: blur(12px) saturate(1.13);
+  --glass-filter: blur(12px) saturate(1.30);
   --embedded-frost: var(--glass-filter);
   --embedded-glass: var(--glass-dense);
   --press-size: .985;
@@ -117,28 +120,29 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
   --accent: #65c9fb;
+  --brand-wordmark: #73caff;
   --accent-focus: #83d6ff;
   --accent-dark: #91daff;
   --accent-solid: #0876a5;
   --accent-hover: #09628b;
-  --accent-soft: #1c3445;
-  --accent-line: #35617c;
-  --canvas: #14151c;
-  --surface: #1b1d27;
-  --surface-subtle: #222633;
-  --surface-hover: #222d3a;
-  --report-tint: #1d2735;
-  --ink: #f1f6fc;
-  --muted: #a4afc0;
-  --muted-strong: #bac5d5;
-  --rule: #343a4b;
-  --control-line: #47546b;
-  --table-heading: #222b3a;
-  --chart-grid: #333a4c;
-  --chart-guide: #9aa8be;
-  --chart-total: #65bbec;
-  --chart-positive: #65cbb4;
-  --chart-negative: #e88da2;
+  --accent-soft: #253e59;
+  --accent-line: #406589;
+  --canvas: #141e2d;
+  --surface: #1b293b;
+  --surface-subtle: #22334a;
+  --surface-hover: #283c54;
+  --report-tint: #21334b;
+  --ink: #edf5ff;
+  --muted: #a9bad0;
+  --muted-strong: #bbcade;
+  --rule: #344861;
+  --control-line: #4a6381;
+  --table-heading: #22354c;
+  --chart-grid: #32465e;
+  --chart-guide: #9eb4cf;
+  --chart-total: #76bff1;
+  --chart-positive: #71beaa;
+  --chart-negative: #dd91ac;
   --chart-neutral: #949ab0;
   --chart-observation: #a9a0d4;
   --series-secondary: #448eaf;
@@ -156,10 +160,12 @@
   --error-line: #7b4254;
   --scroll-thumb: #555f73;
   --sheet-shadow: 0 1px 2px #05090f38, 0 12px 30px -22px #03050989;
-  --glass-edge: #58667c8c;
-  --glass-rim: #d2e7ff28;
-  --glass-clear: #242936dc;
-  --glass-dense: #202530f5;
+  --glass-edge: #526f91b8;
+  --glass-rim: #cde7ff48;
+  --glass-shadow-edge: #050d19b0;
+  --glass-reflection: #9dccff47;
+  --glass-clear: #263b55b9;
+  --glass-dense: #213248f2;
   --glass-veil: #08091297;
   --glass-shadow: 0 3px 8px #0205103b, 0 16px 30px -16px #0205109e;
   --glass-modal-shadow: 0 25px 64px -16px #000b;
@@ -190,8 +196,8 @@ main:focus { outline: none; }
 .page-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--s5); margin-bottom: var(--s6); }
 .page-heading > div { min-width: 0; }
 h1, h2, h3, p { margin: 0; }
-h1 { font: 700 var(--type-page)/1.16 var(--font-heading); letter-spacing: -.04em; overflow-wrap: anywhere; }
-h2 { font: 600 var(--type-heading)/1.26 var(--font-heading); letter-spacing: -.025em; overflow-wrap: anywhere; }
+h1 { font: 400 var(--type-page)/1.11 var(--font-heading); letter-spacing: -.052em; overflow-wrap: anywhere; }
+h2 { font: 580 var(--type-heading)/1.25 var(--font-ui); letter-spacing: -.027em; overflow-wrap: anywhere; }
 h3 { font-size: 15px; line-height: 1.4; font-weight: 660; overflow-wrap: anywhere; }
 .sub { margin-top: 5px; color: var(--muted-strong); font-size: 14px; }
 .note { color: var(--muted-strong); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
@@ -253,7 +259,7 @@ p.note + p.note { margin-top: 6px; }
 .report-scope li { max-width: 100%; overflow-wrap: anywhere; }
 .report-scope li + li { display: inline-flex; align-items: baseline; gap: 9px; }
 .report-scope li + li::before { flex: none; content: ""; width: 3px; height: 3px; border-radius: 50%; background: var(--chart-neutral); }
-.report-sheet, .research-sheet {
+.report-sheet {
   border: 1px solid var(--rule);
   border-radius: var(--radius);
   background: var(--surface);
@@ -281,10 +287,10 @@ p.note + p.note { margin-top: 6px; }
   display: block;
   margin-top: var(--s1);
   color: var(--ink);
-  font-family: var(--font-heading);
+  font-family: var(--font-ui);
   font-size: var(--type-metric);
-  font-weight: 650;
-  letter-spacing: -.065em;
+  font-weight: 410;
+  letter-spacing: -.054em;
   line-height: 1.08;
   overflow-wrap: anywhere;
 }
@@ -304,7 +310,7 @@ p.note + p.note { margin-top: 6px; }
 .period-figures dd, .scenario-values dd {
   margin: var(--s1) 0 0;
   font-size: var(--type-value);
-  font-weight: 650;
+  font-weight: 475;
   line-height: 1.22;
   letter-spacing: -.04em;
   font-variant-numeric: tabular-nums;
@@ -371,7 +377,7 @@ p.note + p.note { margin-top: 6px; }
 .back-link .icon { transform: rotate(180deg); }
 .research-view .report-header { margin-bottom: var(--s5); }
 .research-metric { margin-top: 6px; color: var(--ink); font-weight: 570; }
-.research-sheet { padding: 0 var(--sheet-inset); }
+.research-sheet .tabs { border-block: 1px solid var(--rule); }
 .research-view #analysis-methodology { margin-top: var(--s5); }
 
 .scenario-layout, .portfolio-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(245px, .48fr); align-items: start; gap: var(--s6); }
@@ -495,7 +501,7 @@ p.note + p.note { margin-top: 6px; }
 .datagrid .num { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .datagrid tbody tr:nth-child(even) > * { background: var(--surface-subtle); }
 .datagrid tbody tr:is(:hover, :focus-within) > * { background: var(--surface-hover); }
-.datagrid tbody tr:is(.is-selected, .is-linked) > * { background: var(--accent-soft); }
+.datagrid tbody tr:is(.is-selected, .is-linked, [data-inspected-deal]) > * { background: var(--accent-soft); }
 .datagrid td:not(.num), .datagrid th:not(.num) { min-width: 58px; }
 .datagrid tbody :is(a, button):focus-visible { outline-offset: 0; }
 .table-links a { display: inline-block; margin-right: 8px; white-space: nowrap; }
@@ -542,7 +548,7 @@ p.note + p.note { margin-top: 6px; }
 .scenario-worst button { max-width: 100%; flex-wrap: wrap; justify-content: flex-start; gap: 3px 9px;
   text-align: start; font-size: 13px; }
 .scenario-worst strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.scenario-active { margin: 3px 0 0; }
+.scenario-active { display: block; margin-top: 5px; font-size: 12px; font-weight: 450; letter-spacing: normal; }
 .scope-meta { padding-bottom: 8px; color: var(--muted-strong); font-size: 13px; }
 .scenario-values {
   grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin: 0 0 18px;

@@ -41,13 +41,18 @@ export function displayNumber(value, unit, format) {
     return (value > 0 ? '+' : '') + headlineFormat.format(unsignedZero(value)) + unit;
   }
   if (format === 'headline') return signed(value, unit);
+  if (format === 'level') return Number.isFinite(value) && Math.abs(value) >= .005
+    ? headlineFormat.format(unsignedZero(value)) + unit : exact(value, unit);
   if (format === 'change') return (value > 0 ? '+' : '') + short(value, unit);
   return short(value, unit);
 }
 
 export function numberMarkup(key, value, unit, format = 'compact') {
   const amount = Number.isFinite(value) ? value : '';
-  return `<span class="motion-number" data-number-key="${esc(key)}" data-number-value="${amount}">${esc(displayNumber(value, unit, format))}</span>`;
+  const label = displayNumber(value, unit, format);
+  const parts = label.match(/^([+−-]?\d[\d.,\u00a0\u202f ]*?)(\s+[^\d.,\s].*)$/u);
+  const text = parts ? esc(parts[1]) + '<span class="metric-unit">' + esc(parts[2]) + '</span>' : esc(label);
+  return `<span class="motion-number" data-number-key="${esc(key)}" data-number-value="${amount}">${text}</span>`;
 }
 const wrap = (text, maxLength = 14) => {
   const str = String(text);
@@ -91,7 +96,7 @@ export function waterfall({ start, end, bars, active, unit, changeUnit = unit })
     return `<line class="${Math.abs(value) < step / 10 ? 'zero' : 'grid'}" x1="${l}" x2="${w - r}" y1="${y(value)}" y2="${y(value)}"/><text x="${l - 9}" y="${y(value) + 4}" text-anchor="end">${esc(short(value, unit))}</text>`;
   }).join('');
   const barState = (entry) => entry.total ? 'total' : entry.value === 0 || entry.gap ? 'residual' : entry.value > 0 ? 'up' : 'down';
-  const figureText = (entry) => entry.gap?.belowCent ? '< 0,01' : entry.total ? short(entry.value) : displayNumber(entry.value, '', 'change');
+  const figureText = (entry) => entry.gap?.belowCent ? '< 0,01' : displayNumber(entry.value, '', entry.total ? 'level' : 'headline');
   const waterfallId = ++nextPlot;
   const barControl = (entry, id) => {
     const figure = entry.gap?.hint || (entry.total ? exact(entry.value, unit) : signed(entry.value, changeUnit));
@@ -234,7 +239,10 @@ export function lineChart(series, { unit = '', title = '', axes = [], connect = 
       if (valid(point)) runs.at(-1).push(`${x(point.x)},${y(point.value)}`);
       else if (runs.at(-1).length) runs.push([]);
     }
+    const area = entry.area && connect ? runs.filter((run) => run.length > 1).map((run) =>
+      `<polygon class="line-area" fill="${entry.color}" points="${run[0].split(',')[0]},${b} ${run.join(' ')} ${run.at(-1).split(',')[0]},${b}"/>`).join('') : '';
     return `<g stroke="${entry.color}" data-series="${esc(entry.name)}"${entry.morph ? ' data-morph-line' : ''}>
+      ${area}
       ${connect ? runs.filter((run) => run.length > 1).map((run) => `<polyline fill="none" stroke-width="${entry.dash ? 2 : 2.6}" stroke-linejoin="round" stroke-dasharray="${entry.dash ?? 'none'}" points="${run.join(' ')}"/>`).join('') : ''}
       ${entry.points.filter(valid).map((p) => `<circle cx="${x(p.x)}" cy="${y(p.value)}" r="${p.selected ? 5 : pointRadius}" fill="${p.selected || !connect ? entry.color : 'var(--surface)'}" stroke-width="${connect ? 1.5 : 0}"
         data-point="${p.x}" data-label="${esc(p.date ? day(p.date) : p.label ?? n(p.x))}"${p.date ? ` data-date="${esc(p.date)}"` : ''} data-value="${esc(exact(p.value, unit) + (p.support ? ' · ' + n(p.support) + ' строк' : ''))}"/>`).join('')}</g>`;
@@ -250,8 +258,8 @@ export function lineChart(series, { unit = '', title = '', axes = [], connect = 
   const rangeOptions = (selected) => dates.map((p) => `<option value="${p.date}"${p.date === selected ? ' selected' : ''}>${day(p.date)}</option>`).join('');
   const tools = inspect ? `<div class="chart-tools" role="group" aria-label="Инструменты графика">
     ${dates.length > 1 ? `<button type="button" class="button small" data-chart-command="period" aria-expanded="false" aria-controls="${rangeId}">Период</button>` : ''}
-    <button type="button" class="icon-button" data-chart-command="out" aria-label="Уменьшить масштаб" title="Уменьшить масштаб" disabled>−</button>
-    <button type="button" class="icon-button" data-chart-command="in" aria-label="Увеличить масштаб" title="Увеличить масштаб">+</button>
+    <button type="button" class="icon-button" data-chart-command="out" aria-label="Уменьшить масштаб" title="Уменьшить масштаб" disabled><span aria-hidden="true">−</span></button>
+    <button type="button" class="icon-button" data-chart-command="in" aria-label="Увеличить масштаб" title="Увеличить масштаб"><span aria-hidden="true">+</span></button>
     <button type="button" class="button small chart-reset" data-chart-command="reset" disabled>Сбросить</button>
     ${expandChart()}</div>` : '';
   const range = dates.length > 1 ? `<div class="chart-range" id="${rangeId}" hidden>
@@ -262,5 +270,5 @@ export function lineChart(series, { unit = '', title = '', axes = [], connect = 
       <p class="note" data-chart-range-note role="status" hidden></p></div>` : '';
   return `<figure class="line-figure"${inspect ? ' data-chart-figure' : ''}><div class="line-heading">
     ${yLabel ? `<p class="line-caption">${esc(yLabel)}</p>` : '<span></span>'}${tools}</div>${range}
-    <div class="chart-scroll" tabindex="0" aria-label="${esc(title)}. Стрелки влево и вправо показывают значения${inspect ? ', Enter выбирает точку' : ''}">${svg}<span class="sr-only" data-chart-announcement aria-live="polite"></span></div>${xLabel ? `<p class="axis-caption">${esc(xLabel)}</p>` : ''}</figure>`;
+    <div class="chart-scroll" role="region" tabindex="0" aria-label="${esc(title)}. Стрелки влево и вправо показывают значения${inspect ? ', Enter выбирает точку' : ''}">${svg}<span class="sr-only" data-chart-announcement aria-live="polite"></span></div>${xLabel ? `<p class="axis-caption">${esc(xLabel)}</p>` : ''}</figure>`;
 }

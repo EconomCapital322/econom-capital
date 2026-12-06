@@ -5,7 +5,7 @@ import { installTooltips } from './tooltips.mjs';
 import { commandPalette } from './command-palette.mjs';
 import { animateContent, animatePage, captureIndicators, installPanels, motionAllowed, openPanel, requestClose, syncIndicators, transitionChart } from './motion.mjs';
 import { analysisChart, analysisPage, analysisTab, assistantConversation, assistantPanel, assistantStatus, comparisonPanel,
-  codes, dataPage, dealTable, factorDetails, flowDialog, holdingsDateNote, holdingsOverview, instrumentResults, methodologyContent, metricName, pages, portfolioCurveNote, portfolioPage,
+  codes, dataPage, dealTable, driverReading, factorDetails, flowDialog, holdingsDateNote, holdingsOverview, instrumentResults, methodologyContent, metricName, pages, portfolioCurveNote, portfolioPage, reportChartTitles,
   portfolioPreview, portfolioProgress, reportTabs, scenarioPage, servicesList, titleOf, uploadBox } from './views.mjs';
 
 const main = document.querySelector('#content');
@@ -237,6 +237,8 @@ function showLocation(enter, top = false) {
   if (state.route === 'curves') lastCurveHash = location.hash.slice(1);
   const next = pageKey();
   const changed = next !== displayedPage;
+  const sections = Object.keys(pages);
+  const direction = Math.sign(sections.indexOf(state.route) - sections.indexOf(displayedPage?.split('?')[0])) || 1;
   if (displayedPage && changed) {
     const disclosures = [...studioScreen.querySelectorAll('details[id]')].map(item => [item.id, item.open]);
     pageContexts.set(displayedPage, { top: window.scrollY, disclosures });
@@ -259,7 +261,7 @@ function showLocation(enter, top = false) {
     if (navigationRevision === revision && window.scrollY === restored) window.scrollTo(0, position);
   });
   main.focus({ preventScroll: true });
-  if (changed && restored === 0 && motionAllowed()) animatePage(state.route === 'curves' ? curveScreen : studioScreen);
+  if (changed && restored === 0 && motionAllowed()) animatePage(state.route === 'curves' ? curveScreen : studioScreen, direction);
   enter?.();
 }
 
@@ -429,11 +431,17 @@ function selectFactor(key, source) {
   }
   if (!drawer.open) openPanel(drawer, source, { modal: !adjacent });
   else if (selectedInDrawer) drawer.querySelector(controlId === 'factor-select' ? '#factor-select' : '.drawer-head button')?.focus({ preventScroll: true });
+  const reading = main.querySelector('.driver-reading');
+  if (reading) {
+    reading.innerHTML = driverReading(state.workspace, key);
+    animateContent(reading.querySelector('.driver-amount'));
+  }
   syncDockContext();
 }
 
 function selectChart(chart, control) {
-  if (!['contributions', 'waterfall'].includes(chart) || state.chart === chart) return;
+  if (!Object.hasOwn(reportChartTitles, chart) || state.chart === chart) return;
+  const previousChart = state.chart;
   state.chart = chart;
   const switcher = control.parentElement;
   for (const item of switcher.querySelectorAll('button')) {
@@ -441,11 +449,20 @@ function selectChart(chart, control) {
   }
   syncIndicators(switcher.parentElement);
   const host = document.querySelector('#bridge-chart');
+  if (!host) return;
+  const compatible = previousChart !== 'timeline' && chart !== 'timeline';
+  const previous = compatible && motionAllowed() ? captureCharts(host, { matchShapes: true }) : null;
+  const choices = [...switcher.querySelectorAll('button')];
+  const direction = Math.sign(choices.indexOf(control) - choices.findIndex(item => item.dataset.key === previousChart)) || 1;
   transitionChart(host, () => {
-    if (!host.isConnected) return;
     hideChartTooltip();
+    host.dataset.view = chart;
+    host.dataset.chartTitle = reportChartTitles[chart];
+    document.querySelector('#overview-chart-title').textContent = reportChartTitles[chart];
     host.innerHTML = analysisChart(state);
-  });
+    restoreChartViews(host);
+  }, { crossfade: !compatible, direction });
+  if (previous) animateCharts(host, previous);
 }
 
 function applyComparison(form, rerender) {
@@ -457,6 +474,8 @@ function selectTab(tab, focus = false) {
   if (!Object.hasOwn(reportTabs(state.workspace), tab)) return;
   const target = document.querySelector('#tab-body');
   if (!target || !state.workspace?.report) return;
+  const tabs = Object.keys(reportTabs(state.workspace));
+  const direction = Math.sign(tabs.indexOf(tab) - tabs.indexOf(state.tab)) || 1;
   if (state.tab !== tab) state.assistantFactor = null;
   state.tab = tab;
   if (state.research) {
@@ -464,8 +483,10 @@ function selectTab(tab, focus = false) {
     displayedPage = analysisLocation();
   }
   hideChartTooltip();
-  target.innerHTML = analysisTab(state);
-  restoreChartViews(target);
+  transitionChart(target, () => {
+    target.innerHTML = analysisTab(state);
+    restoreChartViews(target);
+  }, { crossfade: focus, direction });
   for (const control of document.querySelectorAll('[data-action="tab"]')) {
     control.setAttribute('aria-pressed', String(control.dataset.key === tab));
     if (focus && control.dataset.key === tab) control.focus({ preventScroll: true });
@@ -963,6 +984,7 @@ async function showFlows(id, source) {
   const serial = ++flowRequest;
   const date = source.dataset.date || document.querySelector('#portfolio-date')?.value;
   if (!date) return;
+  source.closest('tr')?.setAttribute('data-inspected-deal', '');
   inspector.dataset.kind = 'deal';
   inspector.innerHTML = `<header class="drawer-head"><h2 id="inspector-title">Платежи по сделке № ${esc(id)}</h2>
     <form method="dialog"><button class="button small">Закрыть</button></form></header>
@@ -1213,6 +1235,13 @@ function action(element) {
     refreshScenarios(kind === 'scenario-worst' ? '[data-action="scenario-worst"]' : '[data-action="scenario"][aria-pressed="true"]');
   }
   if (kind === 'flow') void showFlows(key, element);
+  if (kind === 'holding-date') {
+    const date = main.querySelector('#portfolio-date');
+    if (date && date.value !== key) {
+      date.value = key;
+      date.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
   if (kind === 'instrument-page') void loadInstruments(Number(key));
   if (kind === 'diagnostics') void diagnostics();
   if (kind === 'check-mapping') void checkMapping(element.form);
@@ -1378,6 +1407,9 @@ document.addEventListener('change', (event) => {
     if (inspector.open) inspector.close();
     state.portfolioDay = element.value;
     state.dealPage = 0;
+    for (const control of main.querySelectorAll('[data-action="holding-date"]')) {
+      control.setAttribute('aria-pressed', String(control.dataset.key === element.value));
+    }
     void loadDeals();
   }
   if (element.form?.id === 'mapping-form') {
@@ -1474,6 +1506,7 @@ drawer.addEventListener('close', () => {
 inspector.addEventListener('close', () => {
   if (inspector.open) return;
   flowRequest++;
+  main.querySelector('[data-inspected-deal]')?.removeAttribute('data-inspected-deal');
   delete inspector.dataset.kind;
 });
 
@@ -1485,6 +1518,22 @@ document.fonts.ready.then(fitIndicators);
 function syncScrollEdge() {
   root.toggleAttribute('data-scroll-edge', window.scrollY > 8);
 }
+const navGlass = navigation.querySelector('.workspace-nav');
+let reflectionFrame = 0;
+navGlass.addEventListener('pointermove', event => {
+  if (reflectionFrame || event.pointerType !== 'mouse' || !motionAllowed() || root.dataset.transparency === 'reduced') return;
+  const { clientX } = event;
+  reflectionFrame = requestAnimationFrame(() => {
+    reflectionFrame = 0;
+    const bounds = navGlass.getBoundingClientRect();
+    if (bounds.width) navGlass.style.setProperty('--glass-light-x', `${Math.round(100 * (clientX - bounds.left) / bounds.width)}%`);
+  });
+}, { passive: true });
+navGlass.addEventListener('pointerleave', () => {
+  cancelAnimationFrame(reflectionFrame);
+  reflectionFrame = 0;
+  navGlass.style.removeProperty('--glass-light-x');
+});
 window.addEventListener('scroll', syncScrollEdge, { passive: true });
 syncScrollEdge();
 
