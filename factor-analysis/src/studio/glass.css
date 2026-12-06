@@ -212,7 +212,6 @@ body {
 #bridge-chart[data-view="timeline"] .line-figure { margin: 0; }
 #bridge-chart[data-view="timeline"] .line-chart { max-height: 262px; }
 .line-area { stroke: none; opacity: .14; pointer-events: none; }
-.chart-echo { position: absolute; z-index: 1; margin: 0; overflow: hidden; pointer-events: none; }
 .driver-reading { min-width: 0; }
 .driver-focus { border-top: 2px solid currentColor; padding-block: 12px 14px; }
 .driver-kicker { color: var(--muted); font-size: var(--type-caption); }
@@ -649,6 +648,7 @@ dialog[data-closing]::backdrop { opacity: 0; transition: opacity var(--motion-ex
   .chart-waterfall-compact .group-label tspan { font-size: 13.5px; }
 }
 #bridge-chart, .contribution-chart { position: relative; }
+.chart-echo { position: absolute; z-index: 1; margin: 0; overflow: hidden; pointer-events: none; }
 .departing-bar { position: absolute; z-index: 1; border-radius: 3px; pointer-events: none; transform-origin: 0 50%; }
 .waterfall-bar, .contribution-track i { transform-origin: top left; transform-box: fill-box; }
 .waterfall-note { margin-top: 4px; }

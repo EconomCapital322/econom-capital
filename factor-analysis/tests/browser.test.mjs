@@ -130,7 +130,7 @@ test('workspace keeps report context and adapts panels to motion and display pre
     assert.equal(await page.locator('html').getAttribute('data-transparency'), 'reduced');
     await page.reload();
     await page.locator('#waterfall').waitFor();
-    assert.equal(await page.locator('.navigation-shell').evaluate(element => getComputedStyle(element).backdropFilter), 'none');
+    assert.equal(await page.locator('.workspace-nav').evaluate(element => getComputedStyle(element).backdropFilter), 'none');
 
     const launcher = page.getByRole('button', { name: 'Спектр AI', exact: true });
     const assistant = page.getByRole('dialog', { name: 'Спектр AI', exact: true });
@@ -527,7 +527,15 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     await page.getByRole('group', { name: /^Водопад изменения показателя/ }).waitFor();
     assert.equal(await viewWaterfall.getAttribute('aria-pressed'), 'true');
     const viewTimeline = modes.getByRole('button', { name: 'Динамика', exact: true });
-    await viewTimeline.click();
+    const transitionLayer = await viewTimeline.evaluate(control => {
+      control.parentElement.querySelector('[data-key="contributions"]').click();
+      control.click();
+      const chart = document.querySelector('#bridge-chart');
+      const echo = chart.querySelector(':scope > .chart-echo');
+      return echo && { position: getComputedStyle(echo).position, anchored: echo.offsetParent === chart };
+    });
+    assert.deepEqual(transitionLayer, { position: 'absolute', anchored: true },
+      'The outgoing contribution chart overlays the plot without extending the layout.');
     const timeline = page.locator('#bridge-chart .line-figure');
     await timeline.getByRole('img', { name: 'Динамика показателя по отчётным датам' }).waitFor();
     await timeline.getByRole('button', { name: 'Увеличить масштаб', exact: true }).click();
