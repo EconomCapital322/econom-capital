@@ -599,6 +599,7 @@ function interactionPanel(state, work, unit) {
     beatsAdditive: 'ансамбль не обошёл нелинейный аддитивный ориентир на обеих датах' };
   const reasons = Object.entries(selected.checks ?? {}).filter(([, passed]) => !passed).map(([key]) => checks[key]).filter(Boolean);
   return `<div id="interactions">${h2('Совместное влияние факторов', 'Парные вклады TreeSHAP показывают, как модель учитывает признаки вместе.')}
+    ${r.validationLoss === 'weighted_mae' ? '<p class="note">Значения TreeSHAP получены от взвешенной модели. Сила и проверка пары усредняются по наблюдениям с равными весами.</p>' : ''}
     <label class="field">Пара факторов<select id="pair-select" aria-label="Пара факторов">${r.interactions.map((item, i) => option(i, pairName(item), pairIndex)).join('')}</select></label>
     <details class="details interaction-matrix" open><summary>Матрица факторов</summary>
       <div class="heat-legend note"><span>Сила взаимодействия</span><i aria-hidden="true"></i><span>0 — ${fmt(max, unit)}</span>${expandChart('#heatmap-chart')}</div>${matrix}</details>
@@ -648,6 +649,7 @@ function higherOrderPanel(work, unit) {
   };
   return `<section class="higher-order" id="higher-order">
     ${h2(title, 'Исследовательская проверка сравнивает три вложенные модели на одних и тех же отложенных наблюдениях.')}
+    ${work.report.validationLoss === 'weighted_mae' ? '<p class="note">Для обучения и сравнения вложенных моделей у строк равные веса. MAE здесь относится к наблюдениям без портфельного взвешивания.</p>' : ''}
     ${research.triples.length ? research.triples.map(finding).join('') :
       '<p class="note">Для проверки нужны 160 обучающих строк, две контрольные даты и три числовых признака с достаточным независимым изменением.</p>'}
     <p class="note">Подтверждённое улучшение означает, что тройной компонент снижает ошибку на проверенных датах в зоне, покрытой обучением. Вывод ограничен выбранными признаками и формой модели.</p></section>`;

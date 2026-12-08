@@ -357,9 +357,12 @@ def add_model_evidence(facts, report, legacy, labels, unit):
             for row in triple['validation'])
         verdict = ('Улучшение на проверенных датах подтверждено.' if triple['confirmed'] else
                    'Улучшение на проверенных датах не подтверждено.')
+        scope = (' Вложенные модели и их MAE используют равные веса строк.'
+                 if report.get('validationLoss') == 'weighted_mae' else '')
         facts['higher_order.' + str(i)] = evidence(names, f'«{names}». {verdict} {performance} '
-            'Это проверка точности для выбранной тройки и доступных дат. Причинный вывод требует отдельного эксперимента.',
-            '#higher-order', detail=str(i), meta={'confirmed': triple['confirmed'], 'scope': 'predictive_gain'})
+            'Это проверка точности для выбранной тройки и доступных дат. Причинный вывод требует отдельного эксперимента.' + scope,
+            '#higher-order', detail=str(i), meta={'confirmed': triple['confirmed'], 'scope': 'predictive_gain',
+                                                 'validationLoss': 'unweighted_mae'})
 
 
 def band_label(value):

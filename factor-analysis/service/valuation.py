@@ -14,6 +14,7 @@ from normalizer.discounting import LABELS as BUCKETS, bucket_for
 
 ZERO = Decimal(0)
 TOLERANCE = Decimal('0.000001')
+VALUATION_PRECISION = 44
 METHOD = 'calendar-bucket-v1'
 FILES = (
     'calculator_input.csv', 'core/cashflows.csv', 'core/deal_summary.csv',
@@ -100,7 +101,7 @@ def read_snapshot(folder, text, signature):
             require(key not in actual[code], 'В выгрузке PV повторяется комбинация сделки и сценария.')
             actual[code][key] = money(row['present_value'])
         with localcontext() as context:
-            context.prec = 44
+            context.prec = VALUATION_PRECISION
             for code in CODES:
                 require(set(actual[code]) == set(sides), 'В выгрузке PV должны быть все семь сценариев для каждой сделки.')
                 for key, value in actual[code].items():
@@ -124,7 +125,7 @@ def load_snapshot(root: Path, text: str):
     try:
         signature = tuple((stat.st_size, stat.st_mtime_ns) for stat in ((folder / name).stat() for name in FILES))
         with localcontext() as context:
-            context.prec = 44
+            context.prec = VALUATION_PRECISION
             return read_snapshot(folder, text, signature)
     except FileNotFoundError as error:
         raise ValueError(f'{text}. Нужны совместимые выгрузки платежей, PV и кривых на выбранную дату.') from error
@@ -189,7 +190,7 @@ def bridge(first, last, scenario='base'):
     added = last.sides.keys() - first.sides.keys()
     removed = first.sides.keys() - last.sides.keys()
     with localcontext() as context:
-        context.prec = 44
+        context.prec = VALUATION_PRECISION
         start = sum((actual_pv(first, key, scenario) for key in sorted(first.sides)), ZERO)
         end = sum((actual_pv(last, key, scenario) for key in sorted(last.sides)), ZERO)
         additions = sum((actual_pv(last, key, scenario) for key in sorted(added)), ZERO)
@@ -228,10 +229,10 @@ def bridge(first, last, scenario='base'):
 
 def instrument_bridge(first, last, scenario):
     """Apply the same two-player game to each instrument without rounding the sums."""
-    df0, df1 = weights(first, scenario), weights(last, scenario)
     rows = []
     with localcontext() as context:
-        context.prec = 44
+        context.prec = VALUATION_PRECISION
+        df0, df1 = weights(first, scenario), weights(last, scenario)
         for key in sorted(first.sides.keys() | last.sides.keys()):
             side = last.sides.get(key) or first.sides[key]
             old = actual_pv(first, key, scenario) if key in first.sides else ZERO
@@ -278,8 +279,11 @@ def analyze_valuation(folder, periods, before=None, after=None, scenario='base')
         snapshots.append(snapshot)
     lookup = {item.day: item for item in snapshots}
     result = bridge(lookup[before], lookup[after], scenario)
-    result['timeline'] = [{'date': s.day, 'count': len(s.sides),
-                           'value': float(sum((actual_pv(s, key, scenario) for key in s.sides), ZERO))} for s in snapshots]
+    with localcontext() as context:
+        context.prec = VALUATION_PRECISION
+        result['timeline'] = [{'date': s.day, 'count': len(s.sides),
+                               'value': float(sum((actual_pv(s, key, scenario) for key in sorted(s.sides)), ZERO))}
+                              for s in snapshots]
     result['profile'] = {'dates': days}
     result['snapshotSources'] = [snapshot.source for snapshot in snapshots]
     result['scenarioLabel'] = SCENARIOS[scenario]

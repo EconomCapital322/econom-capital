@@ -10,6 +10,8 @@ LABELS = {'sum': 'Сумма', 'mean': 'Среднее', 'weighted_mean': 'Вз�
           'ratio': 'Отношение сумм', 'share': 'Доля, %'}
 ZERO, ONE = Decimal(0), Decimal(1)
 CANCELLATION_LIMIT = Decimal('1e-12')
+# Keep cents and subnormal CSV values when up to 20,000 large rows cancel.
+SUM_PRECISION = 350
 
 
 def represent(value):
@@ -70,6 +72,8 @@ class Aggregation:
 
     def prepare(self, rows, target):
         if self.kind == 'sum':
+            for row in rows:
+                row['metricValue'] = Decimal(number_text(row['values'][target])) if row['observed'] else ZERO
             return
         with localcontext() as context:
             context.prec = 50
@@ -89,16 +93,16 @@ class Aggregation:
 
     def totals(self, rows):
         with localcontext() as context:
-            context.prec = 50
+            context.prec = SUM_PRECISION if self.kind == 'sum' else 50
             if self.kind == 'sum':
-                return Totals(Decimal(str(fsum(row['observed'] for row in rows))), ONE, ONE)
+                return Totals(sum((row['metricValue'] for row in rows), ZERO), ONE, ONE)
             return Totals(sum((row['numeratorValue'] for row in rows), ZERO),
                           sum((row['denominatorValue'] for row in rows), ZERO),
                           sum((abs(row['denominatorValue']) for row in rows), ZERO))
 
     def value(self, total):
         with localcontext() as context:
-            context.prec = 50
+            context.prec = SUM_PRECISION if self.kind == 'sum' else 50
             return self.scale * total.numerator / total.denominator
 
     def prediction_error(self, total, rows, errors):
@@ -111,11 +115,16 @@ class Aggregation:
 
     def bridge(self, first_total, last_total, first, last, added, removed):
         if self.kind == 'sum':
-            common = fsum(b['observed'] - a['observed'] for a, b in zip(first, last, strict=True))
-            entry = fsum(row['observed'] for row in added)
-            exit_ = -fsum(row['observed'] for row in removed)
-            return Bridge(float(first_total.numerator), float(last_total.numerator), fsum((common, entry, exit_)),
-                          entry, exit_, common, None, (), None)
+            with localcontext() as context:
+                context.prec = SUM_PRECISION
+                start, end = first_total.numerator, last_total.numerator
+                entry, exit_ = self.totals(added).numerator, -self.totals(removed).numerator
+                common = self.totals(last).numerator - self.totals(first).numerator
+                amounts = (start, end, end - start, entry, exit_, common)
+                exact = {key: str(value) for key, value in zip(
+                    ('start', 'end', 'change', 'additions', 'exclusions', 'observedMatchedChange'),
+                    amounts, strict=True)}
+                return Bridge(*map(represent, amounts), None, (), None, exact)
         with localcontext() as context:
             context.prec = 50
             first_d, last_d = first_total.denominator, last_total.denominator
@@ -183,3 +192,4 @@ class Bridge:
     multipliers: list[float] | None
     structural: tuple[dict, ...]
     detail: dict | None
+    decimal: dict | None = None
