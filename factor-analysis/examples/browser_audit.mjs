@@ -110,6 +110,12 @@ async function performance(page) {
   const cdpMetrics = async () => Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics
     .map(({ name, value }) => [name, value]));
   if (cdp) await cdp.send('Performance.enable');
+  const trace = cdp && process.env.SPECTRUM_AUDIT_TRACE === '1';
+  if (trace) {
+    await cdp.send('Tracing.start', { transferMode: 'ReturnAsStream', streamCompression: 'gzip',
+      traceConfig: { recordMode: 'recordUntilFull', traceBufferSizeInKb: 16384,
+        includedCategories: ['devtools.timeline', 'disabled-by-default-devtools.timeline.frame', 'cc'] } });
+  }
   const before = cdp && await cdpMetrics();
   await page.evaluate(() => {
     const marks = [], observers = [], entries = [];
@@ -145,6 +151,23 @@ async function performance(page) {
   const { marks, ...measures } = await page.evaluate(() => window.spectrumAuditFrames());
   const intervals = marks.slice(1).map((mark, index) => mark - marks[index]).sort((a, b) => a - b);
   const after = cdp && await cdpMetrics();
+  if (trace) {
+    const complete = new Promise(resolve => cdp.once('Tracing.tracingComplete', resolve));
+    await cdp.send('Tracing.end');
+    const { stream, dataLossOccurred } = await complete;
+    assert.ok(stream && !dataLossOccurred, 'The performance trace is incomplete.');
+    const chunks = [];
+    try {
+      let chunk;
+      do {
+        chunk = await cdp.send('IO.read', { handle: stream });
+        chunks.push(Buffer.from(chunk.data, chunk.base64Encoded ? 'base64' : 'utf8'));
+      } while (!chunk.eof);
+    } finally {
+      await cdp.send('IO.close', { handle: stream });
+    }
+    await writeFile(join(directory, 'chromium-trace.json.gz'), Buffer.concat(chunks));
+  }
   if (cdp) await cdp.detach();
   const cdpResult = after ? Object.fromEntries(['LayoutCount', 'RecalcStyleCount', 'LayoutDuration',
     'RecalcStyleDuration', 'ScriptDuration', 'TaskDuration', 'JSHeapUsedSize'].filter(key => key in after)

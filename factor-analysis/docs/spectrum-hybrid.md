@@ -19,11 +19,11 @@
 
 ```sh
 cd factor-analysis
-npm install --no-save --package-lock=false playwright@1.62.1 axe-core
+npm install --no-save --package-lock=false playwright@1.62.1 axe-core@4.14.1
 npx playwright install chromium
 SPECTRUM_AUDIT_OFFLINE=1 SPECTRUM_AUDIT_VIDEO=1 node examples/browser_audit.mjs
 ```
 
 Скрипт сохраняет PNG двух тем, кадры переходов, видео и JSON диагностики в `.local/browser-audit`. `SPECTRUM_AUDIT_OUTPUT` задаёт другой каталог. В JSON записываются восемь размеров, переполнение страницы, доступность навигации, выборочные коэффициенты контраста и результаты axe-core по WCAG 2.0/2.1 A/AA. Отдельно указаны правила, которые требуют ручной оценки.
 
-Частота кадров и интервалы измеряются через `requestAnimationFrame` при открытии и закрытии AI и смене графика. Event Timing, длинные задачи и длинные кадры включаются при поддержке браузером. Для сравнения версий используйте тот же браузер, размер окна и число повторов. Снимки, видео и тяжёлые трассировки хранятся вне Git.
+Частота кадров и интервалы измеряются через `requestAnimationFrame` при открытии и закрытии AI и смене графика. Event Timing, длинные задачи и длинные кадры включаются при поддержке браузером. Для сравнения версий используйте тот же браузер, размер окна и число повторов. Для Chromium `SPECTRUM_AUDIT_TRACE=1` сохраняет сжатую трассу со стадиями layout, paint и compositing. Снимки, видео и трассировки хранятся вне Git.
