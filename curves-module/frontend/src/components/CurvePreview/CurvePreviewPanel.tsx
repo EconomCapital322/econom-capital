@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { CurveCalculation, CurvePreview, StressScenarioCode } from '../../utils/curveTypes'
 import { formatRate, formatParameter } from '../../utils/parameters'
 import { canExportCurveCalculation, downloadCurveCsv } from '../../utils/curveCsv'
@@ -29,6 +29,53 @@ const SCENARIO_STYLES: Record<StressScenarioCode, { color: string; dash?: string
   flattener: { color: 'var(--chart-flattener)', dash: '7 4' },
   'short-up': { color: 'var(--chart-short-up)' },
   'short-down': { color: 'var(--chart-short-down)', dash: '9 3 2 3' },
+}
+
+function motionAllowed() {
+  return document.documentElement.dataset.motion !== 'reduced'
+    && !matchMedia('(prefers-reduced-motion: reduce)').matches && !document.hidden
+}
+
+function CurveTrace({ code, points, color, dash, muted }: {
+  code: string; points: string; color: string; dash?: string; muted: boolean
+}) {
+  const trace = useRef<SVGPolylineElement | null>(null)
+  const geometry = useRef<number[][] | null>(null)
+  useLayoutEffect(() => {
+    const line = trace.current
+    if (!line) return
+    const before = geometry.current
+    const next = points.split(' ').map(point => point.split(',').map(Number))
+    geometry.current = next
+    if (!motionAllowed()) return
+    if (!before) {
+      if (code === 'base') return
+      const animation = line.animate([
+        { clipPath: 'inset(0 100% 0 0)', opacity: .6 },
+        { clipPath: 'inset(0)', opacity: 1 },
+      ], { duration: 235, easing: 'cubic-bezier(.22, 1, .36, 1)' })
+      return () => animation.cancel()
+    }
+    if (before.length !== next.length || before.some(([x], index) => x !== next[index][0])
+        || before.every(([, y], index) => y === next[index][1])) return
+    const from = before
+    const start = performance.now()
+    const duration = Number.parseFloat(getComputedStyle(line).getPropertyValue('--motion-chart')) || 300
+    let frame = 0
+    function draw(now: number) {
+      const elapsed = Math.min(1, Math.max(0, (now - start) / duration))
+      const progress = motionAllowed() ? 1 - (1 - elapsed) ** 3 : 1
+      const visual = next.map(([x, y], index) => [x, from[index][1] + (y - from[index][1]) * progress])
+      trace.current?.setAttribute('points', progress === 1 ? points : visual.map(point => point.join(',')).join(' '))
+      geometry.current = visual
+      if (progress < 1) frame = requestAnimationFrame(draw)
+    }
+    draw(start)
+    return () => cancelAnimationFrame(frame)
+  }, [code, points])
+  return <polyline ref={trace} data-scenario={code} className={muted ? 'is-muted' : undefined}
+    points={points} fill="none" stroke={color} strokeWidth={code === 'base' ? 3 : 2.2}
+    strokeDasharray={dash} strokeLinejoin="round" strokeLinecap="round" />
 }
 
 export interface CurvePreviewPanelProps {
@@ -220,7 +267,9 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
               {basePoints.map((point, i) => (i === basePoints.length - 1 || (i % tickStride === 0 && i < basePoints.length - tickStride)) &&
                 <text key={point.label} x={x(i)} y={H - 15} textAnchor="middle">{point.label}</text>)}
               {visibleCurves.map(curve => (
-                <polyline key={curve.code} data-scenario={curve.code} className={emphasizedCurve && emphasizedCurve !== curve ? 'is-muted' : undefined} points={curve.points.map((point, i) => `${x(i)},${y(point.rate)}`).join(' ')} fill="none" stroke={curve.color} strokeWidth={curve.code === 'base' ? '2.8' : '2.1'} strokeDasharray={curve.dash} strokeLinejoin="round" />
+                <CurveTrace key={curve.code} code={curve.code} color={curve.color} dash={curve.dash}
+                  muted={Boolean(emphasizedCurve && emphasizedCurve !== curve)}
+                  points={curve.points.map((point, i) => `${x(i)},${y(point.rate)}`).join(' ')} />
               ))}
               {selectedPoint && activePoint !== null && <g className="curve-crosshair" aria-hidden="true" pointerEvents="none">
                 <path d={`M${x(activePoint)} ${top}V${H - bottom}`} stroke="var(--page-muted)" strokeDasharray="3 4" />
@@ -273,7 +322,7 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
         {compact && 'Выбор кривых'}
         <img src={chevronIcon} width="18" height="10" alt="" />
       </button>
-      <div id={`${panelId}-legend`} className="curve-legend" aria-label="Выбор кривых" hidden={!legendExpanded}>
+      <div id={`${panelId}-legend`} className="curve-legend" role="group" aria-label="Выбор кривых" hidden={!legendExpanded}>
         {legendCurves.map(curve => (
           <button key={curve.code} type="button" className={`scenario-option ${curve.code === 'base' ? 'scenario-option--base' : ''}`} aria-pressed={selectedCurves.includes(curve.code)} onClick={() => toggleScenario(curve.code)}
             onPointerEnter={() => setHighlightedCurve(curve.code)} onPointerLeave={() => setHighlightedCurve(null)}
@@ -286,7 +335,7 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
       </>}
       </div>
       {showSource && <p className="result-parameters">{rawPreview.source} · {rawPreview.sourceTime} МСК. Исходные точки без интерполяции и экстраполяции.</p>}
-      {result && !showSource && <p className="result-parameters" aria-label="Параметры расчёта" aria-live="polite"><span className="visually-hidden">Параметры расчёта: </span>P = {formatParameter(result.parameters.p)} п. п. · K = {formatParameter(result.parameters.k)} п. п. · D = {formatParameter(result.parameters.d)} п. п. · RUB{result.dataProvenance && <> · {result.dataProvenance === 'synthetic' ? 'Синтетические данные' : 'Рыночные данные'}</>}{result.runOrigin && <> · {result.runOrigin === 'manual' ? 'Ручной запуск' : 'Автоматический запуск'}</>}</p>}
+      {result && !showSource && <p className="result-parameters" aria-live="polite"><span className="visually-hidden">Параметры расчёта: </span>P = {formatParameter(result.parameters.p)} п. п. · K = {formatParameter(result.parameters.k)} п. п. · D = {formatParameter(result.parameters.d)} п. п. · RUB{result.dataProvenance && <> · {result.dataProvenance === 'synthetic' ? 'Синтетические данные' : 'Рыночные данные'}</>}{result.runOrigin && <> · {result.runOrigin === 'manual' ? 'Ручной запуск' : 'Автоматический запуск'}</>}</p>}
       <p className="visually-hidden" id={`${panelId}-export-note`}>CSV — формат прототипа. Окончательный формат ещё согласуется.</p>
     </section>
   )

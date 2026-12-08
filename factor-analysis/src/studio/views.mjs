@@ -214,6 +214,7 @@ export function factorDetails(state) {
 export function analysisChart(state) {
   const { workspace: work, factor, chart } = state;
   const r = work.report;
+  if (chart === 'timeline') return reportTimeline(work, { overview: true });
   const rows = bridge(work);
   if (chart === 'waterfall') return waterfall({ start: r.start, end: r.end, bars: rows, active: factor,
     unit: unitOf(work), changeUnit: changeUnitOf(work) });
@@ -223,6 +224,21 @@ export function analysisChart(state) {
 }
 
 const modeLabels = { valuation: 'Расчётный анализ', ml: 'Анализ зависимостей (ML)' };
+export const reportChartTitles = { waterfall: 'Вклады факторов', contributions: 'Вклады от нуля', timeline: 'Динамика показателя' };
+
+function reportTimeline(work, { overview = false } = {}) {
+  const r = work.report;
+  const unit = unitOf(work);
+  const points = (r.timeline ?? []).map((item) => ({
+    x: Date.parse(item.date), date: item.date, label: day(item.date).slice(0, 5), value: item.value,
+    support: item.count, selected: [r.before, r.after].includes(item.date),
+  }));
+  return lineChart([{ name: titleOf(work, r.target), color: 'var(--chart-total)', points, area: overview }], {
+    unit, title: overview ? 'Динамика показателя по отчётным датам' : 'История выбранного показателя',
+    xLabel: 'Отчётная дата', yLabel: metricName(work) + (unit ? ' / ' + unit.trim() : ''),
+    inspect: true, period: true, motionKey: [work.id, 'timeline', r.mode, r.target, r.scenario, ...points.map(item => item.date)].join(':'),
+  });
+}
 
 function reportScope(work, showMode) {
   const r = work.report;
@@ -266,17 +282,45 @@ function contributionTable(work) {
         <td class="num ${key === tail.key || key === 'start' || key === 'end' ? '' : tone(value)}">${key === tail.key ? gapMarkup(tail.gap) : fmt(value, ['start', 'end'].includes(key) ? unit : changeUnitOf(work))}</td></tr>`), 'Полное разложение');
 }
 
-function driverOverview(work) {
+function leadingDrivers(work) {
+  return contributionRows(work).filter(({ key, value }) => key !== 'structure:representation_gap' && Math.abs(value) >= .005)
+    .sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
+}
+
+export function driverReading(work, key) {
+  const r = work.report;
+  const total = key === 'start' || key === 'end';
+  const item = total ? { key, label: key === 'start' ? 'На начало периода' : 'На конец периода', value: r[key] }
+    : bridge(work).find((row) => row.key === key) ?? contributionRows(work).find((row) => row.key === key) ?? leadingDrivers(work)[0];
+  if (!item) return '';
+  const unit = total ? unitOf(work) : changeUnitOf(work);
+  const amount = item.gap ? gapMarkup(item.gap) : esc(total ? fmt(item.value, unit) : delta(item.value, unit));
+  const counts = { added: r.added, removed: r.removed, 'factor:cash_effect': r.matched, 'factor:discount_effect': r.matched };
+  const count = counts[item.key];
+  const description = Number.isFinite(count)
+    ? `${item.key === 'added' ? 'Новых сделок' : item.key === 'removed' ? 'Выбывших сделок' : 'Общих сделок'} · ${n(count)}`
+    : item.description;
+  return `<div class="driver-focus ${total || item.gap?.belowCent ? '' : tone(item.value)}">
+    <span class="driver-kicker">${total ? 'Оценка' : key ? 'Выбранный вклад' : 'Наибольший вклад'}</span>
+    <h3>${esc(item.label)}</h3><span class="driver-amount">${amount}</span>
+    ${description ? `<p class="note">${esc(description)}</p>` : ''}
+    </div>`;
+}
+
+function driverOverview(work, active) {
   const r = work.report;
   const unit = changeUnitOf(work);
-  const rows = contributionRows(work).filter(({ key, value }) => key !== 'structure:representation_gap' && Math.abs(value) >= .005)
-    .sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
+  const rows = leadingDrivers(work);
   const leaders = [rows.find(({ value }) => value > 0), rows.find(({ value }) => value < 0)].filter(Boolean);
   if (!leaders.length) return '';
   const gap = r.mode === 'ml' && Math.abs(r.residual) > Math.abs(rows[0].value);
-  return `<aside class="driver-overview" aria-label="Наибольшие вклады"><h3>Главные вклады</h3>
-    ${leaders.map(({ key, value, label }) => `<button class="driver-row" type="button" data-action="factor" data-key="${esc(key)}" aria-haspopup="dialog">
+  const links = [...new Set([...leaders, ...rows])].slice(0, 3);
+  return `<aside class="driver-overview" aria-label="Детали вкладов">
+    <div class="driver-reading" aria-live="polite">${driverReading(work, active)}</div>
+    <div class="driver-links">${links.map(({ key, value, label }) => `<button class="driver-row" type="button" data-action="factor"
+      data-key="${esc(key)}" aria-pressed="${active === key}" aria-haspopup="dialog">
       <span>${esc(label)}</span><strong class="${tone(value)}">${delta(value, unit)}</strong>${icon('chevron')}</button>`).join('')}
+    </div>
     ${gap ? '<p class="note">Остаток больше любого отдельного вклада.</p>' : ''}
     </aside>`;
 }
@@ -371,7 +415,7 @@ export function methodologyContent(work) {
 }
 
 export function analysisPage(state) {
-  const { workspace: work, chart, research, tab } = state;
+  const { workspace: work, factor, chart, research, tab } = state;
   if (!work?.report) {
     return heading('Факторный анализ', '') + empty(
       work ? 'Проверьте настройки таблицы' : 'Подготовьте историю портфеля',
@@ -416,20 +460,20 @@ export function analysisPage(state) {
           <div class="report-hero"><span>Изменение за период</span><strong class="hero-value ${tone(r.change)}" title="${delta(r.change, changeUnitOf(work))}">${numberMarkup(numberKey + ':change', r.change, changeUnitOf(work), 'headline')}</strong>
             ${relative === null ? '' : `<span class="relative-change">${delta(relative, '%')} к началу периода</span>`}</div>
           <dl class="period-figures">
-            <div><dt>На начало периода</dt><dd title="${fmt(r.start, unit)}">${numberMarkup(numberKey + ':start', r.start, unit)}</dd></div>
-            <div class="period-end"><dt>На конец периода</dt><dd title="${fmt(r.end, unit)}">${icon('arrow')}${numberMarkup(numberKey + ':end', r.end, unit)}</dd></div>
+            <div><dt>На начало периода</dt><dd title="${fmt(r.start, unit)}">${numberMarkup(numberKey + ':start', r.start, unit, 'level')}</dd></div>
+            <div class="period-end"><dt>На конец периода</dt><dd title="${fmt(r.end, unit)}">${icon('arrow')}${numberMarkup(numberKey + ':end', r.end, unit, 'level')}</dd></div>
           </dl>
         </div>
         <div class="result-check" role="group" aria-label="Проверка результата">${statusBadge(r.status)}
           <span class="difference" title="${difference.hint}"><span>${difference.label}</span><strong>${gapMarkup(difference.gap)}</strong></span></div>
       </section>
       <section class="attribution" id="waterfall">
-        <header class="chart-head"><h2>Вклады факторов</h2>
+        <header class="chart-head"><h2 id="overview-chart-title">${reportChartTitles[chart]}</h2>
           <div class="chart-tools">
-          ${segments('analysis-chart', chart, [['waterfall', 'Водопад'], ['contributions', 'Вклады']], 'Вид графика', false, 'bridge-chart')}
+          ${segments('analysis-chart', chart, [['waterfall', 'Водопад'], ['contributions', 'Вклады'], ['timeline', 'Динамика']], 'Вид графика', false, 'bridge-chart')}
           ${expandChart('#bridge-chart')}</div></header>
-        <div id="bridge-chart" data-chart-title="Вклады факторов" data-chart-scope="${esc(numberKey)}">${analysisChart(state)}</div>
-        ${driverOverview(work)}
+        <div id="bridge-chart" data-chart-title="${reportChartTitles[chart]}" data-chart-scope="${esc(numberKey)}" data-view="${chart}">${analysisChart(state)}</div>
+        ${driverOverview(work, factor)}
       </section>
       <div class="report-actions"><button type="button" class="button primary" data-action="research">Подробный анализ${icon('arrow')}</button>${ask}</div>
     </div>
@@ -742,14 +786,8 @@ export function analysisTab(state) {
   }
   const factorLabel = (name) => esc(titleOf(work, name));
   if (tab === 'timeline') {
-    const unit = unitOf(work);
-    const points = r.timeline.map((item) => ({ x: Date.parse(item.date), date: item.date, label: day(item.date).slice(0, 5), value: item.value,
-      support: item.count, selected: [r.before, r.after].includes(item.date) }));
     return h2('Динамика показателя', 'Показатель по всем наблюдениям на каждую дату. Заполненные точки отмечают даты текущего расчёта.')
-      + lineChart([{ name: titleOf(work, r.target), color: 'var(--accent)', points }], {
-        unit, title: 'История выбранного показателя', xLabel: 'Отчётная дата', yLabel: metricName(work) + (unit ? ' / ' + unit.trim() : ''),
-        inspect: true, period: true, motionKey: [work.id, 'timeline', r.mode, r.target, r.scenario, ...r.timeline.map(item => item.date)].join(':'),
-      });
+      + reportTimeline(work);
   }
   if (tab === 'importance') {
     const stats = r.importance.filter((item) => item.value !== null);
@@ -911,7 +949,8 @@ export function explanation(answer) {
     ? `<p class="note">${esc(answer.empty)}</p>`
     : sections.map((section, index) => `<section class="explanation-section${index === 0 ? ' assistant-lead' : ''}">
       <h3>${esc(section.title)}</h3>
-      <ul class="facts">${section.facts.map((fact) => `<li><p>${esc(fact.text)}</p><div class="fact-links">
+      <ul class="facts">${section.facts.map((fact) => `<li><p>${esc(fact.text).replace(/[-−+]?\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?[ \u00a0\u202f]₽/g,
+        '<span class="numeral fact-amount">$&</span>')}</p><div class="fact-links">
         ${(fact.sources?.length ? fact.sources : [fact]).map((ref) => `<button type="button" class="ghost source" data-action="fact-source"
           aria-label="Открыть источник · ${esc(ref.title)}" data-key="${esc(ref.source)}" data-detail="${esc(ref.detail ?? '')}">
           ${icon('source')}${esc(ref.title)}</button>`).join('')}</div></li>`).join('')}</ul>
@@ -952,8 +991,8 @@ export function scenarioPage(state) {
         data-date="${esc(item.date)}">Разобрать изменение сценария</button></div>
     <dl class="scenario-values" aria-label="Оценка сценария">
       <div><dt>PV базы</dt><dd title="${fmt(base.pv, ' ₽')}">${scenarioNumber('base', base.pv)}</dd></div>
-      <div><dt>PV при стрессе</dt><dd title="${fmt(active.pv, ' ₽')}">${scenarioNumber('stress', active.pv)}</dd>
-        <p class="note scenario-active">${esc(codes[active.code])}</p></div>
+      <div><dt>PV при стрессе</dt><dd title="${fmt(active.pv, ' ₽')}">${scenarioNumber('stress', active.pv)}
+        <span class="note scenario-active">${esc(codes[active.code])}</span></dd></div>
       <div><dt>ΔPV к базе</dt><dd class="${tone(active.delta)}" title="${delta(active.delta, ' ₽')}">${scenarioNumber('delta', active.delta, 'signed')}</dd></div>
     </dl>
     <div class="scenario-worst"><span>${worst.delta < 0 ? 'Наибольшее снижение PV' : 'Минимальное ΔPV'}</span>
@@ -962,9 +1001,9 @@ export function scenarioPage(state) {
     <div class="scenario-layout">
       <section class="rate-panel">
         <h2>Кривые ставок</h2>
-        <ul class="legend"><li><i class="swatch"></i>Базовая</li><li><i class="swatch selected"></i>${esc(codes[active.code])}</li></ul>
-        ${lineChart([{ name: 'Базовая', color: 'var(--accent)', points: plotted('base') },
-          { name: codes[active.code], color: 'var(--muted-strong)', points: plotted(active.code), dash: '6 4', morph: true }],
+        <ul class="legend"><li><i class="swatch"></i>Базовая</li><li><i class="swatch selected ${tone(active.delta)}"></i>${esc(codes[active.code])}</li></ul>
+        ${lineChart([{ name: 'Базовая', color: 'var(--chart-total)', points: plotted('base') },
+          { name: codes[active.code], color: active.delta < 0 ? 'var(--chart-negative)' : 'var(--chart-positive)', points: plotted(active.code), dash: '6 4', morph: true }],
           { title: 'Базовая и выбранная стрессовая кривые', unit: '%', xLabel: 'Срок (логарифмическая шкала)', yLabel: 'Доходность, % годовых', tall: true,
             domain: curveDomain, motionKey: `${work.id}:${item.date}:curves`, inspect: true })}
         <a class="text-button" href="${esc(snapshotUrl(work, item))}">Открыть использованные кривые${icon('arrow')}</a>
@@ -1061,7 +1100,10 @@ export function portfolioPreview(raw) {
     <p class="note">${planned > 1500 ? 'Допустимо до 1 500 сделок за весь период.'
       : 'Стартовый набор и все новые выдачи за период.'}</p>
     <div class="portfolio-preview-figures">${periodValues.map(([field, label, value]) => `<button type="button" data-action="edit-portfolio" data-key="${field}">
-      <span>${label}</span><b>${value}</b></button>`).join('')}</div></div>
+      <span>${label}</span><b>${value}</b></button>`).join('')}</div>
+    ${dates.length ? `<div class="portfolio-plan-range" role="group" aria-label="Границы календаря выдач">
+      <time datetime="${dates[0]}">${day(dates[0])}</time><span aria-hidden="true">${dates.map(() => '<i></i>').join('')}</span>
+      <time datetime="${dates.at(-1)}">${day(dates.at(-1))}</time></div>` : ''}</div>
     <details class="details portfolio-calendar"><summary>Календарь выдач${dateRange ? `<span>${dateRange}</span>` : ''}</summary>
     <div class="portfolio-date-list">
       ${dates.length ? `<ol aria-label="Планируемые выдачи по отчётным датам">${dates.map((date, index) =>
@@ -1106,7 +1148,10 @@ export function portfolioPage(state) {
   const last = work?.periods?.at(-1);
   const settings = { ...defaultPortfolio, ...work?.settings, ...state.draft };
   const selected = last && state.portfolioTab === 'holdings' ? 'holdings' : 'builder';
-  const title = heading('Портфель', '', selected === 'holdings' ? assistantButton : '');
+  const subtitle = selected === 'holdings'
+    ? portfolioSources[work.portfolioSource] ?? 'Загруженные сделки'
+    : 'Воспроизводимый набор сделок с договорными потоками';
+  const title = heading('Портфель', esc(subtitle), selected === 'holdings' ? assistantButton : '');
   const navigation = last ? segments('portfolio-tab', selected, [['builder', 'Конструктор'], ['holdings', 'Состав портфеля']], 'Портфель') : '';
   const progress = `<div id="portfolio-progress" aria-live="polite">${portfolioProgress(state.portfolioJob)}</div>`;
   if (selected === 'holdings') {
@@ -1118,21 +1163,20 @@ export function portfolioPage(state) {
       ${toUpdate.runId !== pin.runId ? `<p class="note">Текущая оценка относится к прежнему снимку. Переоценка применит выбранные коэффициенты к тем же платежам за эту дату и сохранит новую ревизию.</p>
         <button class="button" type="button" data-action="curve-revalue" ${state.generating ? 'disabled' : ''}>Переоценить портфель</button>` : ''}
       <button class="text-button" type="button" data-action="curve-clear">Снять выбор</button></div>` : '';
-    return title + navigation + progress + selection + `<section class="panel holdings" id="portfolio-holdings" data-date="${date.date}"><header class="panel-head"><div><h2>Состав портфеля</h2>
+    return title + navigation + progress + selection + `<section class="panel holdings" id="portfolio-holdings" data-date="${date.date}"><header class="panel-head holdings-head"><div><h2>Состав портфеля</h2>
       <p class="note" data-holdings-date>${holdingsDateNote(date)}</p></div>
       <div class="data-actions">${link(exportUrl(work, date.date + '/calculator_input.csv'), 'CSV для калькулятора')}
         <a class="button small" href="#analysis" data-action="overview">Открыть факторный анализ</a></div></header>
+      <div class="holdings-periods" role="group" aria-label="Снимки портфеля">${work.periods.map((period) =>
+        `<button class="holding-date" type="button" data-action="holding-date" data-key="${period.date}" aria-pressed="${period.date === date.date}">
+          <time datetime="${period.date}">${day(period.date)}</time><span>${n(period.deals)} сделок</span></button>`).join('')}</div>
       <div id="holding-overview"></div>
-      <details class="details"><summary>Результаты калькулятора</summary><div class="data-actions">
-        ${link(exportUrl(work, date.date + '/deal_summary.csv'), 'Сводка по сделкам')}
-        ${link(exportUrl(work, date.date + '/cashflows.csv'), 'Платежи CSV')}
-        ${link(exportUrl(work, date.date + '/discounted_deal_summary.csv'), 'PV по сделкам')}
-      </div></details>
+      <section class="holdings-ledger" aria-labelledby="holdings-ledger-title"><h3 id="holdings-ledger-title">Реестр сделок</h3>
       <form class="toolbar deal-search" id="deal-search"><label class="field">Дата<select id="portfolio-date">${dateOpts(work.periods.map((p) => p.date), date.date)}</select></label>
         <label class="field">ID сделки<input type="search" name="query" value="${esc(state.dealQuery ?? '')}" placeholder="Например, 120"></label>
         <button class="button primary" type="submit">Найти</button>
         <button class="button" type="button" data-action="deal-reset">Сбросить</button>
-        <div class="deal-filters" aria-label="Фильтры сделок">
+        <div class="deal-filters" role="group" aria-label="Фильтры сделок">
           ${[['side', 'Сторона сделки'], ['payment_type', 'Схема платежей'], ['rate_type', 'Тип ставки']].map(([key, label]) =>
             `<label class="field">${label}<select name="${key}" aria-label="${label}" data-deal-filter="${key}"><option value="">Все</option></select></label>`).join('')}
           <label class="field">Порядок<select id="deal-sort" aria-label="Порядок сделок">${[
@@ -1140,7 +1184,12 @@ export function portfolioPage(state) {
           ].map(([key, label]) => option(key, label, state.dealSort)).join('')}</select></label>
         </div></form>
       <p class="note" data-holdings-loading role="status" hidden></p>
-      <div id="deal-table" aria-live="polite"><p class="note">Загрузка списка сделок…</p></div></section>`;
+      <div id="deal-table" aria-live="polite"><p class="note">Загрузка списка сделок…</p></div></section>
+      <details class="details"><summary>Результаты калькулятора</summary><div class="data-actions">
+        ${link(exportUrl(work, date.date + '/deal_summary.csv'), 'Сводка по сделкам')}
+        ${link(exportUrl(work, date.date + '/cashflows.csv'), 'Платежи CSV')}
+        ${link(exportUrl(work, date.date + '/discounted_deal_summary.csv'), 'PV по сделкам')}
+      </div></details></section>`;
   }
   const ranges = [
     ['amountMin', 'Сумма от, ₽', 'number" min="0.01" step="0.01'], ['amountMax', 'Сумма до, ₽', 'number" min="0.01" step="0.01'],
@@ -1268,8 +1317,8 @@ export function flowDialog(data, workspace) {
 
 
 function filePicker(name, title, accepts) {
-  return `<div class="file-field"><label class="field" for="${name}">${title}</label>
-    <label class="file-picker"><input class="sr-only" id="${name}" type="file" name="${name}" accept="${accepts}" aria-label="${title}" aria-describedby="${name}-selected" required>
+  return `<div class="file-field"><span class="field" id="${name}-label">${title}</span>
+    <label class="file-picker"><input class="sr-only" id="${name}" type="file" name="${name}" accept="${accepts}" aria-labelledby="${name}-label" aria-describedby="${name}-selected" required>
       <span class="file-pick-label" aria-hidden="true">Выбрать файл</span><span class="file-name" id="${name}-selected">Файл не выбран</span>
     </label><p class="note negative" id="${name}-warning" data-file-warning role="alert" hidden></p></div>`;
 }
@@ -1304,10 +1353,12 @@ export function dataPage(state) {
   const integrated = Boolean(work?.periods);
   const format = state.sourceFormat;
   const choice = segments('source-format', format, [['csv', 'Таблица CSV'], ['zip', 'Снимки ZIP']], 'Формат загрузки');
-  const importer = `<section class="panel data-import">
-    <header class="panel-head"><h2>Загрузка</h2>${choice}</header>${uploadBox(format)}
+  const importer = `<section class="panel data-import" aria-labelledby="data-import-title">
+    <header class="panel-head"><div><h2 id="data-import-title">Загрузка</h2></div></header>
+    ${choice}${uploadBox(format)}
   </section>`;
-  const title = heading('Данные', '', work?.profile ? assistantButton : '');
+  const source = integrated ? portfolioSources[work.portfolioSource] ?? 'Снимки портфеля' : work?.filename ?? 'Загруженная таблица';
+  const title = heading('Данные', work?.profile ? esc(source) : 'Импорт истории для факторного анализа', work?.profile ? assistantButton : '');
   const connections = `<details class="details technical" id="data-services"><summary>Подключения</summary>
     <ul id="services" class="service-list" aria-live="polite">${servicesList(state.health)}</ul></details>`;
   if (!work?.profile) return title + importer + connections;
@@ -1395,5 +1446,7 @@ export function dataPage(state) {
         <div class="form-actions"><button class="button" type="button" data-action="check-mapping" ${!ready || state.generating ? 'disabled' : ''}>Проверить структуру</button>
           <button class="button primary" type="submit" ${!ready || state.generating ? 'disabled' : ''}>Рассчитать вклады</button></div>
       </form></details>`;
-  return title + importer + quality + mapping + evidence + connections;
+  return title + `<div class="data-workbench">${importer}${quality}</div>
+    <section class="data-catalog" aria-labelledby="data-catalog-title">
+      <h2 id="data-catalog-title">Настройка и источники</h2>${mapping}${evidence}${connections}</section>`;
 }

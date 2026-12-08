@@ -126,11 +126,13 @@ export function animateContent(element) {
   spring(element, 'content', (progress) => ({ transform: `translateY(${3 * (1 - progress)}px)`, opacity: Math.min(1, .86 + .14 * progress) }));
 }
 
-export function animatePage(screen) {
-  // Keep the work area out of the animated layer so its controls stay clickable across navigation.
-  const heading = screen.shadowRoot?.querySelector('h1') ?? screen.querySelector('.report-header, .page-heading, h1, .loading');
-  if (heading) play(heading, [{ transform: 'translateY(5px)', opacity: .9 }, { transform: 'none', opacity: 1 }],
-    { duration: motionDuration(settings.indicator.tempo), easing });
+export function animatePage(screen, direction = 1) {
+  // Moving the heading alone keeps the work area in the normal hit-testing layer.
+  const heading = screen.shadowRoot?.querySelector('h1') ?? screen.querySelector('h1, .loading');
+  if (heading) spring(heading, 'indicator', (progress) => ({
+    transform: `translateX(${12 * direction * (1 - progress)}px) scale(${.986 + .014 * progress})`,
+    transformOrigin: 'left center', opacity: Math.min(1, .85 + .15 * progress),
+  }));
 }
 
 function panelPose(dialog) {
@@ -140,7 +142,6 @@ function panelPose(dialog) {
 }
 
 function setPanelOrigin(dialog, source) {
-  if (!dialog.matches('#command-palette, #settings-dialog')) return;
   const anchor = source?.getBoundingClientRect?.() ?? source;
   if (!anchor?.width || !anchor.height) return;
   const frame = dialog.getBoundingClientRect();
@@ -150,17 +151,19 @@ function setPanelOrigin(dialog, source) {
   const originY = Math.max(12, Math.min(88, 100 * anchorY / frame.height));
   dialog.style.transformOrigin = `${originX}% ${originY}%`;
   panelOrigins.set(dialog, {
-    x: Math.max(-14, Math.min(14, (anchorX - frame.width / 2) * .06)),
-    y: Math.max(-14, Math.min(14, (anchorY - frame.height / 2) * .09)),
+    x: Math.max(-28, Math.min(28, (anchorX - frame.width / 2) * .11)),
+    y: Math.max(-24, Math.min(24, (anchorY - frame.height / 2) * .11)),
   });
 }
 
 function panelOffset(dialog) {
   if (dialog.dataset.presentation === 'docked') return { x: 0, y: 0, sx: 1, sy: 1, opacity: .94 };
   const side = dialog.matches('#factor-drawer, #assistant-drawer, #inspector[data-kind="deal"]');
-  if (!side) return { ...(panelOrigins.get(dialog) ?? { x: 0, y: 8 }), sx: .98, sy: .98, opacity: .65 };
+  if (!side) return { ...(panelOrigins.get(dialog) ?? { x: 0, y: 8 }), sx: .96, sy: .975, opacity: .62 };
   const fullScreen = dialog.offsetWidth >= innerWidth - 1;
-  return { x: fullScreen ? 0 : 24, y: fullScreen ? 10 : 0, sx: 1, sy: 1, opacity: fullScreen ? 1 : .94 };
+  const anchor = panelOrigins.get(dialog);
+  return { x: fullScreen ? 0 : Math.max(12, anchor?.x ?? 24), y: fullScreen ? 14 : anchor?.y ?? 0,
+    sx: fullScreen ? 1 : .98, sy: fullScreen ? 1 : .985, opacity: fullScreen ? 1 : .88 };
 }
 
 const restingPanel = { x: 0, y: 0, sx: 1, sy: 1, opacity: 1 };
@@ -264,10 +267,36 @@ export function installPanels() {
   }
 }
 
-export function transitionChart(element, update) {
+const chartSurface = '.waterfall-frame, .contribution-chart, .chart-scroll';
+
+export function transitionChart(element, update, { crossfade = true, direction = 1 } = {}) {
+  element.querySelector(':scope > .chart-echo')?.remove();
+  const outgoing = crossfade && motionAllowed() ? element.querySelector(chartSurface) : null;
+  const box = outgoing?.getBoundingClientRect();
+  const bounds = outgoing && element.getBoundingClientRect();
+  const echo = box?.width && box.height ? outgoing.cloneNode(true) : null;
   update();
-  const shape = element?.querySelector('.waterfall-frame, .contribution-chart');
-  if (shape) animateContent(shape);
+  if (!crossfade || !motionAllowed()) return;
+  const incoming = element.querySelector(chartSurface);
+  if (echo && incoming) {
+    echo.classList.add('chart-echo');
+    echo.setAttribute('aria-hidden', 'true');
+    echo.inert = true;
+    for (const mark of echo.querySelectorAll('[data-morph-key], [data-crosshair], [data-chart-scope], [data-action]')) {
+      for (const key of ['data-morph-key', 'data-crosshair', 'data-chart-scope', 'data-action']) mark.removeAttribute(key);
+    }
+    Object.assign(echo.style, { left: `${box.left - bounds.left}px`, top: `${box.top - bounds.top}px`,
+      width: `${box.width}px`, height: `${box.height}px` });
+    element.append(echo);
+    const fade = play(echo, [{ opacity: 1 }, { opacity: 0, transform: `translateX(${-12 * direction}px) scale(.98)` }],
+      { duration: motionDuration('--fast'), easing: 'ease-out', fill: 'forwards' });
+    if (fade) fade.finished.then(() => echo.remove(), () => echo.remove());
+    else echo.remove();
+  }
+  if (incoming) play(incoming, [
+    { opacity: .56, transform: `translateX(${13 * direction}px) scale(.982)` },
+    { opacity: 1, transform: 'none' },
+  ], { duration: motionDuration('--motion-tab'), easing });
 }
 
 new MutationObserver(() => {

@@ -6,11 +6,11 @@ const curveSettlers = new WeakMap();
 const chartViews = new WeakMap();
 const scopedViews = new Map();
 
-function barsIn(scope) {
+function barsIn(scope, matchShapes) {
   return [...scope.querySelectorAll('[data-morph-key]')].map((element) => {
     const chart = element.closest('[data-chart-scope]');
     const shape = element.closest('[data-chart-shape]')?.dataset.chartShape ?? 'rows';
-    const group = `${chart?.dataset.chartScope}/${shape}`;
+    const group = matchShapes ? chart?.dataset.chartScope : `${chart?.dataset.chartScope}/${shape}`;
     return { key: `${group}/${element.dataset.morphKey}`, group, chart, element };
   }).filter(({ chart, element }) => chart && element.getBoundingClientRect().height > 0);
 }
@@ -25,18 +25,38 @@ function curveGeometry(svg) {
     coordinates: dots.map((dot) => [+dot.getAttribute('cx'), +dot.getAttribute('cy')]) };
 }
 
-export function captureCharts(scope) {
+export function captureCharts(scope, { matchShapes = false } = {}) {
   const numbers = [...scope.querySelectorAll('[data-number-key]')].map((element) => [element.dataset.numberKey,
-    Number.parseFloat(element.dataset.numberValue)]);
-  const bars = barsIn(scope).map(({ key, group, element }) => {
+    { value: Number.parseFloat(element.dataset.numberValue), text: element.textContent }]);
+  const bars = barsIn(scope, matchShapes).map(({ key, group, element }) => {
     const style = getComputedStyle(element);
     return [key, { group, rect: element.getBoundingClientRect(), color: element.ownerSVGElement ? style.fill : style.backgroundColor }];
   });
   const curves = [...scope.querySelectorAll('svg[data-chart-scope]')].map((svg) => [svg.dataset.chartScope, curveGeometry(svg)]);
-  return { numbers: new Map(numbers), bars: new Map(bars), curves: new Map(curves), hadCurves: curves.length > 0 };
+  return { numbers: new Map(numbers), bars: new Map(bars), curves: new Map(curves), hadCurves: curves.length > 0, matchShapes };
 }
 
 const mix = (before, after, progress) => before + (after - before) * progress;
+
+function rollNumber(element, previous) {
+  const current = element.textContent;
+  if (!element.animate || previous.text === current) return;
+  const face = document.createElement('span');
+  face.className = 'number-face';
+  face.append(...element.childNodes);
+  element.dataset.previousNumber = previous.text;
+  element.append(face);
+  const animation = face.animate([
+    { transform: 'translateY(84%) scale(.97)', opacity: .4 },
+    { transform: 'none', opacity: 1 },
+  ], { duration: motionDuration('--enter'), easing: 'cubic-bezier(.22,1,.36,1)' });
+  const finish = () => {
+    if (face.parentElement !== element) return;
+    delete element.dataset.previousNumber;
+    element.replaceChildren(...face.childNodes);
+  };
+  animation.finished.then(finish, finish);
+}
 
 export function animateCharts(scope, previous) {
   if (!motionAllowed()) return;
@@ -45,12 +65,12 @@ export function animateCharts(scope, previous) {
   const tasks = [];
   for (const element of scope.querySelectorAll('[data-number-key]')) {
     const { numberKey, numberValue } = element.dataset;
-    const from = previous.numbers.get(numberKey), to = Number.parseFloat(numberValue);
+    const before = previous.numbers.get(numberKey);
+    const from = before?.value, to = Number.parseFloat(numberValue);
     if (!Number.isFinite(from) || !Number.isFinite(to) || from === to) continue;
-    element.animate?.([{ transform: 'translateY(2px)', opacity: .74 }, { transform: 'none', opacity: 1 }],
-      { duration: motionDuration('--motion-tab'), easing: 'cubic-bezier(.22,1,.36,1)' });
+    rollNumber(element, before);
   }
-  const currentBars = barsIn(scope);
+  const currentBars = barsIn(scope, previous.matchShapes);
   const groups = new Map(currentBars.map(({ group, chart }) => [group, chart]));
   const keys = new Set(currentBars.map(({ key }) => key));
   for (const { key, element } of currentBars) {

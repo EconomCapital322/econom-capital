@@ -130,7 +130,7 @@ test('workspace keeps report context and adapts panels to motion and display pre
     assert.equal(await page.locator('html').getAttribute('data-transparency'), 'reduced');
     await page.reload();
     await page.locator('#waterfall').waitFor();
-    assert.equal(await page.locator('.navigation-shell').evaluate(element => getComputedStyle(element).backdropFilter), 'none');
+    assert.equal(await page.locator('.workspace-nav').evaluate(element => getComputedStyle(element).backdropFilter), 'none');
 
     const launcher = page.getByRole('button', { name: 'Спектр AI', exact: true });
     const assistant = page.getByRole('dialog', { name: 'Спектр AI', exact: true });
@@ -526,6 +526,26 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     });
     await page.getByRole('group', { name: /^Водопад изменения показателя/ }).waitFor();
     assert.equal(await viewWaterfall.getAttribute('aria-pressed'), 'true');
+    const viewTimeline = modes.getByRole('button', { name: 'Динамика', exact: true });
+    const transitionLayer = await viewTimeline.evaluate(control => {
+      control.parentElement.querySelector('[data-key="contributions"]').click();
+      control.click();
+      const chart = document.querySelector('#bridge-chart');
+      const echo = chart.querySelector(':scope > .chart-echo');
+      return echo && { position: getComputedStyle(echo).position, anchored: echo.offsetParent === chart };
+    });
+    assert.deepEqual(transitionLayer, { position: 'absolute', anchored: true },
+      'The outgoing contribution chart overlays the plot without extending the layout.');
+    const timeline = page.locator('#bridge-chart .line-figure');
+    await timeline.getByRole('img', { name: 'Динамика показателя по отчётным датам' }).waitFor();
+    await timeline.getByRole('button', { name: 'Увеличить масштаб', exact: true }).click();
+    await viewWaterfall.click();
+    await viewTimeline.click();
+    assert.ok(await timeline.evaluate(element => element.classList.contains('is-zoomed')),
+      'Returning to the overview timeline restores the selected scale.');
+    assert.match(await page.locator('.driver-reading').textContent(), /Денежные потоки/);
+    await timeline.getByRole('button', { name: 'Сбросить', exact: true }).click();
+    await viewWaterfall.click();
     await record(page, '01-waterfall', '#waterfall');
     await cash.click();
     await drawer.getByRole('heading', { name: 'Денежные потоки', exact: true }).waitFor();
@@ -809,6 +829,15 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
       await assistant.waitFor({ state: 'hidden' });
     }
     await page.getByRole('link', { name: 'Портфель', exact: true }).click();
+    const snapshots = page.getByRole('group', { name: 'Снимки портфеля' });
+    const currentSnapshot = await snapshots.getByRole('button', { pressed: true }).getAttribute('data-key');
+    const firstSnapshot = snapshots.getByRole('button', { pressed: false }).first();
+    const earlierDate = await firstSnapshot.getAttribute('data-key');
+    await firstSnapshot.click();
+    await page.locator(`#portfolio-holdings[data-date="${earlierDate}"]`).waitFor();
+    assert.equal(await page.locator('#portfolio-date').inputValue(), earlierDate);
+    await snapshots.locator(`[data-key="${currentSnapshot}"]`).click();
+    await page.locator(`#portfolio-holdings[data-date="${currentSnapshot}"]`).waitFor();
     await page.getByRole('searchbox', { name: 'ID сделки' }).fill('1');
     const results = page.waitForResponse((response) => response.url().includes('/api/deals/') && new URL(response.url()).searchParams.get('q') === '1');
     await page.getByRole('button', { name: 'Найти', exact: true }).click();
