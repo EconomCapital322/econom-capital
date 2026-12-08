@@ -13,7 +13,7 @@ body {
 .overview-tools .segmented button { white-space: nowrap; }
 .parameter-label-short { display: none; }
 
-@container report (width >= 968px) {
+@container report (width >= 920px) {
   .attribution:has(.driver-overview) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) clamp(218px, 22%, 294px);
@@ -31,7 +31,14 @@ body {
     border-inline-start: 1px solid var(--rule);
   }
 }
-@container report (width < 968px) {
+@container report (920px <= width < 1020px) {
+  .attribution:has(.driver-overview) {
+    grid-template-columns: minmax(0, 1fr) clamp(184px, 20%, 206px);
+    column-gap: var(--s4);
+  }
+  .attribution .driver-overview { padding-inline-start: var(--s3); }
+}
+@container report (width < 920px) {
   .driver-overview {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -222,6 +229,16 @@ body {
 .driver-links .driver-row::before { display: none; }
 .driver-links .driver-row strong { grid-column: 2; font-size: 12px; font-weight: 565; white-space: nowrap; }
 .driver-links .driver-row .icon { grid-column: 3; grid-row: 1; }
+@container report (920px <= width < 1020px) {
+  .driver-links .driver-row {
+    grid-template-columns: minmax(0, 1fr) 13px;
+    gap: 2px var(--s2);
+    padding-block: 6px;
+  }
+  .driver-links .driver-row strong { grid-column: 1; grid-row: 2; }
+  .driver-links .driver-row .icon { grid-column: 2; grid-row: 1 / span 2; }
+}
+
 @container report (max-width: 599px) {
   .overview-sheet .report-totals { grid-template-columns: minmax(0, 1fr); }
   .overview-sheet .period-figures > div { padding-inline: var(--s3); }
@@ -646,6 +663,12 @@ dialog[data-closing]::backdrop { opacity: 0; transition: opacity var(--motion-ex
   .chart-waterfall-compact { display: block; max-width: 500px; margin-inline: auto; }
   .chart-waterfall-compact .value, .chart-waterfall-compact .group-label { font-size: 14px; }
   .chart-waterfall-compact .group-label tspan { font-size: 13.5px; }
+}
+@container report (920px <= width < 1020px) {
+  @container waterfall (width > 740px) {
+    .chart-waterfall { display: block; }
+    .chart-waterfall-compact { display: none; }
+  }
 }
 #bridge-chart, .contribution-chart { position: relative; }
 .chart-echo { position: absolute; z-index: 1; margin: 0; overflow: hidden; pointer-events: none; }

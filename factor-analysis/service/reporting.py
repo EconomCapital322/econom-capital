@@ -132,6 +132,8 @@ def html_report(report, ai):
     else:
         blocks.append('<p>Оценённых взаимодействий в отчёте нет.</p>')
     if triples := report.get('higherOrder', {}).get('triples'):
+        if report.get('validationLoss') == 'weighted_mae':
+            blocks.append('<p>В проверке троек обучение и MAE используют равные веса строк.</p>')
         blocks.extend(['<h2>Тройные взаимодействия</h2>',
                        '<p>Выигрыш в прогнозе измерен на сопоставимых контрольных строках для выбранных факторов и формы модели.</p>',
                        html_table(['Комбинация', 'Дата', 'Строк', 'MAE без пар', 'MAE с парами', 'MAE с тройкой',

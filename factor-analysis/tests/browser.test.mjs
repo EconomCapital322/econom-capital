@@ -93,7 +93,7 @@ async function noOverflow(page, viewports) {
   }
 }
 
-const cases = [[1920, 1080], [1440, 900], [1280, 800], [1024, 768], [768, 1024], [390, 844], [320, 720]];
+const cases = [[2560, 1440], [1920, 1080], [1440, 900], [1280, 800], [1024, 768], [768, 1024], [390, 844], [320, 720]];
 
 async function waitForJob(page, origin, id) {
   const deadline = Date.now() + 40_000;
@@ -128,9 +128,11 @@ test('workspace keeps report context and adapts panels to motion and display pre
     await commands.fill('Непрозрачные панели');
     await commands.press('Enter');
     assert.equal(await page.locator('html').getAttribute('data-transparency'), 'reduced');
-    await page.reload();
-    await page.locator('#waterfall').waitFor();
-    assert.equal(await page.locator('.workspace-nav').evaluate(element => getComputedStyle(element).backdropFilter), 'none');
+    for (let reload = 0; reload < 3; reload++) {
+      await page.reload();
+      await page.locator('#waterfall').waitFor();
+      assert.equal(await page.locator('.workspace-nav').evaluate(element => getComputedStyle(element).backdropFilter), 'none');
+    }
 
     const launcher = page.getByRole('button', { name: 'Спектр AI', exact: true });
     const assistant = page.getByRole('dialog', { name: 'Спектр AI', exact: true });
@@ -144,6 +146,17 @@ test('workspace keeps report context and adapts panels to motion and display pre
     assert.ok(composer && nav && composer.y > nav.y + nav.height && composer.y + composer.height <= 900,
       'The docked composer stays inside the viewport below navigation.');
     assert.equal(await assistant.evaluate(element => element.getAnimations().length), 0);
+    const [chart, drivers] = await Promise.all([
+      page.locator('#bridge-chart').boundingBox(),
+      page.locator('.driver-overview').boundingBox(),
+    ]);
+    assert.ok(chart && drivers && chart.x + chart.width <= drivers.x && drivers.y < chart.y + chart.height,
+      'At 1440 px the leading contributions remain beside the chart with the AI dock open.');
+    const driverLabels = page.locator('.driver-links .driver-row span');
+    assert.ok(await driverLabels.evaluateAll(labels => labels.length > 0 &&
+      labels.every(label => label.getBoundingClientRect().width >= 120)),
+    'Contribution names have room to wrap at word boundaries.');
+
     const allSectionsReachable = await page.getByRole('navigation', { name: 'Разделы' }).getByRole('link').evaluateAll(links =>
       links.every(link => {
         const rect = link.getBoundingClientRect();
@@ -220,8 +233,10 @@ test('workspace keeps report context and adapts panels to motion and display pre
       'The portfolio header remains in its viewport when the rows scroll.');
   } finally {
     await browser?.close();
-    server.kill();
-    await once(server, 'exit').catch(() => {});
+    if (server.exitCode === null && server.signalCode === null) {
+      server.kill();
+      await once(server, 'exit');
+    }
     await rm(data, { recursive: true, force: true });
   }
 });

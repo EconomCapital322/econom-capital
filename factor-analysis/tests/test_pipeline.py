@@ -2,6 +2,7 @@ import base64
 import csv
 from datetime import date, timedelta
 from decimal import Decimal
+from email.message import Message
 from io import BytesIO, StringIO
 import json
 import math
@@ -15,6 +16,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from examples.serve_demo import BUNDLE, restore_market
 from service import server
+from service.assistant_privacy import policy
 from service.cash_details import calculate_cash_details
 from service.explanations import explain
 from service.history import pack, unpack
@@ -26,6 +28,19 @@ from normalizer.discounting import discount_flows
 
 SETTINGS = {'valuationDate': '2026-10-30', 'periods': 4, 'count': 24, 'monthly': 4, 'seed': '4317',
             'liabilityShare': 30, 'demoCurves': True}
+
+
+class RequestTest(unittest.TestCase):
+    def test_payload_rejects_nonstandard_json_constants(self):
+        handler = object.__new__(server.Handler)
+        for raw in (b'{"count":NaN}', b'{"count":Infinity}', b'{"count":-Infinity}'):
+            with self.subTest(raw=raw):
+                handler.headers = Message()
+                handler.headers['Content-Type'] = 'application/json'
+                handler.headers['Content-Length'] = str(len(raw))
+                handler.rfile = BytesIO(raw)
+                with self.assertRaisesRegex(ValueError, 'JSON'):
+                    handler.payload()
 
 
 class PipelineTest(unittest.TestCase):
@@ -82,6 +97,15 @@ class PipelineTest(unittest.TestCase):
                     self.assertEqual(report['scenario'], code)
                     expected = next(line['delta'] for line in work['periods'][-1]['scenarios'] if line['code'] == code)
                     self.assertAlmostEqual(report['end'], expected, places=6)
+
+    def test_explicit_bank_import_takes_precedence_over_the_manifest(self):
+        raw = pack(self.folder, self.workspace['periods'], 'synthetic')
+        with TemporaryDirectory() as name, patch.object(server, 'DATA', Path(name)):
+            imported = server.import_history(base64.b64encode(raw).decode(), self.update, provenance='bank')
+        self.assertEqual(imported['portfolioSource'], 'bank')
+        self.assertEqual(imported['report']['dataSource'], 'bank')
+        with patch.dict(os.environ, {'SPECTRUM_AI_BANK_FIELDS': ''}):
+            self.assertEqual(policy(imported)[0], 'forbidden')
 
     def test_history_hashes_detect_a_changed_calculator_file_and_support_legacy_manifest(self):
         work = self.workspace

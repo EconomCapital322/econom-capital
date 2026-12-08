@@ -25,7 +25,8 @@ def cross(basis, names):
 
 def research(encoder, training, x_train, y_train, holdouts, numeric, date_constant, fit, seed):
     result = {'method': 'nested-ridge-splines-v1', 'status': 'insufficient', 'candidates': [],
-              'validationDates': [], 'triples': [], 'minControlRows': MIN_CONTROL}
+              'validationDates': [], 'triples': [], 'minControlRows': MIN_CONTROL,
+              'validationLoss': 'unweighted_mae'}
     if len(training) < MIN_TRAIN or len(holdouts) < 2:
         return result
     names = [name for name in numeric if name not in date_constant

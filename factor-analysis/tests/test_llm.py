@@ -71,6 +71,16 @@ class ExplanationTest(unittest.TestCase):
         CACHE.clear()
         DIALOGS.clear()
 
+    def test_weighted_report_keeps_unweighted_triple_scope_in_the_local_answer(self):
+        work = model_workspace()
+        work['report'].update(validationLoss='weighted_mae', higherOrder={
+            'status': 'evaluated', 'triples': [{'keys': ['principal', 'contract_rate', 'term_years'],
+                'confirmed': True, 'validation': [{'date': '2026-02-28', 'gain': 2}]}]})
+        with patch.dict(os.environ, {'SPECTRUM_LLM_ENABLED': '0'}):
+            answer = explain(work, 'Есть ли тройные взаимодействия?')
+        fact = next(item for item in answer['facts'] if item['id'].startswith('higher_order.'))
+        self.assertIn('равные веса строк', fact['text'])
+
     def test_validated_prose_and_question_beyond_legacy_keyword_routing(self):
         self.assertEqual(legacy_scope({}, 'Что потянуло итог вверх?')[2], 'out_of_scope')
         with patch.dict(os.environ, SETTINGS, clear=True), patch('service.llm.chat', return_value=json.dumps(GOOD)) as call:

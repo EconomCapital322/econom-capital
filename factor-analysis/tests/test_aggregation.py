@@ -31,6 +31,14 @@ class AggregationTest(unittest.TestCase):
                        *(effect['value'] for effect in report.get('structuralEffects', []))]
         self.assertAlmostEqual(fsum(explainable), report['change'], places=9)
 
+    def test_sum_preserves_small_delta_when_large_changes_cancel(self):
+        data = panel([('A', '999999999999999.99', 1), ('B', '-999999999999999.99', 1)],
+                     [('A', '0.01', 1), ('B', 0, 1)])
+        report = analyze(data, SETTINGS)
+        self.assertEqual((report['start'], report['end'], report['change'], report['residual']), (0, .01, .01, .01))
+        self.assertEqual(Decimal(report['decimal']['observedMatchedChange']), Decimal('.01'))
+        self.assert_reconciles(report)
+
     def test_mean_separates_composition_and_count_effects(self):
         data = panel([('A', 10, 1), ('B', 30, 1)], [('A', 20, 1), ('C', 40, 1), ('D', 60, 1)])
         report = analyze(data, {**SETTINGS, 'aggregation': 'mean'})

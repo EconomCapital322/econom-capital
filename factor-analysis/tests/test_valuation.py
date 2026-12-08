@@ -1,5 +1,5 @@
 from dataclasses import replace
-from decimal import Decimal
+from decimal import Decimal, localcontext
 import unittest
 
 from service.valuation import BUCKETS, CODES, Snapshot, bridge, instrument_bridge
@@ -69,6 +69,19 @@ class ValuationTest(unittest.TestCase):
                 self.assertEqual(rows[1]['composition'], Decimal(result['decimal']['exclusions']))
                 self.assertEqual(rows[2]['composition'], Decimal(result['decimal']['additions']))
                 self.assertTrue(all(row['reconciliation'] == 0 for row in rows))
+
+    def test_stress_instrument_detail_preserves_discount_precision(self):
+        with localcontext() as context:
+            context.prec = 44
+            first = snapshot('2026-01-31', {'A': ('ASSET', '1e18')}, '.8', '.1')
+            last = snapshot('2026-02-28', {'A': ('ASSET', '1e18')}, '.8',
+                            '.100000000000000000000000000000001')
+        report = bridge(first, last, 'parallel_up')
+        row, = instrument_bridge(first, last, 'parallel_up')
+        expected = Decimal('0.000000000000001')
+        self.assertEqual(Decimal(report['decimal']['discount']), expected)
+        self.assertEqual(row['discount'], expected)
+        self.assertEqual(row['reconciliation'], 0)
 
     def test_rejects_invalid_dates_sides_and_source_values(self):
         first, last = self.first(), self.last()

@@ -694,6 +694,8 @@ def analyze(panel, settings, *, protected=(), preferred=(), diagnostics=True, se
         'timeline': [{'date': day, 'value': represent(aggregation.value(total)) if total.usable else None,
                       'count': len(grouped[day])} for day, total in totals.items()],
     }
+    if bridge.decimal is not None:
+        result['decimal'] = bridge.decimal
     if unit == '%':
         result['changeUnit'] = 'п. п.'
     if model_level_unit != unit or model_unit != unit:
@@ -711,7 +713,7 @@ def analyze(panel, settings, *, protected=(), preferred=(), diagnostics=True, se
             warnings.append('Компенсация между крупными компонентами снижает точность отображения вкладов.')
     if weighted:
         result['trainingEffectiveRows'] = effective_training
-        limitations.append('MAE, RMSE и смещение учитывают веса выбранной колонки. Парные графики и исследование троек описывают наблюдения.')
+        limitations.append('MAE, RMSE и смещение учитывают веса выбранной колонки. Парные показатели TreeSHAP усредняются с равными весами. Модели и MAE в проверке троек используют равные веса строк.')
         if effective_training < MIN_CONTROL_ROWS:
             warnings.append('Для обучения недостаточно эффективных наблюдений с учётом весов.')
             return result

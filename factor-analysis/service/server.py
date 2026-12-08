@@ -66,6 +66,10 @@ def json_bytes(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
 
 
+def invalid_json_constant(_value):
+    raise ValueError("JSON не допускает NaN и бесконечность.")
+
+
 def atomic_write(path, value):
     with NamedTemporaryFile(dir=path.parent, delete=False) as output:
         temp = Path(output.name)
@@ -276,7 +280,7 @@ def import_history(encoded, update, provenance=None):
         raise ValueError("ZIP не удалось прочитать.") from error
     with new_run() as folder:
         details = unpack(raw, folder, update)
-        if provenance == "bank" and details["portfolioSource"] != "synthetic":
+        if provenance == "bank":
             details["portfolioSource"] = "bank"
         return compute(folder, extract_csv(text_of(folder)), {"id": folder.name, **details},
                        {**SIGNALS, "mode": "valuation", "scenario": "base"})
@@ -582,7 +586,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Некорректный размер запроса.") from exc
         if size < 1 or size > maximum or self.headers.get_content_type() != "application/json":
             raise ValueError("Проверьте формат и размер запроса.")
-        result = json.loads(self.rfile.read(size))
+        result = json.loads(self.rfile.read(size), parse_constant=invalid_json_constant)
         if not isinstance(result, dict):
             raise ValueError("Ожидается объект JSON.")
         return result
@@ -813,11 +817,16 @@ class Handler(BaseHTTPRequestHandler):
         LOG.debug(template, *args)
 
 
+class SpectrumHTTPServer(ThreadingHTTPServer):
+    # A cold load or reload requests the ES module graph and fonts in parallel.
+    request_queue_size = 64
+
+
 def serve(bind, port):
     DATA.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     available_backup()
-    with ThreadingHTTPServer((bind, port), Handler) as application:
+    with SpectrumHTTPServer((bind, port), Handler) as application:
         print(f"Спектр открыт на http://127.0.0.1:{application.server_port}", flush=True)
         application.serve_forever()
 
