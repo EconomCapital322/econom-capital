@@ -1115,7 +1115,8 @@ function openFactSource(key, detail) {
   if (assistant.open && !dock.isDocked()) assistant.close();
   const contextual = {
     '#scenario-results': 'scenarios', '#scenario-buckets': 'scenarios',
-    '#portfolio-holdings': 'portfolio', '#data-profile': 'data', '#data-setup': 'data', '#curve-context': 'curves',
+    '#portfolio-holdings': 'portfolio', '#data-profile': 'data', '#data-setup': 'data',
+    '#data-sources': 'data', '#curve-context': 'curves',
   }[key];
   if (contextual) {
     if (contextual === 'curves') {
@@ -1146,13 +1147,23 @@ function openFactSource(key, detail) {
     state.effectPlot = 'ale';
   }
   const targetTab = { '#quality': 'quality', '#importance': 'importance', '#interactions': 'interactions',
-    '#higher-order': 'interactions', '#effects': 'effects', '#cash-details': 'cash', '#valuation-detail': 'contributions' }[key];
+    '#higher-order': 'interactions', '#effects': 'effects', '#cash-details': 'cash', '#valuation-detail': 'contributions',
+    '#deal-attribution': 'instruments' }[key];
   if (targetTab && Object.hasOwn(reportTabs(state.workspace), targetTab)) state.tab = targetTab;
   state.research = key !== '#waterfall';
   const anchors = ['#waterfall', '#quality', '#interactions', '#higher-order', '#effects', '#cash-details',
-    '#valuation-detail', '#analysis-methodology'];
+    '#valuation-detail', '#analysis-methodology', '#deal-attribution'];
   const source = key === '#higher-order' && /^\d+$/.test(detail) ? '#triple-' + detail : key;
-  navigate('analysis', () => reveal((anchors.includes(key) ? main.querySelector(source) : null) ?? main.querySelector('#tab-body')));
+  navigate('analysis', () => {
+    if (key === '#deal-attribution' && detail) {
+      const field = main.querySelector('#deal-attribution-form [name="q"]');
+      if (field) {
+        field.value = detail;
+        void loadInstruments();
+      }
+    }
+    reveal((anchors.includes(key) ? main.querySelector(source) : null) ?? main.querySelector('#tab-body'));
+  });
 }
 
 function action(element) {

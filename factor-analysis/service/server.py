@@ -31,7 +31,7 @@ from .aggregation import Aggregation
 from .attribution import MODEL_VERSIONS, SELECTION_VERSION, analyze, feature_strings, pick_features
 from .config import load_env
 from .cash_details import calculate_cash_details
-from .explanations import StaleDialog, explain
+from .explanations import StaleDialog, asks_for_deals, explain
 from .history import MAX_ARCHIVE, pack, revalue, unpack
 from .llm import provider, model_endpoint
 from .reporting import csv_bytes, export, safe_dataset
@@ -140,9 +140,13 @@ def assistant_period(workspace, selected):
 
 def assistant_context(workspace, folder, request, page):
     if page == 'analysis':
+        context = {}
+        report = workspace.get('report')
+        if report and report['mode'] == 'valuation' and asks_for_deals(request.get('question')):
+            context = {'dealRows': instrument_page(folder, report, {'sort': ['change']})['rows'][:3], 'private': True}
         selection = request.get('analysisFocus')
         if selection is None:
-            return {}
+            return context
         if not isinstance(selection, dict) or set(selection) != {'kind', 'item'}:
             raise ValueError('Выберите детализацию текущего отчёта.')
         kind, item = selection['kind'], selection['item']
@@ -154,7 +158,7 @@ def assistant_context(workspace, folder, request, page):
             key = pair_key(pair['a'], pair['b'])
         else:
             raise ValueError('Выбранная детализация отсутствует в текущей ревизии.')
-        return {'focus': key, 'identity': key}
+        return {**context, 'focus': key, 'identity': key}
     if page == 'data':
         if not workspace.get('profile'):
             raise ValueError('Загрузите данные для профилирования.')

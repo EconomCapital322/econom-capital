@@ -201,9 +201,9 @@ def add_model_evidence(facts, report, legacy, labels, unit):
         model_name = model['name']
         scores = {key: fsum(row[key] for row in folds) / len(folds) for key in ('median', 'linear', 'forest', 'extra')
                   if folds and all(number(row.get(key)) for row in folds)}
-        why = (f'Выбор учитывает среднее значение {loss} на исторических проверках. Из моделей в пределах 1% от минимума '
-               'берётся первая по порядку кандидатов.' if folds else
-               'Для сравнения кандидатов не хватило независимых дат. Применён базовый случайный лес.')
+        why = (f'При выборе сравнили {loss}, то есть среднюю абсолютную ошибку, на исторических проверках. '
+               'При близких ошибках действует заранее заданный порядок моделей с допуском в 1% от минимальной ошибки.'
+               if folds else 'Для сравнения кандидатов не хватило независимых дат. Применён базовый случайный лес.')
         chosen_score = scores.get(model.get('key'))
         if chosen_score is not None and 'median' in scores:
             why += f' {metric} выбранной модели {amount(chosen_score, unit)}, медианного ориентира {amount(scores["median"], unit)}.'
@@ -385,6 +385,10 @@ def scenario_evidence(period, selected):
             f'к базовой оценке {amount(value, "₽")}.', '#scenario-results',
             detail=code, value=value, unit='₽', group='stress', meaning=SCENARIO_MEANINGS.get(code, ''),
             meta={'pv': item['pv'], 'base': base['pv'], 'date': period['date'], 'selected': item == focus})
+    facts['limitation.scenario'] = evidence('Границы сценария',
+        'Сценарий показывает чувствительность оценки на выбранную дату. '
+        'Портфель и его договорные платежи при этом остаются прежними. Вероятность шока здесь не оценивается.',
+        '#scenario-results')
     facts['scenario.worst'] = evidence('Минимальное изменение PV',
         f'«{worst["name"]}» даёт минимальное изменение среди рассчитанных сценариев: {amount(worst["delta"], "₽")}. '
         'Сценарии описывают чувствительность на этой дате и не оценивают вероятность шока.',
@@ -488,6 +492,22 @@ def data_evidence(workspace):
     columns = profile.get('columns', [])
     dates = profile.get('dates', [])
     result = {}
+    periods = workspace.get('periods') or []
+    sources = {period.get('curveSource') for period in periods}
+    if periods:
+        portfolio = {'synthetic': 'Договоры синтетические и рассчитаны штатным калькулятором.',
+                     'bank': 'Договоры загружены из банковского набора.',
+                     'external': 'Договоры взяты из загруженных снимков.'}.get(workspace.get('portfolioSource'),
+                         'Договоры взяты из снимков оценки.')
+        curve = ('Для оценки использованы архивные снимки кривых MOEX.' if sources == {'saved'} else
+                 'Для оценки использованы рыночные кривые, полученные через API.' if sources == {'api'} else
+                 'Для оценки использованы учебные кривые.' if sources == {'fixture'} else
+                 'Происхождение кривой указано отдельно у каждой даты в источниках расчёта.')
+        result['data.origin'] = evidence('Источники расчёта', f'{portfolio} {curve} '
+            'В источниках можно сверить дату, Run ID и контрольную сумму снимка.', '#data-sources')
+    elif workspace.get('source') == 'imported':
+        result['data.origin'] = evidence('Источник таблицы', 'Данные взяты из загруженного CSV. '
+            'Профиль показывает состав таблицы и отчётные даты.', '#data-profile')
     if columns:
         result['data.profile'] = evidence('Профиль данных',
             f'В наборе {profile["rows"]} строк, {len(columns)} колонок и {len(dates)} отчётных дат.',

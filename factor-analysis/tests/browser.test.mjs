@@ -993,7 +993,7 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     assert.equal(await exchange.getAttribute('data-enter'), 'reply');
     await assistant.locator('#question').fill('А без них?');
     await assistant.getByRole('button', { name: 'Объяснить', exact: true }).click();
-    await assistant.locator('#answer').getByText(/арифметика существующего разложения/).waitFor();
+    await assistant.locator('#answer').getByText(/Сделки, потоки и кривые не пересчитывались/).waitFor();
     await assistant.getByText('Предыдущие вопросы (1)', { exact: true }).waitFor();
     await assistant.getByRole('button', { name: 'Новый диалог', exact: true }).click();
     assert.equal(await assistant.locator('#answer').textContent(), '');
