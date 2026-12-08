@@ -71,6 +71,83 @@ class ExplanationTest(unittest.TestCase):
         CACHE.clear()
         DIALOGS.clear()
 
+    def test_falling_npv_explains_driver_and_offset_before_checked_amounts(self):
+        work = workspace()
+        work['report'].update(start=100, end=45, change=-55, additions=25, exclusions=5,
+                              factors=[{'key': 'cash_effect', 'value': -75}, {'key': 'discount_effect', 'value': -10}])
+        with patch.dict(os.environ, {'SPECTRUM_LLM_ENABLED': '0'}, clear=True):
+            answer = explain(work, 'Почему NPV вырос?')
+        display = answer['presentation']
+        self.assertIn('платежей по действующим сделкам сильнее всего снизило NPV', display['paragraphs'][0])
+        self.assertIn('частично смягчили снижение', display['paragraphs'][1])
+        self.assertIn('вклад был меньше', display['paragraphs'][1])
+        self.assertEqual([row['value'] for row in display['breakdown']], ['−75,00 ₽', '+25,00 ₽', '−10,00 ₽', '+5,00 ₽'])
+        self.assertEqual([row['value'] for row in display['totals']], ['−55,00 ₽', '100,00 ₽', '45,00 ₽'])
+        self.assertEqual(display['sources'][0]['detail'], 'factor:cash_effect')
+
+    def test_named_exclusion_uses_requested_cohort_instead_of_previous_factor(self):
+        with patch.dict(os.environ, {'SPECTRUM_LLM_ENABLED': '0'}, clear=True):
+            previous = explain(workspace(), 'Почему денежные потоки дали отрицательный вклад?')
+            answer = explain(workspace(), 'А без новых сделок?', dialog_id=previous['dialogId'])
+        self.assertIn('Новые сделки', answer['presentation']['paragraphs'][0])
+        self.assertIn('−25,00 ₽', answer['presentation']['paragraphs'][0])
+        self.assertIn('не пересчитывались', answer['presentation']['paragraphs'][0])
+        self.assertEqual(answer['presentation']['sources'][0]['detail'], 'added')
+
+    def test_compensation_counts_portfolio_composition(self):
+        work = workspace()
+        work['report'].update(start=100, end=45, change=-55, additions=25, exclusions=5,
+                              factors=[{'key': 'cash_effect', 'value': -75}, {'key': 'discount_effect', 'value': -10}])
+        with patch.dict(os.environ, {'SPECTRUM_LLM_ENABLED': '0'}, clear=True):
+            answer = explain(work, 'Какие факторы компенсировали снижение?')
+        text = answer['presentation']['paragraphs'][0]
+        self.assertIn('Новые и выбывшие сделки смягчили снижение', text)
+        self.assertIn('30,00 ₽', text)
+
+    def test_short_question_and_model_followups_select_the_right_topic(self):
+        with patch.dict(os.environ, {'SPECTRUM_LLM_ENABLED': '0'}, clear=True):
+            end = explain(workspace(), 'Сколько составил NPV на конец периода?')
+            model = model_workspace()
+            pair = explain(model, 'Какие факторы усиливают влияние друг друга?')
+            quality = explain(model, 'Почему модель требует осторожной интерпретации?', dialog_id=pair['dialogId'])
+            choice = explain(model, 'Почему выбрана эта ML-модель?', dialog_id=quality['dialogId'])
+        self.assertEqual(end['presentation']['paragraphs'], ['Конечное значение — 135,00 ₽.'])
+        self.assertEqual(end['presentation']['breakdown'], [])
+        self.assertIn('осторожной интерпретации', quality['presentation']['paragraphs'][0])
+        self.assertNotIn('ед..', str(quality['presentation']))
+        self.assertIn('Extra Trees', choice['presentation']['paragraphs'][0])
+        self.assertIn('среднюю абсолютную ошибку', choice['presentation']['paragraphs'][0])
+
+    def test_provider_can_order_verified_relations_and_cannot_inject_narrative(self):
+        work = workspace()
+        work['report'].update(end=45, change=-55, additions=25, exclusions=5,
+                              factors=[{'key': 'cash_effect', 'value': -75}, {'key': 'discount_effect', 'value': -10}])
+        response = {'answer': [fact('metric.change'), fact('factor.cashflows')]}
+        with patch.dict(os.environ, SETTINGS, clear=True):
+            chosen = {**response, 'narrative': ['interpretation.comparison', 'interpretation.offset']}
+            with patch('service.llm.chat', return_value=json.dumps(chosen)) as call:
+                valid = explain(work, 'Почему снизился NPV?', allow_external=True)
+            sent = json.loads(call.call_args.args[-1][-1]['content'])['facts']
+            self.assertEqual(sent['interpretation.comparison']['metadata']['inputs'], ['factor.discounting', 'factor.cashflows'])
+            invalid = {**response, 'narrative': ['Вклад выдуманного фактора составил 999 ₽.']}
+            with patch('service.llm.chat', return_value=json.dumps(invalid)):
+                rejected = explain(work, 'Почему NPV уменьшился?', allow_external=True)
+        self.assertEqual(valid['presentation']['composition'], 'verified_plan')
+        self.assertTrue(valid['presentation']['paragraphs'][1].startswith('Изменение кривых'))
+        self.assertEqual(rejected['discardedClaims'], 1)
+        self.assertNotIn('999', str(rejected['presentation']))
+        self.assertIn('частично смягчили снижение', rejected['presentation']['paragraphs'][1])
+
+    def test_deal_amounts_are_local_even_with_bank_allowlist(self):
+        context = {'private': True, 'dealRows': [{'id': 'private-deal', 'change': '-4.24'}]}
+        settings = {**SETTINGS, 'SPECTRUM_AI_BANK_FIELDS': 'metric.change,factor.direction'}
+        with patch.dict(os.environ, settings, clear=True), patch('service.llm.chat') as call:
+            answer = explain(workspace(), 'Покажи конкретные сделки.', context=context, allow_external=True)
+        call.assert_not_called()
+        row, = answer['presentation']['breakdown']
+        self.assertEqual(row['value'], '−4,24 ₽')
+        self.assertEqual(row['source']['detail'], 'private-deal')
+
     def test_weighted_report_keeps_unweighted_triple_scope_in_the_local_answer(self):
         work = model_workspace()
         work['report'].update(validationLoss='weighted_mae', higherOrder={

@@ -945,22 +945,47 @@ export function explanation(answer) {
   const mode = answer.mode === 'llm'
     ? (answer.provider === 'deepseek' ? 'Объяснение DeepSeek проверено по источникам.' : 'Факты подобраны локальной моделью.')
     : (failures[answer.status] ? failures[answer.status] + ' ' : '') + 'Показаны проверенные факты расчёта.';
-  const sections = answer.sections ?? [{ title: 'Результат', facts: answer.facts }];
   const check = answer.error || answer.empty ? '' : `<p class="checks-note${answer.mode !== 'llm' && failures[answer.status] && answer.status !== 'unconfigured' ? ' warning' : ''}">${esc(mode)}</p>`;
   const content = answer.error ? `<p class="status error">${esc(answer.error)}</p>` : answer.empty
     ? `<p class="note">${esc(answer.empty)}</p>`
-    : sections.map((section, index) => `<section class="explanation-section${index === 0 ? ' assistant-lead' : ''}">
-      <h3>${esc(section.title)}</h3>
-      <ul class="facts">${section.facts.map((fact) => `<li><p>${esc(fact.text).replace(/[-−+]?\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?[ \u00a0\u202f]₽/g,
-        '<span class="numeral fact-amount">$&</span>')}</p><div class="fact-links">
-        ${(fact.sources?.length ? fact.sources : [fact]).map((ref) => `<button type="button" class="ghost source" data-action="fact-source"
-          aria-label="Открыть источник · ${esc(ref.title)}" data-key="${esc(ref.source)}" data-detail="${esc(ref.detail ?? '')}">
-          ${icon('source')}${esc(ref.title)}</button>`).join('')}</div></li>`).join('')}</ul>
-    </section>`).join('');
+    : assistantAnswerBody(answer);
   return `<article class="assistant-reply" aria-label="Ответ «Спектра»">
     <header class="assistant-byline">${assistantMark}<div><p class="assistant-author">Спектр AI</p>${check}</div></header>
+    ${answer.kind === 'summary' && !answer.error && !answer.empty ? '<h3 class="assistant-summary-title">Аналитическое резюме</h3>' : ''}
     ${content}
   </article>`;
+}
+
+function assistantAnswerBody(answer) {
+  const sourcesFor = (fact) => fact.sources?.length ? fact.sources : [fact];
+  const sections = answer.sections ?? [{ facts: answer.facts }];
+  const first = sections[0]?.facts ?? [];
+  const fallbackSources = (answer.facts ?? []).flatMap(sourcesFor);
+  const model = answer.presentation ?? {
+    paragraphs: first.map(fact => fact.text), evidence: sections.slice(1).flatMap(section => section.facts.map(fact => fact.text)),
+    sources: fallbackSources, limits: [], breakdown: [], totals: [],
+  };
+  const inline = (text) => esc(text).replace(/[-−+]?\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?[ \u00a0\u202f]₽/g,
+    '<span class="numeral fact-amount">$&</span>');
+  const source = (ref, name = ref.title) => `<button type="button" class="ghost source" data-action="fact-source"
+    aria-label="Открыть источник · ${esc(ref.title)}" data-key="${esc(ref.source)}" data-detail="${esc(ref.detail ?? '')}">
+    ${icon('source')}${esc(name)}</button>`;
+  const sources = [...new Map(model.sources.map(ref => [JSON.stringify([ref.source, ref.detail]), ref])).values()];
+  const rows = model.breakdown.map(row => `<tr><th scope="row">${row.source ? source(row.source, row.label) : esc(row.label)}</th><td class="numeral ${row.sign > 0 ? 'positive' : row.sign < 0 ? 'negative' : ''}">${esc(row.value)}</td></tr>`).join('');
+  const totals = model.totals.map(({ label, value }) =>
+    `<div><dt>${esc(label)}</dt><dd class="numeral">${esc(value)}</dd></div>`).join('');
+  const details = model.evidence.filter(text => !model.paragraphs.includes(text));
+  const others = sources.slice(1);
+  return `<div class="facts assistant-copy">${model.paragraphs.map(text => `<p>${inline(text)}</p>`).join('')}</div>
+    ${rows ? `<table class="assistant-breakdown" aria-label="${model.breakdown.some(row => row.source) ? 'Вклады по сделкам' : 'Вклады в изменение'}"><tbody>${rows}</tbody></table>` : ''}
+    ${totals ? `<dl class="assistant-totals">${totals}</dl>` : ''}
+    ${model.limits.length ? `<div class="assistant-limits">${model.limits.map(text => `<p>${inline(text)}</p>`).join('')}</div>` : ''}
+    ${sources.length || details.length ? `<div class="assistant-citations">
+      ${sources.length ? source(sources[0], sources[0].title) : ''}
+      ${others.length || details.length ? `<details class="assistant-evidence"><summary>Подробности и источники${others.length ? ` (${others.length})` : ''}</summary>
+        ${details.map(text => `<p>${inline(text)}</p>`).join('')}
+        ${others.length ? `<div class="assistant-source-list">${others.map(ref => source(ref)).join('')}</div>` : ''}</details>` : ''}
+    </div>` : ''}`;
 }
 
 function termLabel(label) {

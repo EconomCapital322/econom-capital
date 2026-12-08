@@ -486,23 +486,14 @@ dialog[data-closing]::backdrop { opacity: 0; transition: opacity var(--motion-ex
 .assistant-working { color: var(--accent-dark); font-size: 14px; font-weight: 590; line-height: 1.45; }
 .checks-note { margin-top: 2px; color: var(--positive); font-size: 11px; line-height: 1.35; }
 .checks-note.warning { color: var(--warning); }
-.explanation-section { min-width: 0; padding: 3px 0 0; }
-.explanation-section h3 { margin: 0 0 5px; font-size: 14px; font-weight: 570; }
 .fact-amount { display: inline-block; max-inline-size: 100%; }
-.assistant-lead { padding-inline-start: var(--s3); border-inline-start: 2px solid var(--accent-line); }
-.assistant-lead h3 { color: var(--accent-dark); }
-.facts { display: grid; gap: var(--s2); padding: 0; margin: 0; list-style: none; }
-.facts li { font-size: 13px; line-height: 1.55; }
-.facts li + li { padding-top: var(--s2); border-top: 1px solid var(--rule); }
-.assistant-lead .facts p { font-size: 14px; font-weight: 450; }
-.fact-links { display: flex; flex-wrap: wrap; gap: var(--s1); margin-top: 5px; }
-.fact-links .source {
+.assistant-reply .source {
   display: inline-flex; align-items: center; gap: 5px; min-height: 30px; max-width: 100%;
   padding: 2px 6px 2px 0; border-radius: var(--radius-sm); background: transparent;
-  color: var(--accent-dark); font-size: 11.5px; font-weight: 565; text-align: start; line-height: 1.35;
+  color: var(--accent-dark); font-size: 12px; font-weight: 565; text-align: start; line-height: 1.35;
 }
-.fact-links .source:hover { text-decoration: underline; text-underline-offset: .18em; }
-.fact-links .source .icon { width: 12px; height: 12px; }
+.assistant-reply .source:hover { text-decoration: underline; text-underline-offset: .18em; }
+.assistant-reply .source .icon { width: 12px; height: 12px; }
 .assistant-notice { padding: 6px var(--s2); color: var(--muted-strong); font-size: 13px; }
 
 .assistant-composer {
@@ -531,7 +522,7 @@ dialog[data-closing]::backdrop { opacity: 0; transition: opacity var(--motion-ex
 @media (pointer: coarse) {
   .ask-input input { min-height: var(--touch-height); font-size: 16px; }
   .ask-input > .button { min-width: var(--touch-height); height: var(--touch-height); }
-  .assistant-actions button, .question-list button, .assistant-pending button, .fact-links .source { min-height: var(--touch-height); }
+  .assistant-actions button, .question-list button, .assistant-pending button, .assistant-reply .source, .assistant-evidence summary { min-height: var(--touch-height); }
 }
 
 :root:not([data-motion="reduced"]) .assistant-pending .assistant-mark::after { animation: assistant-orbit 1.9s linear infinite; }
@@ -893,3 +884,29 @@ dialog[data-closing]::backdrop { opacity: 0; transition: opacity var(--motion-ex
   .chart .bar-hit { stroke: transparent; }
   .chart :focus-visible .bar-hit { stroke: Highlight; }
 }
+
+.assistant-reply { gap: var(--s2); }
+.assistant-summary-title { margin: 0; font-size: 15px; font-weight: 610; }
+.assistant-copy {
+  display: grid;
+  gap: var(--s2);
+  margin: 0;
+  color: var(--ink);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.assistant-copy p { margin: 0; }
+.assistant-copy p:first-child { font-weight: 580; }
+.assistant-breakdown { width: 100%; border-collapse: collapse; font-size: var(--type-label); }
+.assistant-breakdown :is(th, td) { padding: 6px 0; border-top: 1px solid var(--rule); }
+.assistant-breakdown th { padding-inline-end: var(--s2); text-align: start; font-weight: 500; }
+.assistant-breakdown td { text-align: end; white-space: nowrap; }
+.assistant-totals { margin: 0; padding-block: 8px; border-top: 1px solid var(--rule); }
+.assistant-totals div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px var(--s2); font-size: var(--type-label); }
+.assistant-totals div:first-child { margin-bottom: 4px; font-weight: 640; }
+.assistant-totals dd { margin: 0; }
+.assistant-limits { margin-block: 0; padding-inline-start: var(--s2); border-inline-start: 2px solid var(--rule); }
+.assistant-limits p, .assistant-evidence p { margin: var(--s1) 0; color: var(--muted-strong); font-size: var(--type-label); }
+.assistant-citations { display: grid; justify-items: start; gap: var(--s1); margin-top: var(--s2); }
+.assistant-evidence summary { min-height: 36px; align-content: center; color: var(--accent-dark); cursor: pointer; font-size: var(--type-label); }
+.assistant-source-list { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s2); }
