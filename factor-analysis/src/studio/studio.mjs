@@ -2,6 +2,7 @@ import { day, esc } from './charts.mjs';
 import { animateCharts, captureCharts, installChartInteraction, updateChartPlot } from './chart-interaction.mjs';
 import { assistantDock } from './assistant-dock.mjs';
 import { installTooltips } from './tooltips.mjs';
+import { installSelectMenus } from './select-menu.mjs';
 import { commandPalette } from './command-palette.mjs';
 import { animateContent, animatePage, captureIndicators, installPanels, motionAllowed, openPanel, requestClose, syncIndicators, transitionChart } from './motion.mjs';
 import { analysisChart, analysisPage, analysisTab, assistantConversation, assistantPanel, assistantStatus, comparisonPanel,
@@ -25,6 +26,7 @@ const root = document.documentElement;
 const { hide: hideChartTooltip, restore: restoreChartViews } = installChartInteraction(document);
 installPanels();
 installTooltips(document);
+installSelectMenus(document);
 
 const state = {
   workspace: null, route: 'analysis', tab: 'timeline', factor: null, effect: null, effectPlot: 'ale', scenarioCode: null,

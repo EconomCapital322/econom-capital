@@ -606,7 +606,7 @@ class Handler(BaseHTTPRequestHandler):
             mime = {"/studio.css": "text/css", "/glass.css": "text/css", "/studio.mjs": "text/javascript",
                     "/appearance.js": "text/javascript", "/tooltips.mjs": "text/javascript", "/motion.mjs": "text/javascript",
                     "/assistant-dock.mjs": "text/javascript", "/command-palette.mjs": "text/javascript",
-                    "/portfolio-dates.mjs": "text/javascript",
+                    "/portfolio-dates.mjs": "text/javascript", "/select-menu.mjs": "text/javascript", "/select-menu.css": "text/css", "/polish.css": "text/css",
                     "/charts.mjs": "text/javascript", "/chart-interaction.mjs": "text/javascript", "/views.mjs": "text/javascript",
                     "/spectrum.svg": "image/svg+xml", "/lens-map.svg": "image/svg+xml", "/InterVariable.woff2": "font/woff2", "/t1-mark.svg": "image/svg+xml",
                     **{f"/Geologica-{weight}.ttf": "font/ttf" for weight in (400, 500, 600, 700)}}

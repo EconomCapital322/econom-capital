@@ -1,0 +1,70 @@
+
+/* Drop-down fields. The native select remains the field; select-menu.mjs draws the list. */
+.field select, .chart-range select {
+  appearance: none; -webkit-appearance: none;
+  padding-right: 38px;
+  background-color: var(--surface);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%23007fba' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 12px center; background-size: 16px;
+  text-overflow: ellipsis;
+}
+:root[data-theme="dark"] :is(.field select, .chart-range select) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%2383d6ff' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+.field select:disabled { opacity: .6; cursor: default; }
+.field :is(input, select):focus-visible, select.is-open {
+  border-color: var(--accent-focus);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+select.is-open { outline: none; }
+
+.select-menu {
+  position: fixed; inset: auto; z-index: 1000; margin: 0; box-sizing: border-box;
+  width: max-content; padding: 5px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
+  color: var(--ink); background: var(--surface);
+  border: 1px solid var(--glass-edge); border-radius: 13px;
+  box-shadow: inset 0 1px 0 var(--glass-rim), 0 2px 6px #17394c14, 0 22px 44px -18px #17394c5c;
+  font: 500 var(--type-body)/1.4 var(--font-ui);
+  scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent;
+  opacity: 1; transform: none;
+  transition: opacity var(--fast) ease, transform var(--enter) var(--ease-ui), overlay var(--fast) allow-discrete, display var(--fast) allow-discrete;
+}
+:root[data-theme="dark"] .select-menu { box-shadow: inset 0 1px 0 var(--glass-rim), 0 3px 8px #0205103b, 0 22px 44px -16px #000a; }
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root:not([data-transparency="reduced"]) .select-menu {
+    background: var(--glass-dense);
+    -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
+  }
+}
+.select-menu:popover-open { display: block; }
+@starting-style {
+  .select-menu:popover-open { opacity: 0; transform: translateY(-4px) scale(.985); }
+  .select-menu:popover-open[data-side="top"] { transform: translateY(4px) scale(.985); }
+}
+.select-menu::backdrop { display: none; }
+.select-menu-option {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  min-height: 36px; padding: 7px 10px 7px 12px; border-radius: 9px;
+  cursor: pointer; user-select: none; -webkit-user-select: none;
+  transition: background-color var(--fast) ease, color var(--fast) ease;
+}
+.select-menu-option > span { min-width: 0; overflow-wrap: anywhere; }
+.select-menu-option.is-active { background: var(--surface-hover); }
+.select-menu-option[aria-selected="true"] { color: var(--accent-dark); font-weight: 640; background: var(--accent-soft); }
+.select-menu-option[aria-selected="true"].is-active { box-shadow: inset 0 0 0 1px var(--accent-line); }
+.select-menu-option[aria-disabled="true"] { opacity: .45; cursor: default; }
+.select-menu-option[hidden] { display: none; }
+.select-menu-check {
+  flex: none; width: 16px; height: 16px; visibility: hidden;
+  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.select-menu-option[aria-selected="true"] .select-menu-check { visibility: visible; }
+.select-menu-group { padding: 9px 12px 4px; color: var(--muted); font-size: var(--type-caption); font-weight: 640; letter-spacing: .02em; }
+.select-menu-group:not(:first-child) { margin-top: 4px; border-top: 1px solid var(--rule); }
+@media (pointer: coarse) { .select-menu-option { min-height: 44px; } }
+@media (forced-colors: active) {
+  .select-menu { border-color: CanvasText; background: Canvas; }
+  .select-menu-option.is-active { outline: 1px solid Highlight; }
+  .select-menu-option[aria-selected="true"] { background: Highlight; color: HighlightText; }
+}
+

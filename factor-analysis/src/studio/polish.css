@@ -1,0 +1,57 @@
+/* Final visual polish for the studio. Loaded after studio.css and glass.css; changes only presentation. */
+
+/* Large figures: proportional digits keep the minus sign tight ("-2,05", not "- 2,05"). */
+:is(.hero-value, .figure-value, .holdings-metrics dd, .portfolio-plan strong, .quality-grid strong) .motion-number,
+.hero-value, .figure-value, .holdings-metrics dd, .portfolio-plan strong, .quality-grid strong,
+.report-hero .relative-change, main .motion-number {
+  font-variant-numeric: proportional-nums lining-nums;
+}
+.hero-value, .figure-value, .period-figures dd, .scenario-values dd, .holdings-metrics dd { letter-spacing: -.022em; }
+
+/* Native checkboxes, radios and progress in the studio accent. */
+input:is([type="checkbox"], [type="radio"]) { accent-color: var(--accent-solid); cursor: pointer; }
+:root[data-theme="dark"] input:is([type="checkbox"], [type="radio"]) { accent-color: var(--accent); }
+
+/* Date fields: calendar icon in the same colour and weight as the drop-down chevrons. */
+.field input[type="date"] { position: relative; }
+.field input[type="date"]::-webkit-calendar-picker-indicator {
+  width: 16px; height: 16px; padding: 2px; margin-inline-start: 6px; border-radius: 5px; cursor: pointer;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%23007fba' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2.5' y='3.5' width='11' height='10' rx='2'/%3E%3Cpath d='M2.5 6.5h11M5.5 2v3M10.5 2v3'/%3E%3C/svg%3E") center / 16px no-repeat;
+}
+:root[data-theme="dark"] .field input[type="date"]::-webkit-calendar-picker-indicator {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%2383d6ff' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2.5' y='3.5' width='11' height='10' rx='2'/%3E%3Cpath d='M2.5 6.5h11M5.5 2v3M10.5 2v3'/%3E%3C/svg%3E");
+}
+.field input[type="date"]::-webkit-calendar-picker-indicator:hover { background-color: var(--accent-soft); }
+
+/* Number fields without browser spin arrows; arrow keys still change the value. */
+.field input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+.field input[type="number"]::-webkit-inner-spin-button,
+.field input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+
+/* Text in drop-downs sits on the same line as text in neighbouring inputs. */
+.deal-search .field select { padding-block: 7px; line-height: 24px; }
+
+/* Buttons: soft depth on hover and a calm, readable disabled state. */
+.button.primary:not(:disabled) { background-image: linear-gradient(180deg, #ffffff1f, #ffffff00); }
+.button:hover:not(:disabled) { box-shadow: 0 1px 2px #14385312, 0 6px 14px -10px #1438534d; }
+.button.primary:hover:not(:disabled) { box-shadow: 0 2px 4px #14385322, 0 10px 20px -12px #115c8999; }
+:root[data-theme="dark"] .button:hover:not(:disabled) { box-shadow: 0 1px 2px #0205103b, 0 8px 18px -10px #000a; }
+.button:disabled, .button.primary:disabled {
+  opacity: 1; color: var(--muted); background: var(--surface-subtle); background-image: none;
+  border-color: var(--rule); box-shadow: none;
+}
+.icon-button:hover:not(:disabled) { border-color: var(--accent-line); }
+
+/* Separators in report subtitles centred on the text, not on the baseline. */
+.report-scope li + li { align-items: center; }
+.report-scope li + li::before { width: 4px; height: 4px; background: var(--muted); opacity: .7; }
+
+/* Tables: lighter zebra rows, clearer hover. */
+.datagrid tbody tr:nth-child(even) > * { background: color-mix(in srgb, var(--surface-subtle) 55%, var(--surface)); }
+.datagrid tbody tr:is(:hover, :focus-within) > * { background: var(--surface-hover); }
+.datagrid tbody tr:is(.is-selected, .is-linked, [data-inspected-deal]) > * { background: var(--accent-soft); }
+.datagrid thead th { letter-spacing: .01em; }
+
+/* Page-level details: themed scrollbars and text selection. */
+html { scrollbar-color: var(--scroll-thumb) transparent; }
+::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); }
