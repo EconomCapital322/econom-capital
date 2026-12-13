@@ -51,12 +51,36 @@ SIGNALS = {"dateColumn": "date", "idColumn": "deal_id", "target": "npv"}
 LOCK = threading.Lock()
 WORKSPACE_WRITE = threading.Lock()
 JOBS = {}
+EXPLANATIONS = {}
+
 LOG = logging.getLogger("spectrum")
 ARCHIVE_BODY = (MAX_ARCHIVE * 4 // 3) + 8192
 REPORT_EXPORTS = r"analysis\.json|analysis\.html|factors\.csv|interactions\.csv|quality\.csv|cash-details\.csv|deal-attribution\.csv"
 DEAL_FIELDS = ('id', 'side', 'group', 'start', 'end', 'change', 'cash', 'discount', 'composition', 'joint', 'reconciliation')
 INTEGRATED = {"integrated", "historical"}
 
+
+@contextmanager
+def explanation_progress(identifier):
+    if identifier is None:
+        yield None
+        return
+    if not isinstance(identifier, str) or not re.fullmatch(ID, identifier):
+        raise ValueError('Некорректный идентификатор запроса.')
+    with LOCK:
+        if identifier in EXPLANATIONS or len(EXPLANATIONS) >= 32:
+            raise ValueError('Не удалось зарегистрировать состояние исследования.')
+        EXPLANATIONS[identifier] = None
+
+    def publish_stage(stage):
+        with LOCK:
+            EXPLANATIONS[identifier] = stage
+
+    try:
+        yield publish_stage
+    finally:
+        with LOCK:
+            EXPLANATIONS.pop(identifier, None)
 
 class StaleReport(ValueError):
     pass
@@ -685,6 +709,10 @@ class Handler(BaseHTTPRequestHandler):
                 folder = run_folder(match[1]) / 'reports'
                 saved = folder / (match[2] + '.summary.json')
                 return self.reply(json.loads(saved.read_bytes()) if saved.is_file() else None)
+            if (match := re.fullmatch(r"/api/explain-progress/(" + ID + ")", path)):
+                with LOCK:
+                    stage = EXPLANATIONS.get(match[1])
+                return self.reply({'stage': stage})
             if (match := re.fullmatch(r"/api/job/(" + ID + ")", path)):
                 with LOCK:
                     job = JOBS.get(match[1], {}).copy()
@@ -788,15 +816,17 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError(f'Вопрос должен содержать до {QUESTION_LIMIT} символов.')
                 context = assistant_context(workspace, folder, request, page)
                 summary = request.get('summary') is True
-                rendered = explain(workspace, question, allow_external=request.get('allowExternal') is True,
-                                   focus_factor=request.get('focusFactor'), page=page, context=context,
-                                   dialog_id=request.get('dialogId'), summary=summary,
-                                   ai_mode=request.get('aiMode', 'fast'), regenerate=request.get('regenerate') is True,
-                                   cross_section=assistant_section_reader(workspace, folder, request, page, context)
-                                   if request.get('allowExternal') is True and not summary else None)
+                with explanation_progress(request.get('progressId')) as progress:
+                    rendered = explain(
+                        workspace, question, allow_external=request.get('allowExternal') is True,
+                        focus_factor=request.get('focusFactor'), page=page, context=context,
+                        dialog_id=request.get('dialogId'), summary=summary, ai_mode=request.get('aiMode', 'fast'),
+                        regenerate=request.get('regenerate') is True, progress=progress,
+                        cross_section=assistant_section_reader(workspace, folder, request, page, context)
+                        if request.get('allowExternal') is True else None)
                 latest = load(folder) if folder else workspace
                 assistant_revision(latest, request, current())
-                if summary and rendered['analysisId'] and rendered['facts']:
+                if summary and rendered['analysisId'] and rendered['facts'] and not rendered.get('partial'):
                     atomic_write(folder / 'reports' / (rendered['analysisId'] + '.summary.json'), json_bytes(rendered))
                 return self.reply(rendered)
             return self.reply({"error": "Страница не найдена."}, 404)

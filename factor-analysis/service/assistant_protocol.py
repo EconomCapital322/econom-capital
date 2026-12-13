@@ -100,7 +100,11 @@ def operation(request, facts, *, allow_arithmetic=True):
             operands[1] = -operands[1]
         elif name == 'without':
             operands = [operands[-1], *(-value for value in operands[:-1])]
-        result = sum(operands, Decimal(0)) if all(isinstance(value, Decimal) for value in operands) else fsum(operands)
+        if any(isinstance(value, Decimal) for value in operands):
+            result = sum((value if isinstance(value, Decimal) else Decimal(str(value)) for value in operands),
+                         Decimal(0))
+        else:
+            result = fsum(operands)
     first = values[0]
     suffix = (' Это арифметика существующего разложения. Сделки, потоки и условия при этом не пересчитывались.'
               if name == 'without' else '')

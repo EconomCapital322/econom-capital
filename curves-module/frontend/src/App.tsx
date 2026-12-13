@@ -20,6 +20,7 @@ export interface CurveLocation {
   reportDate: string
   runId?: string
   workspaceId?: string
+  scenario?: string
 }
 
 export type CurveExplainSelection = Required<Pick<CurveLocation, 'reportDate' | 'runId'>> &
@@ -115,7 +116,7 @@ function App({ embedding }: { embedding?: CurveEmbedding } = {}): ReactElement {
   }
 
   if (embedding && archived) return <SavedCurvePanel active={active} workspaceId={archived} reportDate={reportDate}
-    runId={embedding.location.runId} onExplain={embedding.onExplain} onContext={embedding.onContext}
+    runId={embedding.location.runId} scenario={embedding.location.scenario} onExplain={embedding.onExplain} onContext={embedding.onContext}
     onBack={() => embedding.onLocation({ reportDate })} />
 
   const Page = embedding ? 'section' : 'main'
@@ -170,6 +171,7 @@ function App({ embedding }: { embedding?: CurveEmbedding } = {}): ReactElement {
             calculation={displayedCalculation ?? previous?.result ?? null}
             compact={!!embedding}
             runId={explainRunId}
+            sourceScenario={embedding?.location.scenario}
             onExplain={explain && explainRunId ? scenario => explain({ reportDate, runId: explainRunId, scenario }) : undefined}
             onContext={embedding?.onContext ? scenario => {
               if (active) embedding.onContext?.(scenario && explainRunId ? { reportDate, runId: explainRunId, scenario } : null)

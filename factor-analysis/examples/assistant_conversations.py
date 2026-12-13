@@ -28,17 +28,7 @@ def settings():
     return parser.parse_args()
 
 
-def run(args):
-    os.environ['SPECTRUM_LLM_ENABLED'] = '1' if args.live else '0'
-    server.DATA = args.runs_dir or args.data_dir / 'runs'
-    if args.live:
-        server.load_env(args.env_dir)
-        selected = provider()
-        if selected.name != 'deepseek' or selected.status != 'available':
-            raise ValueError('Для живой проверки нужен настроенный DeepSeek.')
-    valuation = server.current()
-    if not valuation or valuation.get('source') != 'integrated' or valuation.get('portfolioSource') != 'synthetic':
-        raise ValueError('Укажите чистый автономный демонстрационный набор с синтетическими сделками.')
+def conversation_cases(valuation):
     period = valuation['periods'][-1]
     folder = server.run_folder(valuation['id'])
     contracts = read_rows(folder / period['date'] / 'calculator_input.csv', ';')
@@ -50,7 +40,7 @@ def run(args):
     curve_request = {'curveWorkspaceId': valuation['id'], 'curveRef': {
         'reportDate': period['date'], 'runId': period['runId']}, 'scenario': 'parallel_up'}
     curve_context = server.assistant_context(valuation, folder, curve_request, 'curves')
-    cases = [
+    return [
         ('valuation', valuation, 'Почему изменился NPV?', 'analysis', {}),
         ('valuation', valuation, 'Какой фактор оказался главным?', 'analysis', {}),
         ('valuation', valuation, 'Почему его вклад отрицательный?', 'analysis', {}),
@@ -104,7 +94,21 @@ def run(args):
         ('screening', valuation, 'Напиши на fake.contact@example.invalid, почему изменилась оценка.', 'analysis', {}),
         ('long-question', valuation, ('Для рабочего обсуждения объясни, как связаны оценка и состав портфеля. '
          'Речь о паре отчётных дат из открытого расчёта. ' * 31) + '\nНачни с вопроса: что происходило с действующими договорами, пока состав менялся?', 'analysis', {}),
-    ]
+    ], curve_request
+
+
+def run(args):
+    os.environ['SPECTRUM_LLM_ENABLED'] = '1' if args.live else '0'
+    server.DATA = args.runs_dir or args.data_dir / 'runs'
+    if args.live:
+        server.load_env(args.env_dir)
+        selected = provider()
+        if selected.name != 'deepseek' or selected.status != 'available':
+            raise ValueError('Для живой проверки нужен настроенный DeepSeek.')
+    valuation = server.current()
+    if not valuation or valuation.get('source') != 'integrated' or valuation.get('portfolioSource') != 'synthetic':
+        raise ValueError('Укажите чистый автономный демонстрационный набор с синтетическими сделками.')
+    cases, curve_request = conversation_cases(valuation)
     if args.case is not None and not 1 <= args.case <= len(cases):
         raise ValueError('Нет вопроса с таким номером.')
     threads = {}

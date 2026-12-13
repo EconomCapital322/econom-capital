@@ -1002,6 +1002,8 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     await input.press('Control+Enter');
     const original = (await sent).postDataJSON();
     assert.equal(original.question, followup);
+    assert.equal(original.aiMode, 'auto');
+    assert.match(original.progressId, /^[a-f0-9]{32}$/);
     await exchange.last().getByText(/Сделки, потоки и кривые не пересчитывались/).waitFor();
     assert.deepEqual(await exchange.locator('.user-question p').allTextContents(), ['Какие факторы главные?', followup]);
     await page.evaluate(() => {
