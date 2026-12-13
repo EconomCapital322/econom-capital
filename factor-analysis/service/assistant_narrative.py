@@ -221,8 +221,8 @@ def presentation(report, facts, main, order, nodes, preferred=(), *, checked=())
     sources = []
     for row in source_rows + order.get('limits', []):
         for ref in row['sources']:
-            route = (ref['source'], ref['detail'])
-            if not any((old['source'], old['detail']) == route for old in sources):
+            route = (ref['source'], ref['detail'], ref.get('date'))
+            if not any((old['source'], old['detail'], old.get('date')) == route for old in sources):
                 sources.append(ref)
     if checked:
         paragraphs = [row['text'] for row in checked]
@@ -235,7 +235,7 @@ def presentation(report, facts, main, order, nodes, preferred=(), *, checked=())
                     if ref not in refs:
                         refs.append(ref)
             paragraph_sources.append(refs)
-        details = []
+        details = [row['text'] for row in order['answer'] if row['id'].startswith('derived.')]
     return {'paragraphs': paragraphs, 'breakdown': rows, 'totals': totals,
             'evidence': list(dict.fromkeys(details))[:4], 'limits': list(dict.fromkeys(limits)), 'sources': sources,
             **({'paragraphSources': paragraph_sources, 'composition': 'tool_investigation'} if checked else

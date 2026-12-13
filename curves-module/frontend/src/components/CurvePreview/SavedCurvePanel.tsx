@@ -9,12 +9,13 @@ interface SavedCurveProps {
   workspaceId: string
   reportDate: string
   runId?: string
+  scenario?: string
   onExplain?: (selection: CurveExplainSelection) => void
   onContext?: (selection: CurveExplainSelection | null) => void
   onBack: () => void
 }
 
-export function SavedCurvePanel({ active, workspaceId, reportDate, runId, onBack, onExplain, onContext }: SavedCurveProps) {
+export function SavedCurvePanel({ active, workspaceId, reportDate, runId, scenario: sourceScenario, onBack, onExplain, onContext }: SavedCurveProps) {
   const address = `/api/export/${encodeURIComponent(workspaceId)}/${encodeURIComponent(reportDate)}/standard-result.json`
   const query = useQuery({
     queryKey: ['valuation-curve', workspaceId, reportDate, runId],
@@ -37,7 +38,7 @@ export function SavedCurvePanel({ active, workspaceId, reportDate, runId, onBack
         </div>
         <Button className="curve-archive-back" variant="outline" onClick={onBack}>К кривым за эту дату</Button>
       </header>
-      <CurvePreviewPanel compact calculation={result ?? null} runId={result?.runId}
+      <CurvePreviewPanel sourceScenario={sourceScenario} compact calculation={result ?? null} runId={result?.runId}
         preview={result ? { reportDate, source, sourceTime: '', points: result.baseCurve } : null}
         onExplain={result && onExplain ? scenario => onExplain({ reportDate, runId: result.runId, workspaceId, scenario }) : undefined}
         onContext={onContext ? scenario => {

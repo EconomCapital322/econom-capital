@@ -3,10 +3,11 @@ import os
 import unittest
 from unittest.mock import patch
 
+from service.assistant_agent import DraftError, Reader, candidate
 from service.assistant_context import evidence
-from service.explanations import DIALOGS, StaleDialog, explain
+from service.explanations import DIALOGS, StaleDialog, analysis_sources, explain
 from service.llm import DeepSeekProvider
-from test_llm import SETTINGS, workspace
+from test_llm import SETTINGS, model_workspace, workspace
 
 
 NATIVE = {**SETTINGS, 'SPECTRUM_AI_LEGACY': '0'}
@@ -80,7 +81,7 @@ class AssistantAgentTest(unittest.TestCase):
 
     def test_accepts_equal_literal_and_rejects_a_unit_change(self):
         wrong = draft('К концу периода вышли на 135,00 %.', 'metric.end')
-        literal = draft('На 28.02.2026 значение дошло до 135,00 ₽.', 'metric.end')
+        literal = draft('На 28.02.2026 значение дошло до 135,00 ₽.', 'metric.end', 'metric.end')
         with patch.object(DeepSeekProvider, 'turn', side_effect=[
                 section('a', 'factors'), wrong, literal, verified()]):
             result = explain(workspace(), 'Каков итог?', allow_external=True)
@@ -90,9 +91,10 @@ class AssistantAgentTest(unittest.TestCase):
     def test_semantic_review_falls_back_when_supplied_sign_is_wrong(self):
         lie = draft('Учитывая движение, оценку потянуло вниз.', 'metric.change')
         with patch.object(DeepSeekProvider, 'turn', side_effect=[
-                section('a', 'factors'), lie, verified(False), lie, verified(False)]):
+                section('a', 'factors'), lie, verified(False), lie, verified(False), lie, verified(False)]):
             result = explain(workspace(), 'Почему NPV изменился?', allow_external=True)
         self.assertEqual(result['status'], 'unsupported_claim')
+        self.assertEqual(result['toolTrace'], ['factors'])
         self.assertEqual(result['mode'], 'facts')
         self.assertTrue(result['presentation']['breakdown'])
         self.assertNotIn('оценку потянуло вниз', json.dumps(result, ensure_ascii=False))
@@ -128,6 +130,49 @@ class AssistantAgentTest(unittest.TestCase):
         self.assertEqual(len(transcripts[0]), 2)
         with self.assertRaises(StaleDialog):
             explain(workspace('c' * 32), 'Повтори ответ.', dialog_id=following['dialogId'], allow_external=True)
+
+    def test_currency_and_scale_apply_to_the_rendered_value(self):
+        reader = Reader(analysis_sources(workspace()), lambda _: {})
+        reader.execute('read_section', {'section': 'factors'})
+        for text in ('135 €', '135 миллионов ₽', '{{metric.end}} миллионов', '135 USD'):
+            with self.subTest(text=text), self.assertRaisesRegex(DraftError, 'отсутствуют числовые'):
+                candidate(draft(text, 'metric.end'), reader)
+        row = candidate(draft('Итог — 0,135 тыс. рублей.', 'metric.end'), reader)
+        self.assertEqual(row[0]['text'], 'Итог — 0,135 тыс. рублей.')
+
+    def test_without_preserves_exact_operand_when_ml_factor_is_float(self):
+        evidence_rows = {
+            'metric.change': evidence('Изменение', '', '#waterfall', value=1e16, unit='₽', group='change',
+                                      meta={'decimal': '10000000000000000.01'}),
+            'factor.balance': evidence('Остаток', '', '#waterfall', value=1e16, unit='₽', group='contribution'),
+        }
+        reader = Reader(evidence_rows, lambda _: {})
+        reader.execute('read_section', {'section': 'factors'})
+        result = reader.execute('calculate', {'operation': 'without', 'fact_ids': ['factor.balance']})
+        self.assertIn('0,01 ₽', result['facts'][0]['text'])
+        self.assertEqual(result['facts'][0]['operands'], ['factor.balance', 'metric.change'])
+
+    def test_without_and_without_group_have_distinct_operands(self):
+        reader = Reader(analysis_sources(workspace()), lambda _: {})
+        reader.execute('read_section', {'section': 'factors'})
+        operands = ['composition.added', 'composition.removed']
+        with self.assertRaises(ValueError):
+            reader.execute('calculate', {'operation': 'without', 'fact_ids': operands})
+        result = reader.execute('calculate', {'operation': 'without_group', 'fact_ids': operands})
+        self.assertEqual(result['facts'][0]['operands'], [*operands, 'metric.change'])
+
+    def test_ml_facet_returns_calculated_pdp_ice_and_suppression_reason(self):
+        work = model_workspace()
+        plots = {'pdp': [{'x': 100, 'value': 1000}, {'x': 300, 'value': 1200}],
+                 'ice': [[{'x': 100, 'value': 0}, {'x': 300, 'value': 100}]], 'predictionRows': 30}
+        work['report']['effects'][0]['plots'] = plots
+        sources = Reader(analysis_sources(work), lambda _: {}).execute(
+            'read_section', {'section': 'ml', 'facet': 'effects'})
+        text = ' '.join(fact['text'] for fact in sources['facts'])
+        self.assertIn('PDP использует 30 наблюдений', text)
+        self.assertIn('центрированного ICE: 1', text)
+        work['report']['effects'][0]['plots'] = {'pdp': [], 'ice': [], 'reason': 'Нужны наблюдения.'}
+        self.assertIn('PDP и ICE недоступны', analysis_sources(work)['effect.plots.principal']['text'])
 
     def test_long_question_access_and_unsafe_tool_arguments(self):
         final = draft('К концу периода вышли на {{metric.end}}.', 'metric.end')

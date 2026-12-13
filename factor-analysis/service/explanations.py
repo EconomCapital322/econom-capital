@@ -273,8 +273,8 @@ LOCAL_SYSTEM = ('Select relevant fact IDs from the catalog and include every req
 DIALOGS = OrderedDict()
 DIALOG_LOCK = Lock()
 QUESTION_LIMIT = 4000
-HISTORY_TURNS = 6
-HISTORY_BYTES = 28_000
+HISTORY_TURNS = 12
+HISTORY_BYTES = 52_000
 
 
 @dataclass(frozen=True)
@@ -732,6 +732,7 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
     discarded = 0
     narrative = ()
     investigated = None
+    reader = None
     applied, status = False, selected.status
     private = context.get('private', False)
     access, allowed = (('forbidden', frozenset()) if private
@@ -835,5 +836,6 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
             'empty': empty, 'kind': kind, 'page': page, 'workspaceId': workspace.get('id'),
             'dialogId': None if summary else continue_dialog(scope_id, history, mentioned, anchor,
                 screened if share_history else '', previous_text),
-            'aiMode': ai_mode, 'toolTrace': list(investigated.tools) if investigated is not None else [],
+            'aiMode': ai_mode, 'toolTrace': list(reader.trace) if reader is not None else [],
+            'toolRounds': reader.rounds if reader is not None else 0,
             'access': access, 'discardedClaims': discarded}

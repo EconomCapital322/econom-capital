@@ -952,7 +952,10 @@ export function explanation(answer) {
     authorization: 'Провайдер отклонил авторизацию.', payment: 'Провайдер отклонил запрос из-за состояния счёта.',
     limited: 'Провайдер ограничил частоту запросов.', timeout: 'Провайдер не ответил вовремя.',
     model_unavailable: 'Выбранная модель недоступна.', invalid_response: 'Не удалось проверить ответ модели.',
-    unsupported_claim: 'Не удалось подтвердить вывод модели.', tool_limit: 'Исследование достигло лимита шагов.',
+    unsupported_claim: 'Не удалось подтвердить вывод модели.',
+    numeric_unverified: 'Числовое утверждение модели не подтверждено.', invalid_json: 'Ответ модели имеет неверный формат.',
+    invalid_citations: 'Модель указала неподтверждённые источники.', review_response: 'Проверка ответа не завершилась.',
+ tool_limit: 'Исследование достигло лимита шагов.',
     tool_required: 'Модель не открыла источники.', request_rejected: 'Провайдер отклонил запрос.',
     response_limit: 'Ответ модели превысил лимит.', context_limit: 'Контекст превышает лимит.',
     unavailable: 'AI временно недоступен.', busy: 'AI обрабатывает другой запрос.' };
@@ -984,7 +987,7 @@ function assistantAnswerBody(answer) {
   const source = (ref, name = ref.title) => `<button type="button" class="ghost source" data-action="fact-source"
     aria-label="Открыть источник · ${esc(ref.title)}" data-key="${esc(ref.source)}" data-detail="${esc(ref.detail ?? '')}" data-date="${esc(ref.date ?? '')}">
     ${icon('source')}${esc(name)}</button>`;
-  const sources = [...new Map(model.sources.map(ref => [JSON.stringify([ref.source, ref.detail]), ref])).values()];
+  const sources = [...new Map(model.sources.map(ref => [JSON.stringify([ref.source, ref.detail, ref.date]), ref])).values()];
   const rows = model.breakdown.map(row => `<tr><th scope="row">${row.source ? source(row.source, row.label) : esc(row.label)}</th><td class="numeral ${row.sign > 0 ? 'positive' : row.sign < 0 ? 'negative' : ''}">${esc(row.value)}</td></tr>`).join('');
   const totals = model.totals.map(({ label, value }) =>
     `<div><dt>${esc(label)}</dt><dd class="numeral">${esc(value)}</dd></div>`).join('');

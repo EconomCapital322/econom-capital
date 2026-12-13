@@ -88,12 +88,13 @@ export interface CurvePreviewPanelProps {
   rawPreview?: CurvePreview | null
   compact?: boolean
   runId?: string
+  sourceScenario?: string
   onExplain?: (scenario: string) => void
   onContext?: (scenario: string | null) => void
 }
 
 export function CurvePreviewPanel({ preview, calculation, error, message, pending = false, graphRevision = 0, rawPreview = null,
-  compact = false, runId, onExplain, onContext }: CurvePreviewPanelProps): ReactElement {
+  compact = false, runId, sourceScenario, onExplain, onContext }: CurvePreviewPanelProps): ReactElement {
   const [viewState, setViewState] = useState<{ view: 'graph' | 'table'; revision: number }>({ view: 'graph', revision: graphRevision })
   const view = viewState.revision === graphRevision ? viewState.view : 'graph'
   const setView = (view: 'graph' | 'table') => setViewState({ view, revision: graphRevision })
@@ -101,7 +102,15 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
   const scope = `${preview?.reportDate}:${graphRevision}`
   const sourceOnly = !!rawPreview && rawPreview === preview && !calculation
   const showSource = !!rawPreview && rawPreview.reportDate === preview?.reportDate && (sourceOnly || sourceScope === scope)
-  const [selectedCurves, setSelectedCurves] = useState<string[]>(['base'])
+  const [curveSelection, setCurveSelection] = useState<{ source?: string; curves: string[] }>()
+  const citedCurve = sourceScenario?.replace(/^short_rate_/, 'short-').replaceAll('_', '-')
+  const selectedCurves = curveSelection?.source === sourceScenario && curveSelection
+    ? curveSelection.curves : citedCurve && citedCurve !== 'base' ? ['base', citedCurve] : ['base']
+  const setSelectedCurves = (update: (curves: string[]) => string[]) =>
+    setCurveSelection(current => ({
+      source: sourceScenario,
+      curves: update(current?.source === sourceScenario && current ? current.curves : selectedCurves),
+    }))
   const [hoveredPoint, setHoveredPoint] = useState<number | null>(null)
   const [focusedPoint, setFocusedPoint] = useState<number | null>(null)
   const [pin, setPin] = useState<{ scope: string; label: string } | null>(null)

@@ -221,10 +221,17 @@ def add_model_evidence(facts, report, legacy, labels, unit):
         checks = [f'{metric} {amount(row["mae"], unit)}'] if number(row['mae']) else ['Ошибка по строкам недоступна']
         for key in ('rmse', 'r2', 'bias', 'aggregateError'):
             if number(row.get(key)):
-                units = '' if key == 'r2' else delta_unit if key == 'aggregateError' else unit
-                checks.append(f'{key} {amount(row[key], units)}')
+                if key == 'r2':
+                    checks.append(f'R² {row[key]:.6f}'.replace('.', ','))
+                else:
+                    checks.append(f'{key} {amount(row[key], delta_unit if key == "aggregateError" else unit)}')
         if number(baseline):
             checks.append(f'{metric} медианного ориентира {amount(baseline, unit)}')
+            if baseline > 0 and number(row['mae']):
+                improvement = 100 * (baseline - row['mae']) / baseline
+                ratio = f'{amount(abs(improvement), "%")}'
+                direction = 'снижение' if improvement >= 0 else 'рост'
+                checks.append(f'{direction} MAE к медианному ориентиру на этой дате: {ratio}')
         status = {True: 'ориентир пройден', False: 'ориентир не пройден'}.get(row.get('beatsMedian'))
         if row.get('controlSupported') is False:
             checks.append('мало эффективных наблюдений' if weighted else 'мало наблюдений')
@@ -243,6 +250,8 @@ def add_model_evidence(facts, report, legacy, labels, unit):
             f'Повторных обучений: {stats["refits"]}. Корреляция рангов вкладов по модулю: {ranks}. '
             'Проверяются ранги, знаки и отклонение величины ведущих вкладов.',
             '#quality', meta={key: stats[key] for key in ('refits', 'rankCorrelations') if key in stats})
+        facts['model.stability']['text'] += (' Повторные обучения используют разные подвыборки. '
+                                            'Порядок их корреляций не описывает динамику во времени.')
         if sensitivity := stats.get('parameterSensitivity'):
             facts['model.sensitivity'] = evidence('Чувствительность к параметрам',
                 f'На исторических датах значение {loss} другой настройки составило {amount(sensitivity["selectionMae"], unit)}. '
@@ -271,6 +280,14 @@ def add_model_evidence(facts, report, legacy, labels, unit):
             + added + ' Это глобальная важность. Вклад в изменение по общим наблюдениям приведён в разложении.',
             '#importance', detail=name, value=absolute, unit=unit, group='importance',
             meta={'permutation': permutation, 'low': item.get('low'), 'high': item.get('high')})
+    facts['model.diagnostics'] = evidence('Как читать графики модели',
+        'SHAP распределяет прогноз модели по признакам. Средний модуль показывает важность на наборе наблюдений. '
+        'ALE усредняет локальные изменения предсказаний в наблюдаемых интервалах признака. '
+        'PDP усредняет прогнозы при подстановке значения признака. '
+        'Центрированный ICE показывает изменение индивидуального прогноза относительно первой точки сетки. '
+        'PDP и ICE подавляются при сильной зависимости признаков или недостаточной опоре данных, если это указано '
+        'для графика конкретного признака. Эти расчёты описывают модель и сами по себе не доказывают причинность.',
+        '#analysis-methodology')
     for i, item in enumerate(report.get('effects', [])):
         name = item['key']
         kind = item.get('kind')
@@ -289,7 +306,9 @@ def add_model_evidence(facts, report, legacy, labels, unit):
             parts.append(f'Разность оценок ALE между крайними показанными точками: {amount(diff, unit)}.')
             meta['endMinusStart'] = diff
             if shape in ('u', 'inverted_u') and item.get('turningRange'):
-                parts.append('Поворотный диапазон соответствует ' + ('минимуму.' if shape == 'u' else 'максимуму.'))
+                lower, upper = item['turningRange']
+                parts.append(f'Поворотный диапазон от {amount(lower)} до {amount(upper)} соответствует '
+                             + ('минимуму.' if shape == 'u' else 'максимуму.'))
         if number(item.get('stability')):
             parts.append(f'Доля воспроизведения формы на подвыборках: {amount(100 * item["stability"], "%")}.')
         if meta['refits'] and any(refit != item.get('shape') for refit in meta['refits']):
@@ -300,6 +319,19 @@ def add_model_evidence(facts, report, legacy, labels, unit):
         facts['effect.' + stable_key(name)] = evidence(title(name), ' '.join(parts), '#effects',
             detail=name, meta=meta, meaning=MEANINGS.get(name, 'Зависимость прогноза от уровня признака.'),
             legacy=f'effect_{i}')
+        if kind == 'numeric' and isinstance(plots := item.get('plots'), dict):
+            pdp, ice = plots.get('pdp') or [], plots.get('ice') or []
+            if pdp and ice:
+                summary = (f'Для «{title(name)}» доступны PDP и центрированный ICE. '
+                           f'PDP использует {plots["predictionRows"]} наблюдений и {len(pdp)} узлов '
+                           f'от {amount(pdp[0]["x"])} до {amount(pdp[-1]["x"])}. '
+                           f'Средний прогноз в крайних узлах: {amount(pdp[0]["value"], unit)} '
+                           f'и {amount(pdp[-1]["value"], unit)}. '
+                           f'Показано линий центрированного ICE: {len(ice)}.')
+            else:
+                summary = f'Для «{title(name)}» PDP и ICE недоступны. ' + (plots.get('reason') or 'Графики отсутствуют в отчёте.')
+            facts['effect.plots.' + stable_key(name)] = evidence(
+                f'PDP и ICE · {title(name)}', summary, '#effects', detail=name)
     for i, item in enumerate(report.get('interactions', [])):
         a, b = item['a'], item['b']
         key = pair_key(a, b)
@@ -399,6 +431,7 @@ def scenario_evidence(period, selected):
         facts[f'scenario.bucket_{item["label"]}'] = evidence(f'Срок {item["label"]}',
             f'Бакет {item["label"]} даёт {amount(value, "₽")} к ΔPV сценария «{focus["name"]}».',
             '#scenario-buckets', detail=focus['code'], value=value, unit='₽', group='stress_bucket',
+            meaning='Вклад срока в переоценку при шоке. Величина вклада не измеряет объём платежей по этому сроку.',
             meta={'bucket': item['label'], 'scenario': focus['name'], 'date': period['date']})
     return facts, focus['code']
 
@@ -422,7 +455,7 @@ def curve_evidence(result, selected, archived):
         facts[f'curve.{key}'] = evidence(label,
             f'Кривая «{label}» {monotone}. Ставка {first["bucketLabel"]} — {amount(short, "%")}, '
             f'{last["bucketLabel"]} — {amount(long, "%")}. Разность длинной и короткой ставок: {amount(long - short, "п. п.")}.',
-            '#curve-context', value=long - short, unit='п. п.', group='curve_slope',
+            '#curve-context', detail=curve['curveCode'], value=long - short, unit='п. п.', group='curve_slope',
             meaning=SCENARIO_MEANINGS.get(curve['curveCode'], 'Нулевые ставки для разных сроков дисконтирования.'),
             meta={'code': curve['curveCode'], 'date': result['reportDate'], 'shape': monotone, 'short': short, 'long': long,
                   'shortBucket': first['bucketLabel'], 'longBucket': last['bucketLabel']})

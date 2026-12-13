@@ -94,8 +94,10 @@ function curveRoute() {
   const reportDate = params.get('reportDate');
   const workspaceId = params.get('workspaceId');
   const runId = params.get('runId') || undefined;
+  const rawScenario = params.get('scenario');
+  const scenario = Object.hasOwn(codes, rawScenario) ? rawScenario : undefined;
   if (/^\d{4}-\d{2}-\d{2}$/.test(reportDate)) {
-    return { reportDate, runId, workspaceId: /^[a-f0-9]{32}$/.test(workspaceId) ? workspaceId : undefined };
+    return { reportDate, runId, workspaceId: /^[a-f0-9]{32}$/.test(workspaceId) ? workspaceId : undefined, scenario };
   }
   const work = state.workspace;
   const latest = work?.periods?.at(-1);
@@ -1158,10 +1160,14 @@ function openFactSource(key, detail, date) {
     if (contextual === 'curves') {
       const work = state.workspace;
       const snapshot = work?.periods?.find(item => item.date === date);
-      if (snapshot && state.route !== 'curves') {
-        lastCurveHash = 'curves?' + new URLSearchParams({
-          reportDate: snapshot.date, runId: snapshot.runId, workspaceId: work.id,
-        });
+      const target = state.route === 'curves' ? curveRoute()
+        : snapshot && { reportDate: snapshot.date, runId: snapshot.runId, workspaceId: work.id };
+      if (target) {
+        const params = new URLSearchParams({ reportDate: target.reportDate });
+        if (target.runId) params.set('runId', target.runId);
+        if (target.workspaceId) params.set('workspaceId', target.workspaceId);
+        if (Object.hasOwn(codes, detail)) params.set('scenario', detail);
+        lastCurveHash = 'curves?' + params;
       }
       navigate('curves', () => reveal(curveScreen.shadowRoot?.querySelector('.results-panel') ?? curveScreen));
       return;
