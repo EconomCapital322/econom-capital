@@ -822,7 +822,10 @@ export function assistantStatus(state) {
   let title = 'Проверенные факты';
   let tone = 'local';
   if (answer?.mode === 'llm') {
-    title = answer.provider === 'deepseek' ? 'DeepSeek ответил' : 'Локальная модель ответила';
+    title = answer.provider === 'deepseek'
+      ? answer.aiMode === 'deep' && answer.presentation?.composition === 'tool_investigation'
+        ? 'DeepSeek · глубокий анализ' : 'DeepSeek ответил'
+      : 'Локальная модель ответила';
     tone = 'ready';
   } else if (answer?.status === 'forbidden' || !answer && health?.ai?.status === 'forbidden') {
     title = 'Внешний AI запрещён';
@@ -884,19 +887,26 @@ export function assistantPanel(state) {
         <div class="question-list" role="group" aria-label="Быстрые вопросы">${questions.map((question) =>
           `<button type="button" data-action="question" data-key="${esc(question)}">${esc(question)}${icon('arrow')}</button>`).join('')}</div>
         <details class="assistant-limits"><summary>Как формируется ответ</summary>
-          <p class="note">Ассистент опирается на готовые результаты. С разрешения DeepSeek получает только допустимые агрегаты и очищенный вопрос.
-          Для загруженных данных облачная обработка требует отдельно настроенной политики. Источники открываются из ответа.</p>
+          <p class="note">Ассистент опирается на готовые результаты. С вашего разрешения DeepSeek читает допустимые агрегаты и учитывает недавние реплики.
+          Для загруженных данных действует политика конфиденциальности. Источники открываются из ответа.</p>
         </details>
       </div>
     </div>
     <footer class="assistant-composer">
       <form class="ask-form" id="explain-form"><label class="sr-only" for="question">Вопрос по расчёту</label>
         <div class="ask-input">
-          <input type="text" id="question" name="question" maxlength="300" placeholder="Задать вопрос…" value="${esc(state.question)}">
+          <textarea id="question" name="question" maxlength="4000" rows="2" placeholder="Задать вопрос…">
+${esc(state.question)}</textarea>
           <button class="button primary icon-button" type="submit" aria-label="Объяснить" title="Отправить вопрос" ${state.pending ? 'disabled' : ''}>${icon('arrow')}</button>
         </div>
+        <div id="assistant-modes" class="assistant-modes" role="group" aria-label="Режим DeepSeek"
+          ${state.health?.ai?.provider === 'deepseek' && state.health?.llm ? '' : 'hidden'}>
+          <button type="button" data-action="assistant-mode" data-key="fast" aria-pressed="${state.aiMode !== 'deep'}">Быстрый</button>
+          <button type="button" data-action="assistant-mode" data-key="deep" aria-pressed="${state.aiMode === 'deep'}"
+            title="Ответ может занять больше времени.">Глубокий анализ</button>
+        </div>
         <label id="assistant-consent" class="check" ${state.health?.ai?.provider === 'deepseek' && state.health?.llm ? '' : 'hidden'}>
-          <input type="checkbox" name="allowExternal" ${state.allowExternal ? 'checked' : ''}> Разрешить отправку агрегатов в DeepSeek</label>
+          <input type="checkbox" name="allowExternal" ${state.allowExternal ? 'checked' : ''}> Разрешить запросы к DeepSeek</label>
       </form>
       <div class="assistant-actions">
         <button type="button" class="text-button" data-action="new-dialogue">${icon('plus')}Новый диалог</button>
@@ -911,13 +921,6 @@ function userQuestion(question) {
 
 export function assistantConversation(state) {
   const { pending } = state;
-  const latest = state.turns.at(-1);
-  const showingTurn = !pending && latest?.answer === state.answer;
-  const older = showingTurn ? state.turns.slice(0, -1) : state.turns;
-  const history = older.length ? `<details class="assistant-history"><summary>Предыдущие вопросы (${older.length})</summary>
-    ${older.map(({ question, answer }) => `<section class="assistant-turn">${userQuestion(question)}${explanation(answer)}</section>`).join('')}</details>` : '';
-  const summary = state.assistantContext?.page === 'analysis' && state.summary && (pending || state.answer !== state.summary)
-    ? `<details class="assistant-history"><summary>Сохранённое резюме</summary>${explanation(state.summary)}</details>` : '';
   const waiting = pending ? `<div class="assistant-exchange">
     ${userQuestion(pending.summary ? summaryRequest : pending.question)}
     <div class="assistant-pending">
@@ -926,11 +929,20 @@ export function assistantConversation(state) {
       <button type="button" class="text-button" data-action="cancel-explanation">Отменить ожидание</button>
     </div>
   </div>` : '';
-  const active = !pending && state.answer ? `<div class="assistant-exchange">
-    ${showingTurn ? userQuestion(latest.question) : ''}${explanation(state.answer)}
-  </div>` : '';
+  const latest = state.turns.length - 1;
+  const history = state.turns.map(({ question, answer }, index) => {
+    if (pending?.regenerate && index === latest) return waiting;
+    const actions = `<div class="assistant-turn-actions">
+      ${!answer.error ? `<button type="button" class="text-button" data-action="copy-answer" data-key="${index}">Копировать ответ</button>` : ''}
+      ${index === latest && !pending ? '<button type="button" class="text-button" data-action="regenerate-answer">Ответить заново</button>' : ''}
+    </div>`;
+    return `<section class="assistant-exchange">${userQuestion(question)}${explanation(answer)}${actions}</section>`;
+  }).join('');
+  const summary = state.assistantContext?.page === 'analysis' && state.summary
+    ? `<details class="assistant-history" ${state.answer === state.summary ? 'open' : ''}><summary>Сохранённое резюме</summary>
+      ${explanation(state.summary)}</details>` : '';
   const notice = state.assistantMessage ? `<p class="assistant-notice note">${esc(state.assistantMessage)}</p>` : '';
-  return history + summary + waiting + active + notice;
+  return summary + history + (pending?.regenerate ? '' : waiting) + notice;
 }
 
 export function explanation(answer) {
@@ -940,6 +952,8 @@ export function explanation(answer) {
     authorization: 'Провайдер отклонил авторизацию.', payment: 'Провайдер отклонил запрос из-за состояния счёта.',
     limited: 'Провайдер ограничил частоту запросов.', timeout: 'Провайдер не ответил вовремя.',
     model_unavailable: 'Выбранная модель недоступна.', invalid_response: 'Не удалось проверить ответ модели.',
+    unsupported_claim: 'Не удалось подтвердить вывод модели.', tool_limit: 'Исследование достигло лимита шагов.',
+    tool_required: 'Модель не открыла источники.', request_rejected: 'Провайдер отклонил запрос.',
     response_limit: 'Ответ модели превысил лимит.', context_limit: 'Контекст превышает лимит.',
     unavailable: 'AI временно недоступен.', busy: 'AI обрабатывает другой запрос.' };
   const mode = answer.mode === 'llm'
@@ -968,7 +982,7 @@ function assistantAnswerBody(answer) {
   const inline = (text) => esc(text).replace(/[-−+]?\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?[ \u00a0\u202f]₽/g,
     '<span class="numeral fact-amount">$&</span>');
   const source = (ref, name = ref.title) => `<button type="button" class="ghost source" data-action="fact-source"
-    aria-label="Открыть источник · ${esc(ref.title)}" data-key="${esc(ref.source)}" data-detail="${esc(ref.detail ?? '')}">
+    aria-label="Открыть источник · ${esc(ref.title)}" data-key="${esc(ref.source)}" data-detail="${esc(ref.detail ?? '')}" data-date="${esc(ref.date ?? '')}">
     ${icon('source')}${esc(name)}</button>`;
   const sources = [...new Map(model.sources.map(ref => [JSON.stringify([ref.source, ref.detail]), ref])).values()];
   const rows = model.breakdown.map(row => `<tr><th scope="row">${row.source ? source(row.source, row.label) : esc(row.label)}</th><td class="numeral ${row.sign > 0 ? 'positive' : row.sign < 0 ? 'negative' : ''}">${esc(row.value)}</td></tr>`).join('');

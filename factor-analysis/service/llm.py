@@ -78,6 +78,35 @@ class DeepSeekProvider(LLMProvider):
             raise ProviderError('unconfigured')
         return chat(deepseek_endpoint(), self.model, messages, auth=key, deadline=deadline)
 
+    def mode_model(self, deep):
+        return (os.environ.get('DEEPSEEK_REASONING_MODEL') or 'deepseek-flash') if deep else self.model
+
+    def turn(self, messages, *, deadline, tools=None, deep=False):
+        key = os.environ.get('DEEPSEEK_API_KEY', '').strip()
+        if not key:
+            raise ProviderError('unconfigured')
+        data = {'model': self.mode_model(deep), 'messages': messages, 'max_tokens': 8192 if deep else 3600, 'stream': False,
+                'thinking': {'type': 'enabled' if deep else 'disabled'},
+                'response_format': {'type': 'json_object'}}
+        if deep:
+            data['reasoning_effort'] = 'high'
+        else:
+            data['temperature'] = 0
+        if tools:
+            data.update(tools=tools, tool_choice='auto')
+        choice = completion(deepseek_endpoint(), data, key, deadline, request_limit=155_000,
+                            response_limit=120_000, call_timeout=55 if deep else 30)
+        try:
+            message = choice['message']
+            finish = choice.get('finish_reason')
+            if not isinstance(message, dict) or finish not in ('stop', 'tool_calls'):
+                raise ProviderError('invalid_response')
+            if bool(message.get('tool_calls')) != (finish == 'tool_calls'):
+                raise ProviderError('invalid_response')
+            return message
+        except (KeyError, TypeError, AttributeError):
+            raise ProviderError('invalid_response') from None
+
 
 class DisabledProvider(LLMProvider):
     pass
@@ -106,33 +135,42 @@ def provider():
 
 def chat(endpoint, model, messages, auth=None, *, deadline=None):
     data = {'model': model, 'messages': messages, 'temperature': 0, 'max_tokens': 1250 if auth else 160, 'stream': False}
-    headers = {'Content-Type': 'application/json'}
     if auth:
         data.update(response_format={'type': 'json_object'}, thinking={'type': 'disabled'})
+    choice = completion(endpoint, data, auth, deadline, request_limit=16_384, response_limit=64_000)
+    try:
+        output = choice['message']['content']
+        if not isinstance(output, str) or not output.strip() or len(output) > 8_000:
+            raise ProviderError('invalid_response')
+        return output.strip()
+    except (KeyError, TypeError):
+        raise ProviderError('invalid_response') from None
+
+
+def completion(endpoint, data, auth, deadline, *, request_limit, response_limit, call_timeout=None):
+    headers = {'Content-Type': 'application/json'}
+    if auth:
         headers['Authorization'] = 'Bearer ' + auth
-    body = json.dumps(data, ensure_ascii=False).encode()
-    if len(body) > 16_384:
+    body = json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
+    if len(body) > request_limit:
         raise ProviderError('context_limit')
     request = Request(endpoint + '/chat/completions', body, headers)
     opener = build_opener(ProxyHandler({}), NoRedirect)
-    deadline = min(deadline if deadline is not None else math.inf, time.monotonic() + timeout())
+    deadline = min(deadline if deadline is not None else math.inf, time.monotonic() + (call_timeout if call_timeout is not None else timeout()))
     for attempt in range(2 if auth else 1):
         try:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise ProviderError('timeout')
             with opener.open(request, timeout=remaining) as response:
-                raw = response.read(64_001)
-            if len(raw) > 64_000:
+                raw = response.read(response_limit + 1)
+            if len(raw) > response_limit:
                 raise ProviderError('invalid_response')
             choice = json.loads(raw)['choices'][0]
             finish = choice.get('finish_reason')
             if finish in ('length', 'insufficient_system_resource', 'content_filter'):
                 raise ProviderError('response_limit')
-            output = choice['message']['content']
-            if not isinstance(output, str) or not output.strip() or len(output) > 8_000:
-                raise ProviderError('invalid_response')
-            return output.strip()
+            return choice
         except HTTPError as error:
             transient = error.code in (429, 500, 502, 503, 504)
             status = {400: 'request_rejected', 401: 'authorization', 402: 'payment', 403: 'authorization',

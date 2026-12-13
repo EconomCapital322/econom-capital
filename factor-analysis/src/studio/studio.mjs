@@ -34,7 +34,7 @@ const state = {
   mapping: null, preview: null, comparison: null, pair: null, pairDeal: null, health: null, generating: false,
   chart: 'waterfall', research: false, portfolioTab: 'builder', portfolioJob: null, sourceFormat: 'csv',
   question: '', assistantFactor: null, allowExternal: false, pending: null, assistantMessage: '',
-  assistantContext: null, dialogId: null, turns: [], summary: null,
+  assistantContext: null, dialogId: null, turns: [], summary: null, aiMode: 'fast',
   curveSelection: null,
 };
 const conversations = new Map();
@@ -400,6 +400,13 @@ function refreshAssistant() {
   if (status) status.innerHTML = assistantStatus(state);
   const consent = document.querySelector('#assistant-consent');
   if (consent) consent.hidden = state.health?.ai?.provider !== 'deepseek' || !state.health?.llm;
+  const modes = document.querySelector('#assistant-modes');
+  if (modes) {
+    modes.hidden = !consent || consent.hidden;
+    for (const button of modes.querySelectorAll('button')) {
+      button.setAttribute('aria-pressed', String(button.dataset.key === state.aiMode));
+    }
+  }
 }
 
 async function updateHealth() {
@@ -800,7 +807,7 @@ async function diagnostics() {
 function stopWaiting(message = '') {
   explanationRequest?.abort();
   explanationRequest = null;
-  if (message && state.pending?.question && !state.question) {
+  if (message && state.pending?.question && !state.pending.regenerate && !state.question) {
     state.question = state.pending.question;
     const field = assistant.querySelector('#question');
     if (field) field.value = state.question;
@@ -834,10 +841,10 @@ function refreshAnswer(phase = '') {
     const returnFocus = host.contains(focused) || phase === 'sent' && focused?.closest('.question-list');
     host.innerHTML = assistantConversation(state);
     for (const item of host.querySelectorAll('details')) {
-      item.open = details.some(([label, open]) => open && label === item.querySelector('summary').textContent);
+      item.open ||= details.some(([label, open]) => open && label === item.querySelector('summary').textContent);
     }
     if (returnFocus) body.focus({ preventScroll: true });
-    const current = phase === 'cancelled' ? host.querySelector('.assistant-notice') : host.querySelector('.assistant-exchange');
+    const current = phase === 'cancelled' ? host.querySelector('.assistant-notice') : [...host.querySelectorAll('.assistant-exchange')].at(-1);
     if (phase && current && assistant.open) {
       const top = current.getBoundingClientRect().top - body.getBoundingClientRect().top;
       if (top < 0 || top > 88) body.scrollTop += top - 12;
@@ -851,27 +858,31 @@ function refreshAnswer(phase = '') {
   refreshAssistant();
 }
 
-async function ask(form, summary = false) {
+async function ask(form, summary = false, regenerate = false) {
   const context = state.assistantContext;
   if (!context || state.generating || state.pending) return;
   const values = new FormData(form);
-  const question = summary ? '' : String(values.get('question') || '').trim();
+  const prior = regenerate ? state.turns.at(-1) : null;
+  if (regenerate && !prior) return;
+  const question = summary ? '' : prior?.question ?? String(values.get('question') || '').trim();
+  const parentId = prior ? prior.parentId : state.dialogId;
   if (!summary && !question) return;
   state.allowExternal = values.has('allowExternal');
-  if (!summary) {
+  if (!summary && !regenerate) {
     state.question = '';
     form.elements.question.value = '';
   }
   state.assistantMessage = '';
   const controller = new AbortController();
   explanationRequest = controller;
-  state.pending = { question, summary };
+  state.pending = { question, summary, regenerate };
   refreshAnswer('sent');
   let answer;
   try {
     const { key, title, subtitle, reportLabel, ...scope } = context;
     const response = await api('/api/explain', { body: { ...scope, question, summary,
-      dialogId: summary ? null : state.dialogId, allowExternal: state.allowExternal }, signal: controller.signal });
+      dialogId: summary ? null : parentId, allowExternal: state.allowExternal,
+      aiMode: state.aiMode, regenerate }, signal: controller.signal });
     if (controller.signal.aborted || state.assistantContext?.key !== key || response.workspaceId !== scope.workspaceId
         || response.analysisId !== scope.analysisId || response.page !== scope.page) return;
     answer = response;
@@ -880,12 +891,17 @@ async function ask(form, summary = false) {
   } finally {
     if (!controller.signal.aborted && explanationRequest === controller) {
       if (answer) {
-        state.answer = answer;
-        if (summary) {
-          if (!answer.error) state.summary = answer;
-        } else {
-          if (!answer.error) state.dialogId = answer.dialogId;
-          state.turns = [...state.turns, { question, answer }].slice(-5);
+        if (regenerate && answer.error) state.assistantMessage = answer.error;
+        else {
+          state.answer = answer;
+          if (summary) {
+            if (!answer.error) state.summary = answer;
+            else state.assistantMessage = answer.error;
+          } else {
+            if (!answer.error) state.dialogId = answer.dialogId;
+            const turn = { question, answer, parentId };
+            state.turns = [...(regenerate ? state.turns.slice(0, -1) : state.turns), turn];
+          }
         }
       }
       state.pending = null;
@@ -893,6 +909,24 @@ async function ask(form, summary = false) {
       refreshAnswer(answer ? 'reply' : '');
     }
   }
+}
+
+async function copyAnswer(index) {
+  const turn = state.turns[index];
+  if (!turn || turn.answer.error) return;
+  const answer = turn.answer;
+  const model = answer.presentation;
+  const text = model ? [
+    ...model.paragraphs, ...model.breakdown.map(row => row.label + ' — ' + row.value),
+    ...model.totals.map(row => row.label + ' — ' + row.value), ...model.evidence, ...model.limits,
+  ] : [answer.empty || '', ...(answer.facts ?? []).map(fact => fact.text)];
+  try {
+    await navigator.clipboard.writeText(text.filter(Boolean).join('\n\n'));
+    if (state.turns[index] === turn) state.assistantMessage = 'Ответ скопирован.';
+  } catch {
+    if (state.turns[index] === turn) state.assistantMessage = 'Не удалось скопировать ответ.';
+  }
+  refreshAnswer();
 }
 
 async function loadDeals() {
@@ -1113,7 +1147,7 @@ function reveal(target) {
   target.scrollIntoView({ block: 'start' });
 }
 
-function openFactSource(key, detail) {
+function openFactSource(key, detail, date) {
   if (assistant.open && !dock.isDocked()) assistant.close();
   const contextual = {
     '#scenario-results': 'scenarios', '#scenario-buckets': 'scenarios',
@@ -1122,11 +1156,24 @@ function openFactSource(key, detail) {
   }[key];
   if (contextual) {
     if (contextual === 'curves') {
-      reveal(curveScreen.shadowRoot?.querySelector('.results-panel') ?? curveScreen);
+      const work = state.workspace;
+      const snapshot = work?.periods?.find(item => item.date === date);
+      if (snapshot && state.route !== 'curves') {
+        lastCurveHash = 'curves?' + new URLSearchParams({
+          reportDate: snapshot.date, runId: snapshot.runId, workspaceId: work.id,
+        });
+      }
+      navigate('curves', () => reveal(curveScreen.shadowRoot?.querySelector('.results-panel') ?? curveScreen));
       return;
     }
-    if (contextual === 'portfolio') state.portfolioTab = 'holdings';
-    if (contextual === 'scenarios' && detail) state.scenarioCode = detail;
+    if (contextual === 'portfolio') {
+      state.portfolioTab = 'holdings';
+      if (date) state.portfolioDay = date;
+    }
+    if (contextual === 'scenarios') {
+      if (detail) state.scenarioCode = detail;
+      if (date) state.scenarioDay = date;
+    }
     navigate(contextual, () => reveal(main.querySelector(key === '#data-profile' ? '#data-quality' : key)));
     return;
   }
@@ -1191,6 +1238,12 @@ function action(element) {
   if (kind === 'service-status') navigate('data', () => reveal(main.querySelector('#data-services')));
   if (kind === 'change-mode') void changeReportMode(key);
   if (kind === 'new-dialogue') newDialogue();
+  if (kind === 'assistant-mode') {
+    state.aiMode = key;
+    refreshAssistant();
+  }
+  if (kind === 'copy-answer') void copyAnswer(Number(key));
+  if (kind === 'regenerate-answer') void ask(assistant.querySelector('#explain-form'), false, true);
   if (kind === 'cancel-explanation') stopWaiting('Ожидание отменено.');
   if (kind === 'prepare-summary') void ask(assistant.querySelector('#explain-form'), true);
   if (kind === 'overview' || kind === 'research') {
@@ -1296,7 +1349,7 @@ function action(element) {
     state.curveSelection = null;
     render();
   }
-  if (kind === 'fact-source') openFactSource(key, element.dataset.detail);
+  if (kind === 'fact-source') openFactSource(key, element.dataset.detail, element.dataset.date);
 }
 
 document.addEventListener('click', (event) => {
@@ -1494,6 +1547,14 @@ document.addEventListener('input', (event) => {
       state.question = element.value;
     }
     if (element.name === 'allowExternal') state.allowExternal = element.checked;
+  }
+});
+
+assistant.addEventListener('keydown', (event) => {
+  if (event.target.id === 'question' && event.key === 'Enter' && (event.ctrlKey || event.metaKey)
+      && !event.isComposing && !state.pending) {
+    event.preventDefault();
+    event.target.form.requestSubmit();
   }
 });
 

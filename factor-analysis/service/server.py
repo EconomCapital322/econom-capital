@@ -31,7 +31,7 @@ from .aggregation import Aggregation
 from .attribution import MODEL_VERSIONS, SELECTION_VERSION, analyze, feature_strings, pick_features
 from .config import load_env
 from .cash_details import calculate_cash_details
-from .explanations import StaleDialog, asks_for_deals, explain
+from .explanations import QUESTION_LIMIT, StaleDialog, analysis_sources, asks_for_deals, explain
 from .history import MAX_ARCHIVE, pack, revalue, unpack
 from .llm import provider, model_endpoint
 from .reporting import csv_bytes, export, safe_dataset
@@ -174,6 +174,63 @@ def assistant_context(workspace, folder, request, page):
         return {'facts': facts, 'identity': (period['date'], period['runId'], scenario)}
     contracts = read_rows(folder / period['date'] / 'calculator_input.csv', ';')
     return {'facts': portfolio_evidence(workspace, period, contracts), 'identity': (period['date'], period['runId'])}
+
+
+def assistant_section_reader(workspace, folder, request, page, context):
+    """Resolve public adjacent sections from the same immutable integrated snapshot."""
+    report = workspace.get('report') or {}
+    period_date = (context.get('identity') or (None,))[0] if page in ('curves', 'scenarios', 'portfolio') else None
+    own_curves = page != 'curves' or request.get('curveWorkspaceId') == workspace.get('id')
+    if not folder or context.get('private') or not own_curves or policy(workspace)[0] != 'aggregate':
+        return None
+    periods = workspace.get('periods') or []
+    # Resolve lazily. Reading a selected section never changes the active report or the source snapshots.
+    analysis = None
+
+    def analytical(name):
+        nonlocal analysis
+        if name not in ('factors', 'ml', 'methodology', 'quality'):
+            return {}
+        if analysis is None:
+            analysis = analysis_sources(workspace) if page != 'analysis' else {}
+        return {**analysis, **data_evidence(workspace)} if name == 'quality' else analysis
+
+    if not periods:
+        return analytical
+    period = assistant_period(workspace, period_date or report.get('after') or request.get('reportDate'))
+    stamp = period['date']
+    context['asOf'] = stamp
+
+    def read_section(name):
+        if name == 'portfolio':
+            contracts = read_rows(folder / stamp / 'calculator_input.csv', ';')
+            return portfolio_evidence(workspace, period, contracts)
+        if name == 'scenarios':
+            choice = request.get('scenario') or report.get('scenario')
+            overview, chosen = scenario_evidence(period, choice)
+            for code in CODES[1:]:
+                buckets = overview if chosen == code else scenario_evidence(period, code)[0]
+                overview.update((key.replace('scenario.bucket_', f'scenario.bucket.{code}.', 1), value)
+                                for key, value in list(buckets.items()) if key.startswith('scenario.bucket_'))
+            return overview
+        if name == 'curves':
+            path = folder / stamp / 'curves' / 'standard-result.json'
+            if not path.is_file():
+                return {}
+            result = json.loads(path.read_bytes(), parse_float=Decimal)
+            selected_date, _ = selected_curve_ref({'reportDate': stamp, 'runId': period['runId']})
+            validated_snapshot_curves(result, selected_date)
+            if result['runId'] != period['runId']:
+                return {}
+            facts, _ = curve_evidence(result, 'base', True)
+            for code in CODES[1:]:
+                curve, _ = curve_evidence(result, code, True)
+                if 'curve.selected' in curve:
+                    facts[f'curve.{code}'] = curve['curve.selected']
+            return facts
+        return analytical(name)
+
+    return read_section
 
 
 def assistant_curve_context(workspace, request):
@@ -689,7 +746,7 @@ class Handler(BaseHTTPRequestHandler):
             path = url.path
             if path.startswith("/api/v1/"):
                 return self.curve_request("POST", url, json_bytes(self.payload(curve_ui.MAX_CURVE_REQUEST)))
-            max_body = {'/api/import-history': ARCHIVE_BODY, '/api/explain': 8192}.get(path, MAX_BODY)
+            max_body = {'/api/import-history': ARCHIVE_BODY, '/api/explain': 32_768}.get(path, MAX_BODY)
             request = self.payload(max_body)
             if path == "/api/run":
                 return self.reply({"job": start_job(lambda update: save_integration(request, update))}, 202)
@@ -726,11 +783,17 @@ class Handler(BaseHTTPRequestHandler):
                 folder = run_folder(identifier) if identifier is not None or page != 'curves' else None
                 workspace = load(folder) if folder else {}
                 assistant_revision(workspace, request, current())
+                question = request.get('question', '')
+                if not isinstance(question, str) or len(question) > QUESTION_LIMIT:
+                    raise ValueError(f'Вопрос должен содержать до {QUESTION_LIMIT} символов.')
                 context = assistant_context(workspace, folder, request, page)
                 summary = request.get('summary') is True
-                rendered = explain(workspace, request.get('question', ''), allow_external=request.get('allowExternal') is True,
+                rendered = explain(workspace, question, allow_external=request.get('allowExternal') is True,
                                    focus_factor=request.get('focusFactor'), page=page, context=context,
-                                   dialog_id=request.get('dialogId'), summary=summary)
+                                   dialog_id=request.get('dialogId'), summary=summary,
+                                   ai_mode=request.get('aiMode', 'fast'), regenerate=request.get('regenerate') is True,
+                                   cross_section=assistant_section_reader(workspace, folder, request, page, context)
+                                   if request.get('allowExternal') is True and not summary else None)
                 latest = load(folder) if folder else workspace
                 assistant_revision(latest, request, current())
                 if summary and rendered['analysisId'] and rendered['facts']:

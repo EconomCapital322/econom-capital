@@ -388,18 +388,18 @@ def scenario_evidence(period, selected):
     facts['limitation.scenario'] = evidence('Границы сценария',
         'Сценарий показывает чувствительность оценки на выбранную дату. '
         'Портфель и его договорные платежи при этом остаются прежними. Вероятность шока здесь не оценивается.',
-        '#scenario-results')
+        '#scenario-results', meta={'date': period['date']})
     facts['scenario.worst'] = evidence('Минимальное изменение PV',
         f'«{worst["name"]}» даёт минимальное изменение среди рассчитанных сценариев: {amount(worst["delta"], "₽")}. '
         'Сценарии описывают чувствительность на этой дате и не оценивают вероятность шока.',
-        '#scenario-results', detail=worst['code'], meta={'scenario': worst['code']})
+        '#scenario-results', detail=worst['code'], meta={'scenario': worst['code'], 'date': period['date']})
     buckets = sorted(period.get('bucketDeltas', {}).get(focus['code'], []), key=lambda row: abs(row['value']), reverse=True)
     for item in buckets[:6]:
         value = item['value']
         facts[f'scenario.bucket_{item["label"]}'] = evidence(f'Срок {item["label"]}',
             f'Бакет {item["label"]} даёт {amount(value, "₽")} к ΔPV сценария «{focus["name"]}».',
             '#scenario-buckets', detail=focus['code'], value=value, unit='₽', group='stress_bucket',
-            meta={'bucket': item['label'], 'scenario': focus['name']})
+            meta={'bucket': item['label'], 'scenario': focus['name'], 'date': period['date']})
     return facts, focus['code']
 
 
@@ -424,7 +424,7 @@ def curve_evidence(result, selected, archived):
             f'{last["bucketLabel"]} — {amount(long, "%")}. Разность длинной и короткой ставок: {amount(long - short, "п. п.")}.',
             '#curve-context', value=long - short, unit='п. п.', group='curve_slope',
             meaning=SCENARIO_MEANINGS.get(curve['curveCode'], 'Нулевые ставки для разных сроков дисконтирования.'),
-            meta={'code': curve['curveCode'], 'shape': monotone, 'short': short, 'long': long,
+            meta={'code': curve['curveCode'], 'date': result['reportDate'], 'shape': monotone, 'short': short, 'long': long,
                   'shortBucket': first['bucketLabel'], 'longBucket': last['bucketLabel']})
     used = result['usedParameters']
     provenance = 'данные MOEX' if result.get('source') == 'moex' and result.get('dataProvenance') != 'synthetic' else 'синтетический пример'
@@ -432,7 +432,7 @@ def curve_evidence(result, selected, archived):
     facts['curve.parameters'] = evidence('Параметры стрессовых кривых',
         f'Для расчёта применены P = {amount(float(used["p"]))}, K = {amount(float(used["k"]))}, '
         f'D = {amount(float(used["d"]))} п. п. Они задают размеры параллельного, короткого и длинного шоков.',
-        '#curve-context', meta={**{key: float(used[key]) for key in ('p', 'k', 'd')}, 'mode': used['mode']})
+        '#curve-context', meta={**{key: float(used[key]) for key in ('p', 'k', 'd')}, 'mode': used['mode'], 'date': result['reportDate']})
     snapshot = ('Архивный снимок портфеля фиксирует кривые, использованные в оценке.'
                 if archived else 'Готовый запуск модуля кривых относится к выбранной дате и применённым параметрам.')
     facts['curve.source'] = evidence('Источник кривых',
@@ -461,14 +461,14 @@ def portfolio_evidence(workspace, period, contracts):
     ):
         result[f'portfolio.{key}'] = evidence(title, f'{title} на {day(period["date"])}: {amount(val, units)}.',
             '#portfolio-holdings', value=val, unit=units, group=key,
-            meaning='Платежи из договорного графика калькулятора с учётом стороны сделки.')
+            meaning='Платежи из договорного графика калькулятора с учётом стороны сделки.', meta={'date': period['date']})
     titles = {'payment_type': 'Типы платежей', 'rate_type': 'Типы ставок',
               'side': 'Стороны сделок', 'terms': 'Оставшиеся сроки'}
     for key, counts in portfolio_distributions(period['date'], contracts).items():
         title = titles[key]
         result[f'portfolio.{key}'] = evidence(title,
             f'{title} на {day(period["date"])}: ' + ', '.join(f'{name} — {n}' for name, n in counts.most_common()) + '.',
-            '#portfolio-holdings', meta={'counts': dict(counts)})
+            '#portfolio-holdings', meta={'counts': dict(counts), 'date': period['date']})
     report = workspace.get('report') or {}
     if report.get('after') == period['date'] and 'added' in report and 'removed' in report:
         result['portfolio.composition'] = evidence('Изменение состава',

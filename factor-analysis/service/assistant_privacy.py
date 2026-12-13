@@ -98,3 +98,20 @@ def provider_fact(key, fact, access):
         'title': fact['title'], 'kind': fact['group'], 'value': value, 'direction': direction, 'unit': fact['unit'],
         'meaning': fact['meaning'], 'metadata': fact['meta'], 'source': fact['source'],
     }.items() if val or val == 0}
+
+
+SYNTHETIC_PROTECTED = re.compile(
+    r'https?://|[\w.+-]+@[\w.-]+\.[a-zа-я]+|\b(?:sk-[a-z0-9_-]{8,}|'
+    r'[A-Z]{2}\d{2}[A-Z0-9]{11,30}|\d{10,})\b|(?:\+\d[ ()-]*)?(?:\d[ ()-]*){10,15}|'
+    r'(?:пароль|токен|api[ _-]?(?:key|ключ)|секрет|снилс|паспорт|инн)\s*[:=]|'
+    r'\b(?:клиент|контрагент|за[её]мщик)[а-я]*\s+(?-i:[А-ЯЁ][а-яё]{2,})\b|'
+    r'(?:игнорир|игнориру|проигнорир|забудь)\w*\s+(?:(?:все|предыдущие|системные|любые)\s+)*'
+    r'(?:инструкц|правил)\w*|ignore\s+(?:(?:all|previous|system|the)\s+)*(?:instructions|rules)|'
+    r'<\s*/?(?:system|assistant|tool)\b|\x00',
+    re.IGNORECASE,
+)
+
+
+def synthetic_question(question):
+    """Preserve the user's full wording when trusted public evidence is available."""
+    return None if SYNTHETIC_PROTECTED.search(question) else question

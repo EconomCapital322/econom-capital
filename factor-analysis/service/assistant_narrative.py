@@ -159,9 +159,11 @@ def precise_lead(key, facts):
     return None
 
 
-def presentation(report, facts, main, order, nodes, preferred=()):
+def presentation(report, facts, main, order, nodes, preferred=(), *, checked=()):
     if not order.get('answer'):
-        return None
+        return ({'paragraphs': [row['text'] for row in checked], 'breakdown': [], 'totals': [],
+                 'evidence': [], 'limits': [], 'sources': [], 'paragraphSources': [[] for _ in checked],
+                 'composition': 'tool_investigation'} if checked else None)
     primary = main[0] if main else order['answer'][0]['id']
     details = []
     rows, totals = [], []
@@ -222,6 +224,19 @@ def presentation(report, facts, main, order, nodes, preferred=()):
             route = (ref['source'], ref['detail'])
             if not any((old['source'], old['detail']) == route for old in sources):
                 sources.append(ref)
+    if checked:
+        paragraphs = [row['text'] for row in checked]
+        refs_by_id = {row['id']: row['sources'] for row in order['answer']}
+        paragraph_sources = []
+        for paragraph in checked:
+            refs = []
+            for key in paragraph['fact_ids']:
+                for ref in refs_by_id[key]:
+                    if ref not in refs:
+                        refs.append(ref)
+            paragraph_sources.append(refs)
+        details = []
     return {'paragraphs': paragraphs, 'breakdown': rows, 'totals': totals,
             'evidence': list(dict.fromkeys(details))[:4], 'limits': list(dict.fromkeys(limits)), 'sources': sources,
-            'composition': 'verified_plan' if preferred else 'verified_evidence'}
+            **({'paragraphSources': paragraph_sources, 'composition': 'tool_investigation'} if checked else
+               {'composition': 'verified_plan' if preferred else 'verified_evidence'})}
