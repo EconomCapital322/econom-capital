@@ -223,7 +223,11 @@ def grammar(kind, keys, selected, all_facts):
 
 
 def source_of(fact):
-    return {'title': fact['title'], 'source': fact['source'], 'detail': fact['detail']}
+    link = {'title': fact['title'], 'source': fact['source'], 'detail': fact['detail']}
+    if fact['source'] in ('#portfolio-holdings', '#scenario-results', '#scenario-buckets', '#curve-context'):
+        if (stamp := fact['meta'].get('date')):
+            link['date'] = stamp
+    return link
 
 
 def rendered_fact(key, facts, text=None, keys=None):

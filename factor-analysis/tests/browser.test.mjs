@@ -991,10 +991,35 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     await assistant.getByText('Показаны проверенные факты расчёта.', { exact: true }).waitFor();
     assert.equal(await exchange.getByRole('article', { name: 'Ответ «Спектра»' }).getByText('Спектр AI').count(), 1);
     assert.equal(await exchange.getAttribute('data-enter'), 'reply');
-    await assistant.locator('#question').fill('А без них?');
-    await assistant.getByRole('button', { name: 'Объяснить', exact: true }).click();
-    await assistant.locator('#answer').getByText(/Сделки, потоки и кривые не пересчитывались/).waitFor();
-    await assistant.getByText('Предыдущие вопросы (1)', { exact: true }).waitFor();
+    const followup = 'А без них?\nПоясни одним абзацем.';
+    const input = assistant.locator('#question');
+    await input.fill('А без них?');
+    await input.press('Enter');
+    await input.pressSequentially('Поясни одним абзацем.');
+    assert.equal(await input.inputValue(), followup);
+    assert.equal(await input.getAttribute('maxlength'), '4000');
+    const sent = page.waitForRequest(request => request.url().endsWith('/api/explain'));
+    await input.press('Control+Enter');
+    const original = (await sent).postDataJSON();
+    assert.equal(original.question, followup);
+    await exchange.last().getByText(/Сделки, потоки и кривые не пересчитывались/).waitFor();
+    assert.deepEqual(await exchange.locator('.user-question p').allTextContents(), ['Какие факторы главные?', followup]);
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async text => { window.spectrumCopied = text; },
+      } });
+    });
+    await exchange.last().getByRole('button', { name: 'Копировать ответ' }).click();
+    await assistant.getByText('Ответ скопирован.', { exact: true }).waitFor();
+    assert.match(await page.evaluate(() => window.spectrumCopied), /Сделки, потоки и кривые не пересчитывались/);
+    const regeneration = page.waitForRequest(request => request.url().endsWith('/api/explain'));
+    await assistant.getByRole('button', { name: 'Ответить заново' }).click();
+    const repeated = (await regeneration).postDataJSON();
+    assert.equal(repeated.regenerate, true);
+    assert.equal(repeated.dialogId, original.dialogId);
+    assert.equal(repeated.question, followup);
+    await exchange.last().getByText(/Сделки, потоки и кривые не пересчитывались/).waitFor();
+    assert.equal(await exchange.count(), 2);
     await assistant.getByRole('button', { name: 'Новый диалог', exact: true }).click();
     assert.equal(await assistant.locator('#answer').textContent(), '');
     await assistant.getByRole('button', { name: 'Сформировать аналитическое резюме', exact: true }).click();

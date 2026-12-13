@@ -17,7 +17,7 @@ from service.reporting import csv_bytes
 
 SETTINGS = {'DEEPSEEK_API_KEY': 'fake-key-for-tests', 'DEEPSEEK_MODEL': 'deepseek-flash',
             'DEEPSEEK_BASE_URL': 'https://api.deepseek.com', 'SPECTRUM_LLM_ENABLED': '1',
-            'SPECTRUM_LLM_PROVIDER': 'deepseek', 'SPECTRUM_ALLOW_EXTERNAL_LLM': 'true'}
+            'SPECTRUM_LLM_PROVIDER': 'deepseek', 'SPECTRUM_ALLOW_EXTERNAL_LLM': 'true', 'SPECTRUM_AI_LEGACY': '1'}
 def claim(kind, keys, text):
     return {'kind': kind, 'fact_ids': keys, 'text': text}
 
