@@ -6,7 +6,7 @@ from decimal import Decimal
 from hashlib import sha256
 from math import fsum, isfinite
 
-from .integration import DIRECTIONS, LABELS, RATE_TYPES, SCENARIOS
+from .integration import BUCKET_LABELS, CODES, DIRECTIONS, LABELS, RATE_TYPES, SCENARIOS
 
 METRICS = {
     'npv': 'Приведённая стоимость договорных платежей по базовой кривой.',
@@ -403,6 +403,32 @@ def band_label(value):
     return str(value)
 
 
+def tenor_title(code):
+    return code[:-1] + {'d': ' дн.', 'm': ' мес.', 'y': ' г.'}.get(code[-1:], code[-1:])
+
+
+def bucket_summary(period, scenario):
+    rows = period.get('bucketDeltas', {}).get(scenario['code'], ())
+    values = {row['label']: row['value'] for row in rows if number(row['value'])}
+    if not values:
+        return None
+    count = Counter((value > 0) - (value < 0) for value in values.values())
+    complete = len(rows) == len(values) and set(values) == set(BUCKET_LABELS)
+    scope = 'Все срочные бакеты' if complete else 'Доступные срочные бакеты'
+    positive = [(key, value) for key, value in values.items() if value > 0]
+    counterexample = ''
+    if positive:
+        key, value = max(positive, key=lambda row: row[1])
+        counterexample = f' Положительный вклад на сроке {tenor_title(key)}: +{amount(value, "₽")}.'
+    return evidence('Знаки вкладов по срокам', f'{scope} сценария «{scenario["name"]}» на {day(period["date"])}: '
+                    f'{len(values)}. Отрицательных — {count[-1]}, положительных — {count[1]}, нулевых — {count[0]}.'
+                    + counterexample,
+                    '#scenario-buckets', detail=scenario['code'],
+                    meaning='Это распределение ΔPV по срокам. Оно не определяет распределение базовой PV и сумм платежей.',
+                    meta={'date': period['date'], 'distribution': {'measure': 'stress_delta', 'date': period['date'],
+                          'complete': complete, 'values': values}})
+
+
 def scenario_evidence(period, selected):
     items = period['scenarios']
     base = next(item for item in items if item['code'] == 'base')
@@ -424,17 +450,25 @@ def scenario_evidence(period, selected):
     facts['scenario.worst'] = evidence('Минимальное изменение PV',
         f'«{worst["name"]}» даёт минимальное изменение среди рассчитанных сценариев: {amount(worst["delta"], "₽")}. '
         'Сценарии описывают чувствительность на этой дате и не оценивают вероятность шока.',
-        '#scenario-results', detail=worst['code'], meta={'scenario': worst['code'], 'date': period['date']})
+        '#scenario-results', detail=worst['code'], meta={'scenario': worst['code'], 'date': period['date'],
+            'distribution': {'measure': 'scenario_delta', 'date': period['date'],
+                             'complete': len(stresses) == len(CODES) - 1 and
+                             {item['code'] for item in stresses} == set(CODES[1:]),
+                             'values': {item['code']: item['delta'] for item in stresses}}})
     buckets = sorted(period.get('bucketDeltas', {}).get(focus['code'], []), key=lambda row: abs(row['value']), reverse=True)
     for item in buckets[:6]:
         value = item['value']
         code = item['label']
-        tenor = code[:-1] + {'d': ' дн.', 'm': ' мес.', 'y': ' г.'}.get(code[-1:], code[-1:])
+        tenor = tenor_title(code)
         facts[f'scenario.bucket_{code}'] = evidence(f'Срок {tenor}',
             f'Бакет {tenor} даёт {amount(value, "₽")} к ΔPV сценария «{focus["name"]}».',
             '#scenario-buckets', detail=focus['code'], value=value, unit='₽', group='stress_bucket',
             meaning='Вклад срока в переоценку при шоке. Величина вклада не измеряет объём платежей по этому сроку.',
-            meta={'bucket': tenor, 'scenario': focus['name'], 'date': period['date']})
+            meta={'bucket': tenor, 'scenario': focus['name'], 'date': period['date'],
+                  'bucketId': code})
+    for item in stresses:
+        if summary := bucket_summary(period, item):
+            facts['scenario.bucket_summary.' + item['code']] = summary
     return facts, focus['code']
 
 
@@ -503,7 +537,9 @@ def portfolio_evidence(workspace, period, contracts):
         title = titles[key]
         result[f'portfolio.{key}'] = evidence(title,
             f'{title} на {day(period["date"])}: ' + ', '.join(f'{name} — {n}' for name, n in counts.most_common()) + '.',
-            '#portfolio-holdings', meta={'counts': dict(counts), 'date': period['date']})
+            '#portfolio-holdings', meta={'counts': dict(counts), 'date': period['date'],
+                  'distribution': {'measure': 'deal_count', 'date': period['date'],
+                                   'complete': sum(counts.values()) == period['deals'], 'values': dict(counts)}})
     report = workspace.get('report') or {}
     if report.get('after') == period['date'] and 'added' in report and 'removed' in report:
         result['portfolio.composition'] = evidence('Изменение состава',

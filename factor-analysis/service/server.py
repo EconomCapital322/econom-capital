@@ -235,7 +235,8 @@ def assistant_section_reader(workspace, folder, request, page, context):
             for code in CODES[1:]:
                 buckets = overview if chosen == code else scenario_evidence(period, code)[0]
                 overview.update((key.replace('scenario.bucket_', f'scenario.bucket.{code}.', 1), value)
-                                for key, value in list(buckets.items()) if key.startswith('scenario.bucket_'))
+                                for key, value in list(buckets.items())
+                                if key.startswith('scenario.bucket_') and value['group'] == 'stress_bucket')
             return overview
         if name == 'curves':
             path = folder / stamp / 'curves' / 'standard-result.json'
