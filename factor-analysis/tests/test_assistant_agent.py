@@ -6,7 +6,7 @@ from unittest.mock import patch
 from service.assistant_agent import DraftError, Reader, candidate
 from service.assistant_context import evidence
 from service.explanations import DIALOGS, StaleDialog, analysis_sources, explain
-from service.llm import DeepSeekProvider
+from service.llm import DeepSeekProvider, ProviderError
 from test_llm import SETTINGS, model_workspace, workspace
 
 
@@ -96,7 +96,7 @@ class AssistantAgentTest(unittest.TestCase):
         self.assertEqual(result['status'], 'unsupported_claim')
         self.assertEqual(result['toolTrace'], ['factors'])
         self.assertEqual(result['mode'], 'facts')
-        self.assertTrue(result['presentation']['breakdown'])
+        self.assertIn('не смог сформировать проверенное объяснение', result['empty'])
         self.assertNotIn('оценку потянуло вниз', json.dumps(result, ensure_ascii=False))
 
     def test_history_has_real_turns_and_never_resends_reasoning_or_protected_turns(self):
@@ -130,6 +130,116 @@ class AssistantAgentTest(unittest.TestCase):
         self.assertEqual(len(transcripts[0]), 2)
         with self.assertRaises(StaleDialog):
             explain(workspace('c' * 32), 'Повтори ответ.', dialog_id=following['dialogId'], allow_external=True)
+
+    def test_auto_escalates_once_with_the_same_budget_and_reader(self):
+        plan = {'content': '{"task":"short"}'}
+        stages = []
+        calls = []
+
+        def investigate(provider, question, history, reader, **kwargs):
+            calls.append((kwargs['deep'], kwargs['budget'], reader))
+            raise ProviderError('tool_limit')
+
+        with patch.object(DeepSeekProvider, 'turn', return_value=plan), patch(
+                'service.assistant_agent.answer', side_effect=investigate):
+            result = explain(workspace(), 'Итоговое значение?', allow_external=True, ai_mode='auto',
+                             progress=stages.append)
+        self.assertEqual([deep for deep, _, _ in calls], [False, True])
+        self.assertIs(calls[0][1], calls[1][1])
+        self.assertIs(calls[0][2], calls[1][2])
+        self.assertEqual(stages, ['routing', 'escalating'])
+        self.assertTrue(result['escalated'])
+        self.assertEqual(result['researchMode'], 'deep')
+        self.assertIn('не смог сформировать проверенное объяснение', result['empty'])
+
+    def test_auto_does_not_repeat_an_accepted_answer_about_absent_data(self):
+        plan = {'content': '{"task":"short"}'}
+        proof = {'content': '{"supported":[true],"relevant":[true]}'}
+        absent = draft('В открытом отчёте нет информации о просрочке.')
+        with patch.object(DeepSeekProvider, 'turn',
+                          side_effect=[plan, section('a', 'factors'), absent, proof]) as turn:
+            result = explain(workspace(), 'Какова доля просрочки?', allow_external=True, ai_mode='auto')
+        self.assertEqual(result['researchMode'], 'fast')
+        self.assertFalse(result['escalated'])
+        self.assertEqual(turn.call_count, 4)
+
+    def test_auto_summary_retains_history_and_uses_deep_without_routing(self):
+        work = workspace()
+        earlier = draft('Итоговая оценка {{metric.end}}.', 'metric.end')
+        with patch.object(DeepSeekProvider, 'turn', side_effect=[section('a', 'factors'), earlier, verified()]):
+            history = explain(work, 'Сколько составил NPV?', allow_external=True)
+        scenario = evidence('Общий рост ставок', 'В сценарии оценка падает.', '#scenario-results')
+        combined = draft('Оценка выросла за счёт новых сделок. В готовом сценарии общего роста ставок она снижается.',
+                         'metric.change', 'composition.added', 'scenario.parallel_up')
+        stages, transcript = [], []
+        steps = iter([section('a', 'factors'), combined, verified()])
+
+        def investigate(messages, **kwargs):
+            transcript.append((messages.copy(), kwargs))
+            return next(steps)
+
+        with patch.object(DeepSeekProvider, 'turn', side_effect=investigate):
+            result = explain(work, '', allow_external=True, ai_mode='auto', summary=True, dialog_id=history['dialogId'],
+                             progress=stages.append,
+                             cross_section=lambda name: {'scenario.parallel_up': scenario} if name == 'scenarios' else {})
+        self.assertEqual(result['mode'], 'llm')
+        self.assertEqual(result['researchMode'], 'deep')
+        self.assertIn({'role': 'user', 'content': 'Сколько составил NPV?'}, transcript[0][0])
+        self.assertEqual(stages[:3], ['factors', 'scenarios', 'methodology'])
+        self.assertEqual(stages[-2:], ['claims', 'answer'])
+        self.assertNotIn('routing', stages)
+
+    def test_partial_fallback_keeps_only_relevant_verified_paragraphs(self):
+        text = 'Потоки снизили оценку.'
+        draft_reply = {'content': json.dumps({'paragraphs': [
+            {'text': text, 'fact_ids': ['factor.cashflows']},
+            {'text': 'Снижение связано с дефолтом.', 'fact_ids': ['factor.cashflows']},
+        ]})}
+        proof = {'content': '{"supported":[true,false],"relevant":[true,true]}'}
+        steps = [section('a', 'factors'), *[part for _ in range(3) for part in (draft_reply, proof)]]
+        with patch.object(DeepSeekProvider, 'turn', side_effect=steps):
+            result = explain(workspace(), 'Какие данные объясняют падение?', allow_external=True)
+        self.assertTrue(result['partial'])
+        self.assertEqual(result['mode'], 'facts')
+        self.assertEqual(result['presentation']['paragraphs'], [text])
+        self.assertFalse(result['presentation']['breakdown'])
+
+    def test_auto_does_not_send_deal_ids(self):
+        rows = [{'id': 'LOCAL-ONLY-1', 'change': '-19.5'}]
+        with patch.object(DeepSeekProvider, 'turn') as turn:
+            result = explain(workspace(), 'Покажи конкретные сделки.', allow_external=True, ai_mode='auto',
+                             context={'dealRows': rows})
+        turn.assert_not_called()
+        self.assertEqual(result['access'], 'forbidden')
+        self.assertIn('LOCAL-ONLY-1', result['presentation']['breakdown'][0]['label'])
+
+    def test_explain_progress_expires_with_the_request(self):
+        from service.server import EXPLANATIONS, explanation_progress
+        ident = '0' * 32
+        with explanation_progress(ident) as publish:
+            self.assertIsNone(EXPLANATIONS[ident])
+            publish('scenarios')
+            self.assertEqual(EXPLANATIONS[ident], 'scenarios')
+        self.assertNotIn(ident, EXPLANATIONS)
+
+    def test_stress_bucket_facet_defaults_to_one_scenario_and_deduplicates_aliases(self):
+        def bucket(code, term):
+            return evidence('Срок ' + term, 'Бакет ' + term, '#scenario-buckets', detail=code,
+                            meta={'bucket': term})
+
+        facts = {
+            'scenario.bucket_12m': bucket('parallel_up', '12 мес.'),
+            'scenario.bucket.parallel_up.12m': bucket('parallel_up', '12 мес.'),
+            'scenario.bucket.parallel_down.12m': bucket('parallel_down', '12 мес.'),
+        }
+        reader = Reader(facts, lambda _: {})
+        args = {'section': 'scenarios', 'facet': 'stress_buckets'}
+        first = reader.execute('read_section', args)
+        self.assertEqual(first['scenario'], 'parallel_up')
+        self.assertEqual(first['total'], 1)
+        second = reader.execute('read_section', {**args, 'scenario': 'parallel_down'})
+        self.assertEqual(second['scenario'], 'parallel_down')
+        self.assertEqual([fact['id'] for fact in second['facts']], ['scenario.bucket.parallel_down.12m'])
 
     def test_currency_and_scale_apply_to_the_rendered_value(self):
         reader = Reader(analysis_sources(workspace()), lambda _: {})

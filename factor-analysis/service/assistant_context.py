@@ -428,11 +428,13 @@ def scenario_evidence(period, selected):
     buckets = sorted(period.get('bucketDeltas', {}).get(focus['code'], []), key=lambda row: abs(row['value']), reverse=True)
     for item in buckets[:6]:
         value = item['value']
-        facts[f'scenario.bucket_{item["label"]}'] = evidence(f'Срок {item["label"]}',
-            f'Бакет {item["label"]} даёт {amount(value, "₽")} к ΔPV сценария «{focus["name"]}».',
+        code = item['label']
+        tenor = code[:-1] + {'d': ' дн.', 'm': ' мес.', 'y': ' г.'}.get(code[-1:], code[-1:])
+        facts[f'scenario.bucket_{code}'] = evidence(f'Срок {tenor}',
+            f'Бакет {tenor} даёт {amount(value, "₽")} к ΔPV сценария «{focus["name"]}».',
             '#scenario-buckets', detail=focus['code'], value=value, unit='₽', group='stress_bucket',
             meaning='Вклад срока в переоценку при шоке. Величина вклада не измеряет объём платежей по этому сроку.',
-            meta={'bucket': item['label'], 'scenario': focus['name'], 'date': period['date']})
+            meta={'bucket': tenor, 'scenario': focus['name'], 'date': period['date']})
     return facts, focus['code']
 
 

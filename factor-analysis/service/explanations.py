@@ -11,7 +11,7 @@ from threading import BoundedSemaphore, Lock
 from time import monotonic
 from uuid import uuid4
 
-from .assistant_agent import Reader, answer as investigated_answer
+from .assistant_agent import Reader, research as investigated_answer
 from .assistant_context import amount, analysis_evidence, day, evidence, number
 from .assistant_narrative import decimal, presentation, relationships
 from .assistant_privacy import policy, provider_fact, screen_question, select_permissions, synthetic_question
@@ -658,11 +658,12 @@ def analysis_sources(workspace):
 
 
 def explain(workspace, question, *, allow_external=False, focus_factor=None, page='analysis',
-            context=None, dialog_id=None, summary=False, ai_mode='fast', cross_section=None, regenerate=False):
+            context=None, dialog_id=None, summary=False, ai_mode='fast', cross_section=None, regenerate=False,
+            progress=None):
     if not isinstance(question, str) or len(question) > QUESTION_LIMIT:
         raise ValueError(f'Вопрос должен содержать до {QUESTION_LIMIT} символов.')
-    if ai_mode not in ('fast', 'deep'):
-        raise ValueError('Выберите быстрый или глубокий режим.')
+    if ai_mode not in ('auto', 'fast', 'deep'):
+        raise ValueError('Выберите автоматический, быстрый или глубокий режим.')
     if not isinstance(page, str) or page not in PAGE_TITLES or summary and page != 'analysis':
         raise ValueError('Выберите область объяснения.')
     report = workspace.get('report') or {}
@@ -674,13 +675,14 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
     labels = workspace.get('options', {}).get('labels', LABELS if workspace.get('source') == 'integrated' else {})
     old, focus = {}, None
     context = context or {}
+    deals_requested = page == 'analysis' and asks_for_deals(question)
     if page == 'analysis':
         suffix = ' ' + unit if unit else ''
         old = fact_library(report, labels, suffix)
         if focus_factor is not None and not summary:
             focus = focus_scope(report, old, focus_factor, suffix)
         facts = analysis_evidence(report, old, labels, unit)
-        if asks_for_deals(question):
+        if deals_requested:
             rows = context.get('dealRows', [])
             if exact:
                 facts['deal.list'] = evidence('Вклады по сделкам',
@@ -701,14 +703,18 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
     else:
         facts = context.get('facts', {})
     scope_id = (workspace.get('id'), revision, page, report.get('target'), report.get('before'), report.get('after'),
-                None if summary else focus_factor, context.get('identity'))
-    history = () if summary else get_history(dialog_id, scope_id)
+                focus_factor, context.get('identity'))
+    history = get_history(dialog_id, scope_id)
+    private = context.get('private', False) or deals_requested
     trusted_facts = facts.copy()
-    if page == 'analysis' and not context.get('private'):
+    if page == 'analysis' and not private:
         trusted_facts.update(relationships(report, trusted_facts, ['metric.change']))
     main, details, limits = (summary_facts(facts) if summary
                              else question_facts(facts, old, report, question, focus, history, page, context.get('focus')))
-    followup = bool(FOLLOWUP.search(question)) and page == 'analysis' and not summary
+    if deals_requested:
+        main = first_keys(facts, 'deal.list', 'limitation.deals')
+        details = [key for key in facts if key.startswith('deal.') and key != 'deal.list']
+    followup = bool(FOLLOWUP.search(question)) and page == 'analysis' and not summary and not deals_requested
     previous_anchor = next((turn.anchor for turn in reversed(history) if turn.anchor), ())
     explicitly_named = [key for key in first_keys(facts, 'factor.', 'structure.', 'composition.added', 'composition.removed')
                        if matches_name(facts[key]['title'], question.casefold())] if followup else []
@@ -734,10 +740,9 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
     investigated = None
     reader = None
     applied, status = False, selected.status
-    private = context.get('private', False)
     access, allowed = (('forbidden', frozenset()) if private
                        else policy(workspace, public=context.get('public', False)))
-    native = (selected.name == 'deepseek' and access == 'aggregate' and not summary and not private
+    native = (selected.name == 'deepseek' and access == 'aggregate' and not private
               and not flag('SPECTRUM_AI_LEGACY'))
     screened = synthetic_question(question) if native else screen_question(question)
     view, aliases = select_permissions(facts, access, allowed)
@@ -760,11 +765,18 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
                     if focus_factor is not None:
                         selection = next((key for key, fact in trusted_facts.items() if fact['detail'] == focus_factor),
                                          {'start': 'metric.start', 'end': 'metric.end'}.get(focus_factor))
-                    reader = Reader(trusted_facts, cross_section or (lambda _: {}), focus=selection)
-                    investigated = investigated_answer(selected, screened, external_history(history), reader, page=page,
+                    reader = Reader(trusted_facts, cross_section or (lambda _: {}), focus=selection, progress=progress)
+                    dialogue = external_history(history)
+                    recent = min(3, len(dialogue) // 2)
+                    previous_facts = {key: trusted_facts[key]['title']
+                                      for turn in history[-recent:] for key in (*turn.anchor, *turn.mentioned)
+                                      if key in trusted_facts} if recent else {}
+                    investigated = investigated_answer(
+                        selected, screened or 'Подготовь аналитическое резюме по текущему расчёту и диалогу.',
+                        dialogue, reader, page=page,
                         as_of=context.get('asOf') or report.get('after'), mode=report.get('mode', page),
                         metric=trusted_facts.get('metric.change', {}).get('meta', {}).get('metric') or report.get('target'),
-                        deep=ai_mode == 'deep')
+                        ai_mode=ai_mode, summary=summary, previous_facts=previous_facts)
                     facts.update(investigated.facts)
                     order = {'answer': investigated.answer, 'evidence': [], 'limits': []}
                     mentioned = [row['id'] for row in investigated.answer]
@@ -813,29 +825,45 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
                 AI_SLOTS.release()
         else:
             status = 'busy'
+    partial = reader.partial if reader is not None and not applied else []
+    cloud_failure = reader is not None and not applied and status not in ('forbidden', 'protected_question', 'no_data')
+    if cloud_failure:
+        # A local overview can answer a different question. Retain only evidence checked for this request.
+        facts.update(reader.read)
+        mentioned = list(dict.fromkeys(key for paragraph in partial for key in paragraph['fact_ids']))
+        order = {'answer': [rendered_fact(key, facts) for key in mentioned], 'limits': [], 'evidence': []}
+        main, nodes = mentioned, {}
+        if partial:
+            reader.progress('answer')
     kind = 'summary' if summary else 'dialogue'
     answer_refs = [ref for fact in order.get('answer', [])
                    for ref in (fact['id'], *facts.get(fact['id'], {}).get('meta', {}).get('inputs', []))]
     anchor = [ref for ref in [*main, *answer_refs] if facts.get(ref, {}).get('group') == 'contribution'][:1]
-    if followup and investigated is None:
+    if followup and investigated is None and not cloud_failure:
         anchor = following
     sections = [{'title': 'Аналитическое резюме' if summary and role == 'answer' else HEADINGS[role], 'facts': order[role]}
                 for role in HEADINGS if order.get(role)]
     empty = ''
     if not order.get('answer') and investigated is None:
-        empty = ('Уточните, какой вклад нужно исключить из разложения.' if followup
-                 else 'В текущем расчёте нет подтверждённых данных для ответа.')
+        if cloud_failure:
+            empty = 'Спектр AI не смог сформировать проверенное объяснение по этому вопросу.'
+        elif followup:
+            empty = 'Уточните, какой вклад нужно исключить из разложения.'
+        else:
+            empty = 'В текущем расчёте нет подтверждённых данных для ответа.'
         sections = []
-    checked = investigated.paragraphs if investigated is not None else ()
+    checked = investigated.paragraphs if investigated is not None else partial
     display = presentation(report, facts, main, order, nodes, narrative, checked=checked)
     share_history = native and status not in ('forbidden', 'protected_question') and allow_external and screened and display
     previous_text = '\n\n'.join(display['paragraphs'])[:5000] if share_history else ''
     return {'mode': 'llm' if applied else 'facts', 'status': status, 'provider': selected.name, 'analysisId': revision,
-            'model': selected.mode_model(ai_mode == 'deep') if investigated is not None else selected.model if applied else None, 'facts': [fact for section in sections for fact in section['facts']],
+            'model': selected.mode_model(reader.depth == 'deep') if investigated is not None else selected.model if applied else None, 'facts': [fact for section in sections for fact in section['facts']],
             'sections': sections, 'presentation': display,
             'empty': empty, 'kind': kind, 'page': page, 'workspaceId': workspace.get('id'),
             'dialogId': None if summary else continue_dialog(scope_id, history, mentioned, anchor,
                 screened if share_history else '', previous_text),
-            'aiMode': ai_mode, 'toolTrace': list(reader.trace) if reader is not None else [],
+            'aiMode': ai_mode, 'researchMode': reader.depth if reader is not None else None,
+            'escalated': reader.escalated if reader is not None else False, 'partial': bool(partial),
+            'toolTrace': list(reader.trace) if reader is not None else [],
             'toolRounds': reader.rounds if reader is not None else 0,
             'access': access, 'discardedClaims': discarded}

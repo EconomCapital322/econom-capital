@@ -815,6 +815,25 @@ export function analysisTab(state) {
   return '';
 }
 
+const researchStages = {
+  routing: 'Определяю глубину исследования',
+  factors: 'Изучаю факторный анализ',
+  scenarios: 'Получаю стрессовые сценарии',
+  ml: 'Исследую ML-диагностику',
+  calculate: 'Проверяю вычисления',
+  claims: 'Проверяю утверждения',
+  answer: 'Формирую ответ',
+  escalating: 'Перехожу к глубокому анализу',
+  portfolio: 'Изучаю структуру портфеля',
+  curves: 'Получаю кривые доходности',
+  quality: 'Проверяю качество расчёта',
+  methodology: 'Сверяю методологию',
+};
+
+export function researchStageLabel(stage) {
+  return Object.hasOwn(researchStages, stage) ? researchStages[stage] : '';
+}
+
 export function assistantStatus(state) {
   if (state.pending) return '<span class="assistant-status working"><i aria-hidden="true"></i>Готовит ответ</span>';
   const { health, answer } = state;
@@ -823,8 +842,9 @@ export function assistantStatus(state) {
   let tone = 'local';
   if (answer?.mode === 'llm') {
     title = answer.provider === 'deepseek'
-      ? answer.aiMode === 'deep' && answer.presentation?.composition === 'tool_investigation'
-        ? 'DeepSeek · глубокий анализ' : 'DeepSeek ответил'
+      ? (answer.researchMode ?? answer.aiMode) === 'deep' && answer.presentation?.composition === 'tool_investigation'
+        ? 'DeepSeek · глубокий анализ'
+        : answer.aiMode === 'auto' ? 'DeepSeek · быстрый ответ' : 'DeepSeek ответил'
       : 'Локальная модель ответила';
     tone = 'ready';
   } else if (answer?.status === 'forbidden' || !answer && health?.ai?.status === 'forbidden') {
@@ -901,7 +921,8 @@ ${esc(state.question)}</textarea>
         </div>
         <div id="assistant-modes" class="assistant-modes" role="group" aria-label="Режим DeepSeek"
           ${state.health?.ai?.provider === 'deepseek' && state.health?.llm ? '' : 'hidden'}>
-          <button type="button" data-action="assistant-mode" data-key="fast" aria-pressed="${state.aiMode !== 'deep'}">Быстрый</button>
+          <button type="button" data-action="assistant-mode" data-key="auto" aria-pressed="${state.aiMode === 'auto'}">Автоматический</button>
+          <button type="button" data-action="assistant-mode" data-key="fast" aria-pressed="${state.aiMode === 'fast'}">Быстрый</button>
           <button type="button" data-action="assistant-mode" data-key="deep" aria-pressed="${state.aiMode === 'deep'}"
             title="Ответ может занять больше времени.">Глубокий анализ</button>
         </div>
@@ -925,7 +946,8 @@ export function assistantConversation(state) {
     ${userQuestion(pending.summary ? summaryRequest : pending.question)}
     <div class="assistant-pending">
       <div class="assistant-byline">${assistantMark}<div><p class="assistant-author">Спектр AI</p>
-        <p class="assistant-working">${pending.summary ? 'Готовлю резюме…' : 'Готовлю ответ…'}</p></div></div>
+        <p class="assistant-working">${pending.summary ? 'Готовлю резюме…' : 'Готовлю ответ…'}</p>
+        <p data-research-stage role="status">${researchStageLabel(pending.stage)}</p></div></div>
       <button type="button" class="text-button" data-action="cancel-explanation">Отменить ожидание</button>
     </div>
   </div>` : '';
@@ -939,7 +961,7 @@ export function assistantConversation(state) {
     return `<section class="assistant-exchange">${userQuestion(question)}${explanation(answer)}${actions}</section>`;
   }).join('');
   const summary = state.assistantContext?.page === 'analysis' && state.summary
-    ? `<details class="assistant-history" ${state.answer === state.summary ? 'open' : ''}><summary>Сохранённое резюме</summary>
+    ? `<details class="assistant-history" ${state.answer === state.summary ? 'open' : ''}><summary>${state.summary.partial ? 'Часть резюме' : 'Сохранённое резюме'}</summary>
       ${explanation(state.summary)}</details>` : '';
   const notice = state.assistantMessage ? `<p class="assistant-notice note">${esc(state.assistantMessage)}</p>` : '';
   return summary + history + (pending?.regenerate ? '' : waiting) + notice;
@@ -955,13 +977,14 @@ export function explanation(answer) {
     unsupported_claim: 'Не удалось подтвердить вывод модели.',
     numeric_unverified: 'Числовое утверждение модели не подтверждено.', invalid_json: 'Ответ модели имеет неверный формат.',
     invalid_citations: 'Модель указала неподтверждённые источники.', review_response: 'Проверка ответа не завершилась.',
- tool_limit: 'Исследование достигло лимита шагов.',
+    tool_limit: 'Исследование достигло лимита шагов.',
     tool_required: 'Модель не открыла источники.', request_rejected: 'Провайдер отклонил запрос.',
     response_limit: 'Ответ модели превысил лимит.', context_limit: 'Контекст превышает лимит.',
     unavailable: 'AI временно недоступен.', busy: 'AI обрабатывает другой запрос.' };
   const mode = answer.mode === 'llm'
     ? (answer.provider === 'deepseek' ? 'Объяснение DeepSeek проверено по источникам.' : 'Факты подобраны локальной моделью.')
-    : (failures[answer.status] ? failures[answer.status] + ' ' : '') + 'Показаны проверенные факты расчёта.';
+    : answer.partial ? 'Подтверждена только часть ответа. Добавлены проверенные сведения по вопросу.'
+      : (failures[answer.status] ? failures[answer.status] + ' ' : '') + 'Показаны проверенные факты расчёта.';
   const check = answer.error || answer.empty ? '' : `<p class="checks-note${answer.mode !== 'llm' && failures[answer.status] && answer.status !== 'unconfigured' ? ' warning' : ''}">${esc(mode)}</p>`;
   const content = answer.error ? `<p class="status error">${esc(answer.error)}</p>` : answer.empty
     ? `<p class="note">${esc(answer.empty)}</p>`

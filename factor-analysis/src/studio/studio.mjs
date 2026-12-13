@@ -5,7 +5,7 @@ import { installTooltips } from './tooltips.mjs';
 import { installSelectMenus } from './select-menu.mjs';
 import { commandPalette } from './command-palette.mjs';
 import { animateContent, animatePage, captureIndicators, installPanels, motionAllowed, openPanel, requestClose, syncIndicators, transitionChart } from './motion.mjs';
-import { analysisChart, analysisPage, analysisTab, assistantConversation, assistantPanel, assistantStatus, comparisonPanel,
+import { analysisChart, analysisPage, analysisTab, assistantConversation, assistantPanel, assistantStatus, researchStageLabel, comparisonPanel,
   codes, dataPage, dealTable, driverReading, factorDetails, flowDialog, holdingsDateNote, holdingsOverview, instrumentResults, methodologyContent, metricName, pages, portfolioCurveNote, portfolioPage, reportChartTitles,
   portfolioPreview, portfolioProgress, reportTabs, scenarioPage, servicesList, titleOf, uploadBox } from './views.mjs';
 
@@ -34,7 +34,7 @@ const state = {
   mapping: null, preview: null, comparison: null, pair: null, pairDeal: null, health: null, generating: false,
   chart: 'waterfall', research: false, portfolioTab: 'builder', portfolioJob: null, sourceFormat: 'csv',
   question: '', assistantFactor: null, allowExternal: false, pending: null, assistantMessage: '',
-  assistantContext: null, dialogId: null, turns: [], summary: null, aiMode: 'fast',
+  assistantContext: null, dialogId: null, turns: [], summary: null, aiMode: 'auto',
   curveSelection: null,
 };
 const conversations = new Map();
@@ -860,6 +860,31 @@ function refreshAnswer(phase = '') {
   refreshAssistant();
 }
 
+function followResearch(progressId, controller) {
+  let timer;
+  let active = true;
+  async function poll() {
+    try {
+      const { stage } = await api('/api/explain-progress/' + progressId, { signal: controller.signal });
+      if (!active || explanationRequest !== controller || !state.pending) return;
+      const label = researchStageLabel(stage);
+      if (label && stage !== state.pending.stage) {
+        state.pending.stage = stage;
+        const text = assistant.querySelector('[data-research-stage]');
+        if (text) text.textContent = label;
+      }
+    } catch {
+      // The response can arrive even if the optional status endpoint is unavailable.
+    }
+    if (active && !controller.signal.aborted) timer = setTimeout(poll, 450);
+  }
+  timer = setTimeout(poll, 300);
+  return () => {
+    active = false;
+    clearTimeout(timer);
+  };
+}
+
 async function ask(form, summary = false, regenerate = false) {
   const context = state.assistantContext;
   if (!context || state.generating || state.pending) return;
@@ -879,18 +904,22 @@ async function ask(form, summary = false, regenerate = false) {
   explanationRequest = controller;
   state.pending = { question, summary, regenerate };
   refreshAnswer('sent');
+  const progressId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    byte => byte.toString(16).padStart(2, '0')).join('');
+  const stopProgress = followResearch(progressId, controller);
   let answer;
   try {
     const { key, title, subtitle, reportLabel, ...scope } = context;
     const response = await api('/api/explain', { body: { ...scope, question, summary,
-      dialogId: summary ? null : parentId, allowExternal: state.allowExternal,
-      aiMode: state.aiMode, regenerate }, signal: controller.signal });
+      dialogId: parentId, allowExternal: state.allowExternal,
+      aiMode: state.aiMode, regenerate, progressId }, signal: controller.signal });
     if (controller.signal.aborted || state.assistantContext?.key !== key || response.workspaceId !== scope.workspaceId
         || response.analysisId !== scope.analysisId || response.page !== scope.page) return;
     answer = response;
   } catch (error) {
     if (!controller.signal.aborted) answer = { error: error.message };
   } finally {
+    stopProgress();
     if (!controller.signal.aborted && explanationRequest === controller) {
       if (answer) {
         if (regenerate && answer.error) state.assistantMessage = answer.error;

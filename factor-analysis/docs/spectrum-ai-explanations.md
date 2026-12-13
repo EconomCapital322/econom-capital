@@ -34,3 +34,5 @@ python -m examples.assistant_conversations --data-dir /tmp/spectrum-demo --live 
 [Проверки нового цикла](../tests/test_assistant_agent.py) · [Регрессии ответов и конфиденциальности](../tests/test_llm.py) · [Браузерные проверки](../tests/browser.test.mjs)
 
 [Комплексный аудит после PR №28](ai-quality-audit/README.md)
+
+[Автоматический режим и повторная проверка на новом seed](ai-quality-audit/automatic-mode/README.md)

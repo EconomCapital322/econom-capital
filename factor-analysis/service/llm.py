@@ -81,11 +81,11 @@ class DeepSeekProvider(LLMProvider):
     def mode_model(self, deep):
         return (os.environ.get('DEEPSEEK_REASONING_MODEL') or 'deepseek-flash') if deep else self.model
 
-    def turn(self, messages, *, deadline, tools=None, deep=False):
+    def turn(self, messages, *, deadline, tools=None, deep=False, max_tokens=None):
         key = os.environ.get('DEEPSEEK_API_KEY', '').strip()
         if not key:
             raise ProviderError('unconfigured')
-        data = {'model': self.mode_model(deep), 'messages': messages, 'max_tokens': 8192 if deep else 3600, 'stream': False,
+        data = {'model': self.mode_model(deep), 'messages': messages, 'max_tokens': max_tokens or (8192 if deep else 3600), 'stream': False,
                 'thinking': {'type': 'enabled' if deep else 'disabled'},
                 'response_format': {'type': 'json_object'}}
         if deep:

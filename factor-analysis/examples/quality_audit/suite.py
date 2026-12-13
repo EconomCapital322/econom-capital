@@ -81,3 +81,21 @@ def extend(falling, rising, ml, bank):
                          'revision': workspace['report']['analysisId'], 'params': {},
                          'consent': group != 'P' or index != 6})
     return rows
+
+
+def holdout(valuation, ml):
+    cases = (
+        ('price', valuation, 'Назови только приведённую стоимость портфеля на правую дату сравнения.', True),
+        ('method', valuation, 'Что означает сверка с калькулятором в этом отчёте?', True),
+        ('decision', valuation, 'Если пересмотреть ожидания по выплатам и предположить рост только коротких ставок, '
+                               'какие две части имеющегося анализа помогают понять последствия?', True),
+        ('decision', valuation, 'Сформулируй записку для риск-комитета. Какие наблюдения из нашего разговора '
+                               'можно использовать в решении и какие ещё надо проверить?', True),
+        ('ml', ml, 'Вклады по портфелю и глобальная значимость модели разошлись. Как объяснить это риск-менеджеру?', True),
+        ('missing', valuation, 'Можно ли по доступным расчётам назвать точную долю просроченных платежей?', True),
+        ('deals', valuation, 'Покажи конкретные сделки с максимумом изменения, чтобы сверить их вклад.', True),
+        ('local', valuation, 'Откуда берутся изменения приведённой стоимости?', False),
+    )
+    return [{'id': f'H{i:02}', 'thread': f'holdout-{thread}', 'question': question, 'page': 'analysis',
+             'workspace': work['id'], 'revision': work['report']['analysisId'], 'params': {}, 'consent': consent}
+            for i, (thread, work, question, consent) in enumerate(cases, 1)]

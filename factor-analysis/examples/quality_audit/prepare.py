@@ -1,9 +1,9 @@
+import argparse
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import shutil
-import sys
 
 from examples.offline_demo import demo_settings
 from examples.serve_demo import restore_market
@@ -11,9 +11,14 @@ from examples.assistant_conversations import conversation_cases
 from service import server
 from service.explanations import analysis_sources
 from service.valuation import analyze_valuation
-from suite import extend
+from suite import extend, holdout
 
-root = Path(sys.argv[1]).resolve()
+parser = argparse.ArgumentParser(description='Создать синтетический портфель с архивными кривыми.')
+parser.add_argument('directory', type=Path)
+parser.add_argument('--seed')
+parser.add_argument('--holdout', action='store_true')
+args = parser.parse_args()
+root = args.directory.resolve()
 for name in ('market', 'fixtures', 'results'):
     (root / name).mkdir(parents=True, exist_ok=True)
 os.environ.update(SPECTRUM_CURVES_DIR=str(root / 'market'), SPECTRUM_LLM_ENABLED='0',
@@ -21,7 +26,13 @@ os.environ.update(SPECTRUM_CURVES_DIR=str(root / 'market'), SPECTRUM_LLM_ENABLED
 restore_market(root / 'market', server.atomic_write)
 server.DATA = root / 'fixtures'
 settings = demo_settings()
-seed_file = root / 'seed-workspace.json'
+if args.seed is not None:
+    settings['seed'] = args.seed
+manifest = root / 'scenario.json'
+if manifest.is_file() and json.loads(manifest.read_text())['settings']['seed'] != settings['seed']:
+    raise SystemExit('Для другого seed укажите новый каталог аудита.')
+seed_file = root / ('seed-workspace-' + sha256(settings['seed'].encode()).hexdigest()[:12] + '.json'
+                    if args.seed is not None else 'seed-workspace.json')
 if seed_file.is_file():
     seed = json.loads(seed_file.read_text())
 else:
@@ -86,6 +97,8 @@ for i, (name, work, question, page, _context) in enumerate(original, 1):
     cases.append({'id': f'B{i:02}', 'thread': 'benchmark-' + name, 'question': question, 'page': page,
                   'workspace': selected['id'], 'revision': selected['report']['analysisId'], 'params': params})
 cases.extend(extend(falling, rising, ml, bank_sim))
+if args.holdout:
+    cases.extend(holdout(falling, ml))
 (root / 'cases.json').write_bytes(server.json_bytes(cases))
 truth = {}
 for key, work in fixtures.items():

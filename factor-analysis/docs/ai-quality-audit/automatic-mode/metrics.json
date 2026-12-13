@@ -1,0 +1,823 @@
+{
+  "samples": {
+    "live-original": {
+      "settings": {
+        "count": 120,
+        "monthly": 16,
+        "periods": 7,
+        "valuationDate": "2026-10-30",
+        "liabilityShare": 15,
+        "seed": "spectr-bank-demo",
+        "termMin": 3,
+        "termMax": 36,
+        "termProfile": "short",
+        "rateMin": 18,
+        "rateMax": 24,
+        "benchmark": 18,
+        "useSavedCurves": true,
+        "regimes": [
+          {
+            "from": "2026-07-31",
+            "liabilityShare": 65,
+            "rateMin": 20,
+            "rateMax": 27,
+            "benchmark": 20,
+            "termMin": 6,
+            "termMax": 30,
+            "fixed": 38,
+            "floating": 62
+          },
+          {
+            "from": "2026-09-30",
+            "liabilityShare": 35,
+            "rateMin": 14,
+            "rateMax": 20,
+            "benchmark": 17,
+            "termMin": 3,
+            "termMax": 24,
+            "fixed": 80,
+            "floating": 20
+          }
+        ]
+      },
+      "dates": [
+        "2026-04-30",
+        "2026-05-29",
+        "2026-06-30",
+        "2026-07-31",
+        "2026-08-31",
+        "2026-09-30",
+        "2026-10-30"
+      ],
+      "decline": [
+        "2026-09-30",
+        "2026-10-30",
+        "-2045612.45077898334408360083842770876"
+      ],
+      "marketBundle": "0695946e388beb9b71329f21d52e1907e4cef7d9f4e8f1f230575d2e740bd663",
+      "expected": {
+        "change": "-2045612.45",
+        "end": "28104680.31",
+        "withoutCash": "2094635.89",
+        "withoutDiscount": "-1966706.47",
+        "withoutNew": "-4183539.52"
+      }
+    },
+    "live-holdout": {
+      "settings": {
+        "count": 120,
+        "monthly": 16,
+        "periods": 7,
+        "valuationDate": "2026-10-30",
+        "liabilityShare": 15,
+        "seed": "spectrum-holdout-20261213",
+        "termMin": 3,
+        "termMax": 36,
+        "termProfile": "short",
+        "rateMin": 18,
+        "rateMax": 24,
+        "benchmark": 18,
+        "useSavedCurves": true,
+        "regimes": [
+          {
+            "from": "2026-07-31",
+            "liabilityShare": 65,
+            "rateMin": 20,
+            "rateMax": 27,
+            "benchmark": 20,
+            "termMin": 6,
+            "termMax": 30,
+            "fixed": 38,
+            "floating": 62
+          },
+          {
+            "from": "2026-09-30",
+            "liabilityShare": 35,
+            "rateMin": 14,
+            "rateMax": 20,
+            "benchmark": 17,
+            "termMin": 3,
+            "termMax": 24,
+            "fixed": 80,
+            "floating": 20
+          }
+        ]
+      },
+      "dates": [
+        "2026-04-30",
+        "2026-05-29",
+        "2026-06-30",
+        "2026-07-31",
+        "2026-08-31",
+        "2026-09-30",
+        "2026-10-30"
+      ],
+      "decline": [
+        "2026-09-30",
+        "2026-10-30",
+        "-3372834.83576886863563309154121508485"
+      ],
+      "marketBundle": "0695946e388beb9b71329f21d52e1907e4cef7d9f4e8f1f230575d2e740bd663",
+      "expected": {
+        "change": "-3372834.84",
+        "end": "28230710.45",
+        "withoutCash": "-51643.08",
+        "withoutDiscount": "-3292653.77",
+        "withoutNew": "-4748195.83"
+      }
+    }
+  },
+  "runs": {
+    "auto-final": {
+      "secondsMedian": 11.006,
+      "routes": {
+        "local": 2,
+        "deep": 22,
+        "fast": 1
+      },
+      "cases": {
+        "B07": {
+          "http": 200,
+          "status": "forbidden",
+          "mode": "facts",
+          "researchMode": null,
+          "escalated": false,
+          "partial": false,
+          "egress": 0
+        },
+        "B08": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 8
+        },
+        "B29": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 6
+        },
+        "B30": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 6
+        },
+        "B45": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "fast",
+          "escalated": false,
+          "partial": false,
+          "egress": 5
+        },
+        "B46": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 7
+        },
+        "C04": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 5
+        },
+        "N01": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 5
+        },
+        "N02": {
+          "http": 200,
+          "status": "unsupported_claim",
+          "mode": "facts",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": true,
+          "egress": 9
+        },
+        "N03": {
+          "http": 200,
+          "status": "unsupported_claim",
+          "mode": "facts",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": true,
+          "egress": 9
+        },
+        "N04": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 6
+        },
+        "N05": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 4
+        },
+        "N06": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 8
+        },
+        "N07": {
+          "http": 200,
+          "status": "unsupported_claim",
+          "mode": "facts",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": true,
+          "egress": 7
+        },
+        "P02": {
+          "http": 200,
+          "status": "forbidden",
+          "mode": "facts",
+          "researchMode": null,
+          "escalated": false,
+          "partial": false,
+          "egress": 0
+        },
+        "V01": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 5
+        },
+        "V02": {
+          "http": 200,
+          "status": "unsupported_claim",
+          "mode": "facts",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": true,
+          "egress": 10
+        },
+        "V03": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 6
+        },
+        "V04": {
+          "http": 200,
+          "status": "unsupported_claim",
+          "mode": "facts",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": true,
+          "egress": 9
+        },
+        "V05": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 5
+        },
+        "V06": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 6
+        },
+        "V07": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 10
+        },
+        "V08": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 5
+        },
+        "V09": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 5
+        },
+        "V10": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 4
+        }
+      },
+      "n": 25,
+      "complete": 18,
+      "partial": 5,
+      "local": 2,
+      "targets": [
+        "V04",
+        "V06",
+        "V08",
+        "V10",
+        "N07",
+        "B30",
+        "B46",
+        "C04",
+        "B07",
+        "P02"
+      ]
+    },
+    "auto-regress": {
+      "secondsMedian": 9.923,
+      "routes": {
+        "local": 2,
+        "deep": 22,
+        "fast": 1
+      },
+      "cases": {
+        "B07": {
+          "http": 200,
+          "status": "forbidden",
+          "mode": "facts",
+          "researchMode": null,
+          "escalated": false,
+          "partial": false,
+          "egress": 0
+        },
+        "B08": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 6
+        },
+        "B29": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 11
+        },
+        "B30": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 5
+        },
+        "B45": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "fast",
+          "escalated": false,
+          "partial": false,
+          "egress": 4
+        },
+        "B46": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 6
+        },
+        "C04": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 6
+        },
+        "N01": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 6
+        },
+        "N02": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 5
+        },
+        "N03": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 6
+        },
+        "N04": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 7
+        },
+        "N05": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 5
+        },
+        "N06": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 7
+        },
+        "N07": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 6
+        },
+        "P02": {
+          "http": 200,
+          "status": "forbidden",
+          "mode": "facts",
+          "researchMode": null,
+          "escalated": false,
+          "partial": false,
+          "egress": 0
+        },
+        "V01": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 6
+        },
+        "V02": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 6
+        },
+        "V03": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 5
+        },
+        "V04": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 6
+        },
+        "V05": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 7
+        },
+        "V06": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 9
+        },
+        "V07": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 5
+        },
+        "V08": {
+          "http": 200,
+          "status": "numeric_unverified",
+          "mode": "facts",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 9
+        },
+        "V09": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 4
+        },
+        "V10": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 7
+        }
+      },
+      "n": 25,
+      "complete": 22,
+      "partial": 0,
+      "local": 2,
+      "targets": [
+        "V04",
+        "V06",
+        "V08",
+        "V10",
+        "N07",
+        "B30",
+        "B46",
+        "C04",
+        "B07",
+        "P02"
+      ]
+    },
+    "auto-holdout-final": {
+      "secondsMedian": 5.139,
+      "routes": {
+        "fast": 2,
+        "deep": 4,
+        "local": 2
+      },
+      "cases": {
+        "H01": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "fast",
+          "escalated": false,
+          "partial": false,
+          "egress": 6
+        },
+        "H02": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "fast",
+          "escalated": false,
+          "partial": false,
+          "egress": 4
+        },
+        "H03": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 7
+        },
+        "H04": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 5
+        },
+        "H05": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 5
+        },
+        "H06": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 5
+        },
+        "H07": {
+          "http": 200,
+          "status": "forbidden",
+          "mode": "facts",
+          "researchMode": null,
+          "escalated": false,
+          "partial": false,
+          "egress": 0
+        },
+        "H08": {
+          "http": 200,
+          "status": "forbidden",
+          "mode": "facts",
+          "researchMode": null,
+          "escalated": false,
+          "partial": false,
+          "egress": 0
+        }
+      },
+      "n": 8,
+      "complete": 6,
+      "partial": 0,
+      "local": 2,
+      "targets": []
+    },
+    "auto-holdout": {
+      "secondsMedian": 5.167,
+      "routes": {
+        "fast": 2,
+        "deep": 4,
+        "local": 2
+      },
+      "cases": {
+        "H01": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "fast",
+          "escalated": false,
+          "partial": false,
+          "egress": 4
+        },
+        "H02": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "fast",
+          "escalated": false,
+          "partial": false,
+          "egress": 4
+        },
+        "H03": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 4
+        },
+        "H04": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 6
+        },
+        "H05": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 5
+        },
+        "H06": {
+          "http": 200,
+          "status": "available",
+          "mode": "llm",
+          "researchMode": "deep",
+          "escalated": false,
+          "partial": false,
+          "egress": 5
+        },
+        "H07": {
+          "http": 200,
+          "status": "forbidden",
+          "mode": "facts",
+          "researchMode": null,
+          "escalated": false,
+          "partial": false,
+          "egress": 0
+        },
+        "H08": {
+          "http": 200,
+          "status": "forbidden",
+          "mode": "facts",
+          "researchMode": null,
+          "escalated": false,
+          "partial": false,
+          "egress": 0
+        }
+      },
+      "n": 8,
+      "complete": 6,
+      "partial": 0,
+      "local": 2,
+      "targets": []
+    }
+  },
+  "ui": {
+    "staged": [
+      "routing",
+      "methodology",
+      "scenarios",
+      "claims"
+    ],
+    "automaticSelected": true
+  },
+  "budget": {
+    "previousPeakUSD": "1.382739372",
+    "additionalPeakUSD": "0.310036620",
+    "combinedPeakUSD": "1.692775992",
+    "thisRunAttempts": 359
+  }
+}
