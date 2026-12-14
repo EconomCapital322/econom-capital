@@ -7,6 +7,7 @@
 #include <thread>
 
 #include "cfcore/date.hpp"
+#include "cfcore/task_pool.hpp"
 
 #ifdef __FAST_MATH__
 #error "cfcore нельзя собирать с -ffast-math: ломается суммирование Ньюмана"
@@ -28,6 +29,8 @@ struct ChunkResult {
     std::vector<DealSummary> summaries;
     std::vector<DealError> errors;
     std::vector<EventDetail> event_details;
+    std::vector<RiskAllocation> risk_allocations;
+    std::map<int32_t, PrepaymentPortfolio> prepayment_portfolios;
 };
 
 void process_chunk(std::span<const Deal> deals, const DealArena& arena, const Policy& policy,
@@ -40,8 +43,9 @@ void process_chunk(std::span<const Deal> deals, const DealArena& arena, const Po
         DealSummary summary;
         const bool trace_deal = options.trace_deal == deal.instrument_id;
         EventTrace* deal_trace = nullptr;
-        if (trace_deal || options.keep_repricing) {
-            trace.repricing_only = !trace_deal;
+        const bool trace_risk = options.risk_coupons && deal.rate_type == RateType::Float;
+        if (trace_deal || options.keep_repricing || trace_risk) {
+            trace.repricing_only = !trace_deal && !trace_risk;
             trace.rows.clear();
             deal_trace = &trace;
         }
@@ -55,11 +59,20 @@ void process_chunk(std::span<const Deal> deals, const DealArena& arena, const Po
         }
         aggregate(deal, flows, bucketizer, result.accumulator);
         result.summaries.push_back(summary);
+        if (options.prepayment_rates && options.prepayment_rates->contains(deal.portfolio_key)) {
+            result.prepayment_portfolios[deal.portfolio_key].add(deal, flows, summary.closing_balance);
+        }
         if (options.keep_flows) {
             result.flows.insert(result.flows.end(), flows.begin(), flows.end());
         }
-        if (deal_trace) {
+        if (options.risk_coupons) {
+            allocate_risk(deal, arena, policy, flows, trace.rows, *options.risk_coupons, result.risk_allocations);
+        }
+        if (trace_deal) {
             result.event_details.insert(result.event_details.end(), trace.rows.begin(), trace.rows.end());
+        } else if (options.keep_repricing) {
+            std::copy_if(trace.rows.begin(), trace.rows.end(), std::back_inserter(result.event_details),
+                         [](const EventDetail& row) { return row.type == EventType::RateReset; });
         }
     }
 }
@@ -109,6 +122,12 @@ int Bucketizer::bucket(Date date) const {
     }
     const Date* end = upper_ + (kBucketCount - 2);
     return static_cast<int>(std::lower_bound(upper_, end, date) - upper_) + 1;
+}
+
+std::optional<Date> Bucketizer::upper_bound(int bucket) const {
+    if (bucket == 0) return report_date_;
+    if (bucket < 0 || bucket >= kBucketCount - 1) return std::nullopt;
+    return upper_[bucket - 1];
 }
 
 void Accumulator::add(const BucketKey& key, std::span<const CashFlow> flows,
@@ -173,28 +192,58 @@ PortfolioResult run_portfolio(std::span<const Deal> deals, const DealArena& aren
         }
     };
 
-    const size_t thread_count = std::clamp<size_t>(options.threads, 1, std::max<size_t>(chunk_count, 1));
-    std::vector<std::thread> threads;
-    threads.reserve(thread_count - 1);
-    for (size_t t = 1; t < thread_count; ++t) {
-        threads.emplace_back(worker);
-    }
-    worker();
-    for (std::thread& thread : threads) {
-        thread.join();
-    }
-    if (failure) {
-        std::rethrow_exception(failure);
+    if (options.task_pool) {
+        options.task_pool->parallel_for(chunk_count, [&](size_t c) {
+            const size_t first = c * kChunkSize;
+            process_chunk(deals.subspan(first, std::min(kChunkSize, deals.size() - first)),
+                          arena, policy, options, chunks[c]);
+        });
+    } else {
+        const size_t thread_count = std::clamp<size_t>(options.threads, 1, std::max<size_t>(chunk_count, 1));
+        std::vector<std::thread> threads;
+        threads.reserve(thread_count - 1);
+        for (size_t t = 1; t < thread_count; ++t) {
+            threads.emplace_back(worker);
+        }
+        worker();
+        for (std::thread& thread : threads) {
+            thread.join();
+        }
+        if (failure) {
+            std::rethrow_exception(failure);
+        }
     }
 
     PortfolioResult result;
+    size_t flows = 0, summaries = 0, errors = 0, events = 0, risks = 0;
+    for (const auto& chunk : chunks) {
+        flows += chunk.flows.size();
+        summaries += chunk.summaries.size();
+        errors += chunk.errors.size();
+        events += chunk.event_details.size();
+        risks += chunk.risk_allocations.size();
+    }
+    result.flows.reserve(flows);
+    result.summaries.reserve(summaries);
+    result.errors.reserve(errors);
+    result.event_details.reserve(events);
+    result.risk_allocations.reserve(risks);
     for (ChunkResult& chunk : chunks) {
         result.accumulator.merge(chunk.accumulator);
         result.flows.insert(result.flows.end(), chunk.flows.begin(), chunk.flows.end());
+        // Release consumed chunks instead of holding a second full flow copy.
+        std::vector<CashFlow>().swap(chunk.flows);
         result.summaries.insert(result.summaries.end(), chunk.summaries.begin(), chunk.summaries.end());
         result.errors.insert(result.errors.end(), chunk.errors.begin(), chunk.errors.end());
         result.event_details.insert(result.event_details.end(), chunk.event_details.begin(),
                                     chunk.event_details.end());
+    }
+    for (auto& chunk : chunks) {
+        for (const auto& [key, portfolio] : chunk.prepayment_portfolios) {
+            result.prepayment_portfolios[key].merge(portfolio);
+        }
+        result.risk_allocations.insert(result.risk_allocations.end(),
+                                       chunk.risk_allocations.begin(), chunk.risk_allocations.end());
     }
     std::sort(result.errors.begin(), result.errors.end(),
               [](const DealError& a, const DealError& b) { return a.instrument_id < b.instrument_id; });

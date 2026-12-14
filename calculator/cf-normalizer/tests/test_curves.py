@@ -297,3 +297,49 @@ def test_no_valid_core_deals_cannot_publish_discounted_success(
     state = json.loads((tmp_path / "integration-status.json").read_text())
     assert state == {"status": "failed", "reason": "CFCORE_NO_VALID_DEALS"}
     assert not (tmp_path / "core/discounted_cashflows.csv").exists()
+
+
+def test_discounting_matches_across_transports(result, monkeypatch, tmp_path):
+    import os
+    import subprocess
+    from normalizer.__main__ import main
+
+    binary = os.getenv("CFCORE_BIN")
+    if not binary or not json.loads(subprocess.check_output([binary, "--features"]))["arrow"]:
+        pytest.skip("Columnar cfcore required")
+    source = Path(__file__).resolve().parents[2] / "examples/manual/simple-fixed-curves.json"
+    monkeypatch.setattr(CurvesClient, "result", lambda self, day: (validate_result(result, day), b"{}"))
+    baseline = None
+    for fmt in ("csv", "parquet", "arrow", "stream"):
+        out = tmp_path / fmt
+        transfer = ["--arrow-stream"] if fmt == "stream" else ["--format", fmt]
+        assert main([str(source), "--manual", "--output-dir", str(out), "--cfcore", binary,
+                     "--curves-url", "http://localhost", "--curve-scenario", "all", *transfer]) == 0
+        data = [(out / "core" / name).read_bytes() for name in
+                ("discounted_cashflows.csv", "discounted_deal_summary.csv")]
+        if baseline is None:
+            baseline = data
+        assert data == baseline
+        assert json.loads((out / "integration-status.json").read_text())["status"] == "ready"
+
+
+@pytest.mark.parametrize("bad,reason", [("USD;", "NORMALIZER_QUARANTINE"),
+                                         ("RUB;2026-10-31,100001", "CFCORE_INCOMPLETE")])
+def test_partial_portfolio_cannot_publish_pv(result, monkeypatch, tmp_path, bad, reason):
+    import os
+    from normalizer.__main__ import main
+
+    binary = os.getenv("CFCORE_BIN")
+    if not binary:
+        pytest.skip("CFCORE_BIN required")
+    source = tmp_path / "input.csv"
+    header = ("deal_id;report_dttm;deal_dttm;maturity_dttm;current_principal_amt;rate_type_cd;"
+              "interest_rate;day_convention_cd;discriminator;currency_id;principal_payment\n")
+    row = ";2026-07-31;2026-07-31;2026-10-31;100000;FIXED;0.1;ACT/365;SIMPLE;"
+    source.write_text(header + "1" + row + "RUB;\n2" + row + bad + "\n")
+    monkeypatch.setattr(CurvesClient, "result", lambda self, day: (validate_result(result, day), b"{}"))
+    assert main([str(source), "--output-dir", str(tmp_path), "--cfcore", binary,
+                 "--curves-url", "http://localhost"]) == 2
+    state = json.loads((tmp_path / "integration-status.json").read_text())
+    assert state == {"status": "failed", "reason": reason, "rejected": 1}
+    assert not (tmp_path / "core/discounted_cashflows.csv").exists()

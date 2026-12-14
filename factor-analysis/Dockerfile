@@ -11,7 +11,7 @@ FROM python:3.12-slim-bookworm AS build
 RUN apt-get update && apt-get install -y --no-install-recommends cmake g++ make libgtest-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY calculator /app/calculator
-RUN cmake -S /app/calculator -B /app/calculator/build -DCMAKE_BUILD_TYPE=Release \
+RUN cmake -S /app/calculator -B /app/calculator/build -DCMAKE_BUILD_TYPE=Release -DCFCORE_WITH_ARROW=OFF \
     && cmake --build /app/calculator/build --target cfcore_cli -j 2
 
 FROM python:3.12-slim-bookworm

@@ -10,10 +10,17 @@ namespace cfcore {
 
 namespace {
 
+bool history_covers_report(const Deal& deal, const DealArena& arena) {
+    return !arena.indicator_fixings.empty() &&
+           (!arena.fallback_fixings || deal.report_date <= arena.indicator_fixings.back().date);
+}
+
 // Значение индикатора. До даты отчёта берём историю, дальше последнее известное значение.
 std::optional<double> indicator_on(const Deal& deal, const DealArena& arena, Date date,
                                    RateSource* source) {
-    if ((date <= deal.report_date || !deal.indicator_rate) && !arena.indicator_fixings.empty()) {
+    // Explicit history overrides the deal at every reset, including future resets.
+    if ((!deal.indicator_rate || !arena.fallback_fixings) &&
+        history_covers_report(deal, arena)) {
         const Date known_on = std::min(date, deal.report_date);
         if (const auto value = last_known_rate(arena.indicator_fixings, known_on)) {
             if (source) {
@@ -22,6 +29,7 @@ std::optional<double> indicator_on(const Deal& deal, const DealArena& arena, Dat
             return value;
         }
     }
+    if (arena.external_fixings && !arena.fallback_fixings) return std::nullopt;
     if (source && deal.indicator_rate) {
         *source = RateSource::DealIndicator;
     }
@@ -57,8 +65,9 @@ std::optional<double> contractual_rate_on(const Deal& deal, const DealArena& are
 
     const auto lag = deal.indicator_lag_days.value_or(0);
     const int64_t fixing_date = static_cast<int64_t>(reset_date) - lag;
-    if (arena.external_fixings || !arena.indicator_fixings.empty()) {
-        if (fixing_date < std::numeric_limits<Date>::min()) {
+    if ((!arena.fallback_fixings || !deal.indicator_rate) &&
+        (arena.external_fixings || !arena.indicator_fixings.empty())) {
+        if (!history_covers_report(deal, arena) || fixing_date < std::numeric_limits<Date>::min()) {
             return std::nullopt;
         }
         const Date known_on = std::min(static_cast<Date>(fixing_date), deal.report_date);
@@ -113,6 +122,9 @@ ErrorCode settle(const Deal& deal, const DealArena& arena, const Policy& policy,
             return ErrorCode::MissingRate;
         }
         payment = annuity_payment(balance, *report_rate, principal_left);
+        if (!std::isfinite(payment)) {
+            return ErrorCode::NonFiniteResult;
+        }
     }
 
     const auto pay_interest = [&](Date date) {
@@ -137,6 +149,9 @@ ErrorCode settle(const Deal& deal, const DealArena& arena, const Policy& policy,
         const double fraction = year_fraction(accrual_from, event.date, day_count);
         const double interest_accrued = interest_amount(balance, rate, fraction);
         accrued += interest_accrued;
+        if (!std::isfinite(accrued)) {
+            return ErrorCode::NonFiniteResult;
+        }
         accrued_fraction += fraction;
         accrual_from = std::max(accrual_from, event.date);
 
@@ -147,6 +162,8 @@ ErrorCode settle(const Deal& deal, const DealArena& arena, const Policy& policy,
         std::optional<double> included;
         switch (event.type) {
             case EventType::InterestPayment:
+                // CF exports are unsigned. Never silently discard a negative coupon.
+                if (accrued < 0.0) return ErrorCode::Unsupported;
                 included = opening_interest;
                 opening_interest.reset();
                 interest_paid = pay_interest(event.date);
@@ -212,6 +229,9 @@ ErrorCode settle(const Deal& deal, const DealArena& arena, const Policy& policy,
                 break;
             }
         }
+        if (!std::isfinite(rate) || !std::isfinite(payment)) {
+            return ErrorCode::NonFiniteResult;
+        }
         if (record) {
             trace->rows.push_back({deal.instrument_id, event.date, event.type, period_start, accrual_from,
                                    fraction, balance_before, balance, rate_before, rate, source,
@@ -222,6 +242,7 @@ ErrorCode settle(const Deal& deal, const DealArena& arena, const Policy& policy,
         }
     }
     // ДОПУЩЕНИЕ: проценты после последней процентной даты выплачиваются с последним событием.
+    if (accrued < 0.0) return ErrorCode::Unsupported;
     const double final_interest = pay_interest(accrual_from);
     if (trace && !trace->repricing_only && final_interest > 0.0) {
         trace->rows.push_back({deal.instrument_id, accrual_from, EventType::InterestPayment,
@@ -260,12 +281,12 @@ ErrorCode generate_cashflows(const Deal& deal, const DealArena& arena, const Pol
     if (ErrorCode code = validate(deal, arena); code != ErrorCode::Ok) {
         return code;
     }
+    if (deal.unsupported_indicator_lag) {
+        return ErrorCode::UnsupportedIndicatorLag;
+    }
     if (policy.is_contractual_v2()) {
         if (deal.accrued_interest.value_or(0.0) < 0.0) {
             return ErrorCode::InvalidNumber;
-        }
-        if (deal.unsupported_indicator_lag) {
-            return ErrorCode::UnsupportedIndicatorLag;
         }
         if (deal.indicator_lag_days.value_or(0) < 0 ||
             (deal.rate_type == RateType::Fixed && deal.indicator_lag_days.value_or(0) != 0)) {
@@ -296,13 +317,29 @@ ErrorCode generate_cashflows(const Deal& deal, const DealArena& arena, const Pol
     double total_principal = 0.0;
     double total_interest = 0.0;
     for (size_t i = first; code == ErrorCode::Ok && i < out.size(); ++i) {
-        if (!std::isfinite(out[i].amount)) {
+        if (!std::isfinite(out[i].amount) || !std::isfinite(out[i].rate_used)) {
             code = ErrorCode::NonFiniteResult;
         } else if (out[i].type == FlowType::Principal) {
             total_principal += out[i].amount;
         } else {
             total_interest += out[i].amount;
         }
+    }
+    DealSummary result;
+    if (code == ErrorCode::Ok && summary != nullptr) {
+        result.instrument_id = deal.instrument_id;
+        result.report_date = deal.report_date;
+        result.opening_principal = deal.outstanding_principal;
+        result.total_principal = total_principal;
+        result.total_interest = total_interest;
+        result.closing_balance = closing_balance;
+        result.flow_count = static_cast<int>(out.size() - first);
+        fill_current_interest(deal, info, *start_rate, policy, result);
+    }
+    if (code == ErrorCode::Ok &&
+        (!std::isfinite(total_principal) || !std::isfinite(total_interest) ||
+         !std::isfinite(closing_balance) || !std::isfinite(result.current_interest.value_or(0.0)))) {
+        code = ErrorCode::NonFiniteResult;
     }
     if (code != ErrorCode::Ok) {
         out.resize(first);
@@ -312,14 +349,7 @@ ErrorCode generate_cashflows(const Deal& deal, const DealArena& arena, const Pol
         return code;
     }
     if (summary != nullptr) {
-        *summary = DealSummary{};
-        summary->instrument_id = deal.instrument_id;
-        summary->opening_principal = deal.outstanding_principal;
-        summary->total_principal = total_principal;
-        summary->total_interest = total_interest;
-        summary->closing_balance = closing_balance;
-        summary->flow_count = static_cast<int>(out.size() - first);
-        fill_current_interest(deal, info, *start_rate, policy, *summary);
+        *summary = result;
     }
     return ErrorCode::Ok;
 }

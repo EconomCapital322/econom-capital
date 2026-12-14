@@ -1,13 +1,21 @@
+include(arrow.cmake)
 add_library(cfcore STATIC
   src/cashflow.cpp
   src/csv_io.cpp
+  src/columnar_io.cpp
   src/date.cpp
   src/engine.cpp
   src/finance.cpp
+  src/prepayment.cpp
+  src/risk.cpp
   src/schedule.cpp
   src/validate.cpp
 )
 target_include_directories(cfcore PUBLIC include PRIVATE src)
+if(CFCORE_WITH_ARROW)
+  target_compile_definitions(cfcore PRIVATE CFCORE_WITH_ARROW=1)
+  target_link_libraries(cfcore PUBLIC ${CFCORE_COLUMNAR_LIBRARIES})
+endif()
 
 # Настройки вычислений наследуются всеми, кто линкуется с ядром, включая тесты.
 add_library(cfcore_options INTERFACE)
@@ -36,7 +44,7 @@ if(NOT GTest_FOUND)
   FetchContent_MakeAvailable(googletest)
 endif()
 
-add_executable(cfcore_cli cli/main.cpp)
+add_executable(cfcore_cli cli/main.cpp cli/prepayment_cli.cpp)
 set_target_properties(cfcore_cli PROPERTIES OUTPUT_NAME cfcore)
 target_link_libraries(cfcore_cli PRIVATE cfcore)
 if(MINGW)
@@ -68,6 +76,19 @@ if(Python3_Interpreter_FOUND)
     Cli.test_unicode_paths_and_manifest Cli.test_manifest_round_trips_native_path)
   add_test(NAME Cli.RepricingAndTrace COMMAND ${CFCORE_CLI_TEST_COMMAND}
     Cli.test_repricing_reports_keep_financial_exports_identical Cli.test_trace_records_implicit_final_interest)
+  add_test(NAME Cli.Irrbb COMMAND ${CFCORE_CLI_TEST_COMMAND}
+    Cli.test_irrbb_allocations Cli.test_irrbb_incomplete_diagnostics)
+  add_test(NAME Cli.Prepayment COMMAND ${CFCORE_CLI_TEST_COMMAND}
+    Cli.test_prepayment_scenarios_and_conservation Cli.test_prepayment_validation_and_portfolio_rates)
+  add_test(NAME Cli.Pipeline COMMAND ${CFCORE_CLI_TEST_COMMAND}
+    Cli.test_reject_ambiguous_portfolio Cli.test_pipeline_multiple_batches_keep_order_errors_and_trace
+    Cli.test_csv_reordered_columns_and_empty_cells)
+  if(CFCORE_WITH_ARROW AND CFCORE_PYARROW_PYTHON)
+    add_test(NAME Cli.Columnar COMMAND "${CFCORE_PYARROW_PYTHON}" -m pytest
+      "${CMAKE_SOURCE_DIR}/cf-normalizer/tests/test_columnar_integration.py" -q)
+    set_tests_properties(Cli.Columnar PROPERTIES
+      ENVIRONMENT "CFCORE_BIN=$<TARGET_FILE:cfcore_cli>;PYTHONPATH=${CMAKE_SOURCE_DIR}/cf-normalizer/src")
+  endif()
   if(NOT WIN32)
     add_test(NAME Cli.ManifestEscapesSpecialCharacters COMMAND ${CFCORE_CLI_TEST_COMMAND}
       Cli.test_manifest_escapes_quotes_backslashes_and_controls)

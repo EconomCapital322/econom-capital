@@ -55,7 +55,9 @@ ErrorCode rule_dates(const PaymentRule& rule, Date cutoff, Date end,
     } else {
         step = -1;
     }
-    for (int j = step + 1;; ++j) {
+    // Не вычисляем шаги за месяцем или днём окончания, даже для очень большого периода.
+    const int last_step = first_guess_step(rule, end);
+    for (int j = step + 1; j <= last_step; ++j) {
         const Date date = rule_date(rule, j);
         if (date >= end) {
             return ErrorCode::Ok;
@@ -67,6 +69,7 @@ ErrorCode rule_dates(const PaymentRule& rule, Date cutoff, Date end,
             dates.push_back(date);
         }
     }
+    return ErrorCode::Ok;
 }
 
 struct DateSet {
@@ -227,6 +230,41 @@ ErrorCode add_contractual_resets(const Deal& deal, const DealArena& arena,
 
 }  // namespace
 
+ErrorCode next_planned_reset(const Deal& deal, const DealArena& arena, std::optional<Date>& next) {
+    next.reset();
+    const auto consider = [&](Date date) {
+        if (date > deal.report_date && (!next || date < *next)) {
+            next = date;
+        }
+    };
+    for (const Span span : {deal.reset_schedule, deal.final_rate_schedule}) {
+        for (const auto& item : std::span(arena.reset_items).subspan(span.offset, span.length)) {
+            if (item.date < deal.start_date || item.date > deal.maturity_date) {
+                next.reset();
+                return ErrorCode::InvalidSchedule;
+            }
+            consider(item.date);
+        }
+    }
+    if (deal.reset_rule.kind == PaymentRule::Kind::EndDate) {
+        consider(deal.maturity_date);
+    }
+    std::vector<Date> dates;
+    Date previous = 0;
+    bool has_previous = false;
+    const Date cutoff = std::max(deal.report_date, deal.start_date - 1);
+    const auto code = rule_dates(deal.reset_rule, cutoff, deal.maturity_date + 1,
+                                 dates, previous, has_previous);
+    if (code != ErrorCode::Ok) {
+        next.reset();
+        return code;
+    }
+    if (!dates.empty()) {
+        consider(dates.front());
+    }
+    return ErrorCode::Ok;
+}
+
 ErrorCode build_events(const Deal& deal, const DealArena& arena, const Policy& policy,
                        std::vector<Event>& events, ScheduleInfo& info) {
     static thread_local DateSet interest;
@@ -263,8 +301,24 @@ ErrorCode build_events(const Deal& deal, const DealArena& arena, const Policy& p
     if (code != ErrorCode::Ok) {
         return code;
     }
+    if (deal.amortization == AmortizationType::ANN && deal.interest_schedule.length) {
+        const auto listed = std::span(arena.interest_dates)
+                                .subspan(deal.interest_schedule.offset, deal.interest_schedule.length);
+        const auto first_future = std::upper_bound(listed.begin(), listed.end(), cutoff);
+        if (!std::equal(first_future, listed.end(), interest.dates.begin(), interest.dates.end()) ||
+            (first_future != listed.begin() &&
+             (!interest.has_previous || *(first_future - 1) != interest.previous))) {
+            return ErrorCode::InvalidSchedule;
+        }
+    }
     for (const Date date : interest.dates) {
         events.push_back({date, EventType::InterestPayment, std::nullopt});
+    }
+
+    // Check generated dates as well as explicit lists for forward-starting deals.
+    if (deal.start_date > deal.report_date &&
+        std::any_of(events.begin(), events.end(), [&](const Event& e) { return e.date < deal.start_date; })) {
+        return ErrorCode::InvalidSchedule;
     }
 
     // ДОПУЩЕНИЕ: если прошлых дат нет, проценты идут от начала сделки.

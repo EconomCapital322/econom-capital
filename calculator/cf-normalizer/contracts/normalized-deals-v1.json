@@ -117,7 +117,7 @@
     },
     {
       "name": "interest_payment_rule_day_num", "source": "interest_payment_rule_day_num", "csv_type": "int32", "parquet_type": "int32", "nullable": true,
-      "constraints": "0..31; absent means 0 to cfcore"
+      "constraints": "-1 or 0..31; -1 means last day of month; absent means 0 to cfcore"
     },
     {
       "name": "regular_payment_rule_start_dttm", "source": "regular_payment_rule_start_dttm", "csv_type": "iso_date", "parquet_type": "date32", "nullable": true
@@ -128,7 +128,7 @@
     },
     {
       "name": "regular_payment_rule_day_num", "source": "regular_payment_rule_day_num", "csv_type": "int32", "parquet_type": "int32", "nullable": true,
-      "constraints": "0..31; absent means 0 to cfcore"
+      "constraints": "-1 or 0..31; -1 means last day of month; absent means 0 to cfcore"
     },
     {
       "name": "repricing_rule_start_dttm", "source": "repricing_rule_start_dttm", "csv_type": "iso_date", "parquet_type": "date32", "nullable": true
@@ -139,7 +139,7 @@
     },
     {
       "name": "repricing_rule_day_num", "source": "repricing_rule_day_num", "csv_type": "int32", "parquet_type": "int32", "nullable": true,
-      "constraints": "-1 or 0..31; absent means 0 to cfcore"
+      "constraints": "-1 or 0..31; -1 means last day of month; absent means 0 to cfcore"
     },
     {
       "name": "interest_payment", "source": "interest_payment", "csv_type": "date_list", "parquet_type": "utf8", "nullable": true,

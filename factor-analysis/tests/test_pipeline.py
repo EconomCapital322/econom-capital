@@ -81,12 +81,18 @@ class PipelineTest(unittest.TestCase):
 
     def test_history_roundtrip_and_switches_scenario_without_cpp(self):
         work = self.workspace
-        raw = pack(self.folder, work['periods'], 'synthetic')
+        raw = pack(self.folder, work['periods'], 'synthetic', 'parallel_down')
         folder = self.data / 'roundtrip'
         folder.mkdir()
         with patch('service.integration.run', side_effect=AssertionError('Should not invoke C++ again')):
             details = unpack(raw, folder, self.update)
             self.assertEqual(details['portfolioSource'], 'synthetic')
+            self.assertEqual(details['scenario'], 'parallel_down')
+            last = details['periods'][-1]
+            target = next(x['delta'] for x in last['scenarios'] if x['code'] == 'parallel_down')
+            values = read_rows(folder / 'dataset.csv')
+            self.assertAlmostEqual(sum(float(r['stress_delta']) for r in values if r['date'] == last['date']),
+                                   target, places=6)
             self.assertEqual(details['periods'][-1]['sha256'], work['periods'][-1]['sha256'])
             with patch.object(server, 'DATA', self.data):
                 panel = server.extract_csv(server.text_of(folder))

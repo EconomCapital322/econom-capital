@@ -9,7 +9,7 @@ import re
 import shutil
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
-from .integration import (curve_metadata, discount_flows, read_rows, save_curves, summarize, write_rows)
+from .integration import (CODES, curve_metadata, discount_flows, read_rows, save_curves, summarize, write_rows)
 from .valuation import FILES, METHOD, load_snapshot, report_date, verify_snapshot_source
 
 MAX_ARCHIVE = 16_000_000
@@ -26,7 +26,7 @@ def classify(value):
     return 'external'
 
 
-def pack(folder, periods, provenance):
+def pack(folder, periods, provenance, scenario='parallel_up'):
     buffer = BytesIO()
     with ZipFile(buffer, 'w', compression=ZIP_DEFLATED, compresslevel=4) as archive:
         expanded = 0
@@ -42,7 +42,7 @@ def pack(folder, periods, provenance):
                 if expanded > MAX_EXPANDED:
                     raise ValueError('История слишком велика для ZIP. Выгрузите файлы по датам.')
                 archive.write(entry, f'{day}/{name}')
-        manifest = json.dumps({'format': FORMAT, 'method': METHOD, 'portfolioSource': classify(provenance), 'dates': dates}).encode()
+        manifest = json.dumps({'format': FORMAT, 'method': METHOD, 'portfolioSource': classify(provenance), 'dates': dates, 'scenario': scenario}).encode()
         if expanded + len(manifest) > MAX_EXPANDED:
             raise ValueError('История слишком велика для ZIP. Выгрузите файлы по датам.')
         archive.writestr('manifest.json', manifest)
@@ -82,6 +82,9 @@ def unpack(raw, folder, update):
             manifest = json.loads(archive.read('manifest.json')) if 'manifest.json' in seen else {}
             if not isinstance(manifest, dict) or (manifest and (manifest.get('format') != FORMAT or manifest.get('method') != METHOD)):
                 raise ValueError('Неизвестная версия истории или методики.')
+            scenario = manifest.get('scenario', 'parallel_up')
+            if scenario not in CODES or scenario == 'base':
+                raise ValueError('Некорректный стрессовый сценарий в истории.')
             checks = {}
             if manifest:
                 dates = manifest.get('dates')
@@ -117,7 +120,7 @@ def unpack(raw, folder, update):
         discount_flows(core, inputs, curves, 'all')
         (root / FILES[3]).write_bytes(saved_pv)
         try:
-            rows, metrics = summarize(report_date(day), contracts, curves, core, flows, 'parallel_up')
+            rows, metrics = summarize(report_date(day), contracts, curves, core, flows, scenario)
         except (KeyError, TypeError, ValueError) as error:
             raise ValueError(f'{day}. Входной файл не соответствует нормализованной схеме калькулятора v1.') from error
         dataset.extend(rows)
@@ -128,7 +131,7 @@ def unpack(raw, folder, update):
                         'curveSource': 'fixture' if curves.get('source') == 'synthetic_fixture' else 'imported'})
     write_rows(folder / 'dataset.csv', dataset, dataset[0].keys())
     return {'source': 'historical', 'portfolioSource': classify(manifest.get('portfolioSource')), 'periods': periods,
-            'scenario': 'parallel_up', 'uniqueDeals': len(ids), 'snapshotCount': len(dataset), 'method': METHOD}
+            'scenario': scenario, 'uniqueDeals': len(ids), 'snapshotCount': len(dataset), 'method': METHOD}
 
 
 def revalue(source, destination, workspace, day, curves, raw, update):

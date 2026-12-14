@@ -746,7 +746,8 @@ class Handler(BaseHTTPRequestHandler):
                 workspace = load(folder)
                 if not workspace.get('periods'):
                     raise ValueError('В этом наборе есть только аналитическая таблица.')
-                return self.send_data(200, pack(folder, workspace['periods'], workspace.get('portfolioSource', 'synthetic')),
+                return self.send_data(200, pack(folder, workspace['periods'], workspace.get('portfolioSource', 'synthetic'),
+                                                workspace.get('scenario', 'parallel_up')),
                                       'application/zip', 'spectrum-history.zip')
             if (match := re.fullmatch(r"/api/export/(" + ID + r")/(dataset\.csv|workspace\.json)", path)):
                 folder = run_folder(match[1])
