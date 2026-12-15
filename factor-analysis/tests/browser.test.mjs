@@ -1789,6 +1789,61 @@ test('recovers the current revision, clears stale holdings, and scopes external 
     assert.equal(await consent.isChecked(), false);
     assert.equal((await ask()).allowExternal, false);
 
+    // Saving permission is optional and applies only to demo data and public curves.
+    configured = true;
+    const reopenAssistant = async () => {
+      await page.reload();
+      await page.locator('#waterfall').waitFor();
+      await page.locator('[data-action=open-global-assistant]').click();
+      await consent.waitFor();
+    };
+    await reopenAssistant();
+    const remember = page.getByRole('checkbox', { name: 'Запомнить в этом браузере' });
+    assert.equal(await consent.isChecked(), false);
+    await consent.check();
+    assert.equal(await remember.count(), 1);
+    assert.equal(await remember.isChecked(), false);
+    await remember.check();
+    await page.setViewportSize({ width: 320, height: 750 });
+    await record(page, '14-remember-deepseek-mobile', undefined, false);
+    assert.ok(await remember.isVisible());
+    assert.ok(await page.locator('#explain-form').evaluate(form => form.scrollWidth <= form.clientWidth + 1));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    assert.equal((await ask()).allowExternal, true);
+    await page.locator('[data-action=new-dialogue]').click();
+    assert.ok(await consent.isChecked() && await remember.isChecked());
+    await page.locator('[data-route=scenarios]').click();
+    await page.locator('.scenario-layout').waitFor();
+    assert.ok(await consent.isChecked() && await remember.isChecked());
+    await page.locator('[data-route=analysis]').click();
+    await reopenAssistant();
+    assert.ok(await consent.isChecked() && await remember.isChecked());
+    assert.equal((await ask()).allowExternal, true);
+    await remember.uncheck();
+    assert.ok(await consent.isChecked(), 'Forgetting keeps the current dialogue permission.');
+    await page.locator('[data-action=new-dialogue]').click();
+    assert.equal(await consent.isChecked(), false);
+    await consent.check();
+    await remember.check();
+    await consent.uncheck();
+    await reopenAssistant();
+    assert.equal(await consent.isChecked(), false);
+    assert.equal((await ask()).allowExternal, false);
+    await consent.check();
+    await remember.check();
+
+    // Permission saved for demo data must not opt in an allowlisted upload.
+    const work = await (await page.request.get(origin + '/api/workspace')).json();
+    await page.route('**/api/workspace', route => route.fulfill({
+      json: { ...work, assistantAccess: 'restricted' },
+    }), { times: 1 });
+    await reopenAssistant();
+    assert.equal(await consent.isChecked(), false);
+    await consent.check();
+    assert.equal(await remember.isVisible(), false);
+    await reopenAssistant();
+    assert.ok(await consent.isChecked() && await remember.isChecked());
+
     // The local server retains its real default upload policy despite the configured UI fixture.
     configured = true;
     await page.goto(origin + '/#data');
@@ -1803,6 +1858,7 @@ test('recovers the current revision, clears stale holdings, and scopes external 
     await page.locator('[data-action=open-global-assistant]').click();
     await page.locator('#assistant-offline summary').getByText('Только локально').waitFor();
     assert.equal(await consent.isEnabled(), false);
+    assert.equal(await remember.isVisible(), false);
     assert.equal(await modes.isVisible(), false);
     assert.equal((await ask()).allowExternal, false);
     assert.deepEqual(errors, []);
