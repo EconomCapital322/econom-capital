@@ -12,6 +12,7 @@ from hashlib import sha256
 import csv
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -92,6 +93,13 @@ def json_bytes(value):
 
 def invalid_json_constant(_value):
     raise ValueError("JSON не допускает NaN и бесконечность.")
+
+
+def finite_json_float(text):
+    number = float(text)
+    if not math.isfinite(number):
+        invalid_json_constant(text)
+    return number
 
 
 def atomic_write(path, value):
@@ -680,7 +688,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Некорректный размер запроса.") from exc
         if size < 1 or size > maximum or self.headers.get_content_type() != "application/json":
             raise ValueError("Проверьте формат и размер запроса.")
-        result = json.loads(self.rfile.read(size), parse_constant=invalid_json_constant)
+        result = json.loads(self.rfile.read(size), parse_constant=invalid_json_constant, parse_float=finite_json_float)
         if not isinstance(result, dict):
             raise ValueError("Ожидается объект JSON.")
         return result

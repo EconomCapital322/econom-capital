@@ -28,7 +28,7 @@ CALCULATION__SPEC_FILE=/absolute/path/to/linear-calculation-spec.json
 
 Для локальной проверки есть [пример спецификации](../base/examples/linear-calculation-spec.json).
 Для рабочего запуска нужны утверждённые сетка/day count и версия стрессового
-алгоритма вместо `example-stress-v1`. PostgreSQL/Worker настраиваются по [README](README.md).
+алгоритма вместо `example-stress-v1`. PostgreSQL/Worker настраиваются по [README модуля кривых](../README.md).
 MOEX-коннектор и стрессовый адаптер подключаются отдельно.
 
 ## Поведение

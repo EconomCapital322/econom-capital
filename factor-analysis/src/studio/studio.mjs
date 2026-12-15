@@ -148,7 +148,7 @@ function showCurveLocation(next) {
 
 function selectCurveRun(reportDate, runId) {
   if (curveLocation?.reportDate !== reportDate) return;
-  curveLocation = { reportDate, runId };
+  curveLocation = { ...curveLocation, runId };
   if (state.route === 'curves' && !curveRoute().workspaceId) showCurveLocation(curveLocation);
 }
 

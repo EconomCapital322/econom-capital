@@ -11,13 +11,14 @@ import subprocess
 import sys
 from collections import defaultdict
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from pathlib import Path
 from uuid import UUID
 
 from .fixtures import curve_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
+VALUATION_PRECISION = 44
 NORMALIZER = ROOT.parent / "calculator" / "cf-normalizer" / "src"
 sys.path.insert(0, str(NORMALIZER))
 
@@ -240,9 +241,16 @@ def portfolio_history(settings, destination, progress):
 
 
 def summarize(day, positions, curve_result, core_dir, flows, stress_code):
+    # Keep gross levels in the same precision as the valuation bridge. A small
+    # stress delta can disappear if either operand is converted to float first.
+    with localcontext(prec=VALUATION_PRECISION):
+        return _summarize(day, positions, curve_result, core_dir, flows, stress_code)
+
+
+def _summarize(day, positions, curve_result, core_dir, flows, stress_code):
     prices = defaultdict(dict)
     for record in read_rows(core_dir / "discounted_deal_summary.csv"):
-        prices[record["instrument_id"]][record["curveCode"]] = float(record["present_value"])
+        prices[record["instrument_id"]][record["curveCode"]] = Decimal(record["present_value"])
     if set(prices) != set(positions) or any(set(p) != set(CODES) for p in prices.values()):
         raise ValueError("Оценка калькулятора должна содержать все 7 сценариев для каждой сделки.")
     curves = {
@@ -255,25 +263,25 @@ def summarize(day, positions, curve_result, core_dir, flows, stress_code):
     curve_features = {"market_short": short, "market_long": long, "market_level": (one + middle + long) / 3,
                       "market_slope": long - one, "market_curvature": 2 * middle - one - long}
     one_year = day.replace(year=day.year + 1) if (day.month, day.day) != (2, 29) else day.replace(year=day.year + 1, day=28)
-    totals = defaultdict(float)
-    interest = defaultdict(float)
+    totals = defaultdict(Decimal)
+    interest = defaultdict(Decimal)
     for flow in flows:
         ident = flow["instrument_id"]
         if date.fromisoformat(flow["payment_date"]) <= one_year:
             sign = 1 if positions[ident]["side"] == "ASSET" else -1
-            amount = sign * float(flow["amount"])
+            amount = sign * Decimal(flow["amount"])
             totals[ident] += amount
             if flow["cash_flow_type"] == "INTEREST":
                 interest[ident] += amount
-    weighted_time = 0.0
-    by_bucket = defaultdict(lambda: defaultdict(float))
+    weighted_days = Decimal(0)
+    by_bucket = defaultdict(lambda: defaultdict(Decimal))
     with (core_dir / "discounted_cashflows.csv").open(encoding="utf-8-sig", newline="") as file:
         for flow in csv.DictReader(file):
-            value = float(flow["present_value"])
+            value = Decimal(flow["present_value"])
             by_bucket[flow["curveCode"]][flow["bucketLabel"]] += value
             if flow["curveCode"] == "base":
                 days = (date.fromisoformat(flow["payment_date"]) - day).days
-                weighted_time += days / 365 * value
+                weighted_days += days * value
 
     rows = []
     for deal_id, contract in positions.items():
@@ -294,13 +302,13 @@ def summarize(day, positions, curve_result, core_dir, flows, stress_code):
     totals_by_scenario = {code: sum(p[code] for p in prices.values()) for code in CODES}
     base = totals_by_scenario["base"]
     return rows, {
-        "scenarios": [{"code": code, "name": SCENARIOS[code], "pv": value, "delta": value - base}
+        "scenarios": [{"code": code, "name": SCENARIOS[code], "pv": float(value), "delta": float(value - base)}
                       for code, value in totals_by_scenario.items()],
-        "cash12": sum(totals.values()), "interest12": sum(interest.values()),
-        "duration": weighted_time / base if base else None,
+        "cash12": float(sum(totals.values())), "interest12": float(sum(interest.values())),
+        "duration": float(weighted_days / 365 / base) if base else None,
         "curves": curves,
         "bucketDeltas": {code: [
-            {"label": point["label"], "value": by_bucket[code][point["label"]] - by_bucket["base"][point["label"]]}
+            {"label": point["label"], "value": float(by_bucket[code][point["label"]] - by_bucket["base"][point["label"]])}
             for point in curves["base"]
         ] for code in CODES if code != "base"},
     }

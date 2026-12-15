@@ -1,4 +1,6 @@
 import base64
+from argparse import Namespace
+from contextlib import redirect_stdout
 import csv
 from datetime import date, timedelta
 from decimal import Decimal
@@ -14,13 +16,14 @@ import unittest
 from unittest.mock import MagicMock, patch
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from examples import assistant_conversations
 from examples.serve_demo import BUNDLE, restore_market
 from service import server
 from service.assistant_privacy import policy
 from service.cash_details import calculate_cash_details
 from service.explanations import explain
 from service.history import pack, unpack
-from service.integration import CODES, core_path, portfolio_history, read_rows, run, write_rows
+from service.integration import CODES, core_path, portfolio_history, read_rows, run, summarize, write_rows
 from service.reporting import export
 from service.valuation import FILES, TOLERANCE, analyze_valuation, load_snapshot
 from normalizer.curves import CurvesError
@@ -43,7 +46,8 @@ class RequestTest(unittest.TestCase):
 
     def test_payload_rejects_nonstandard_json_constants(self):
         handler = object.__new__(server.Handler)
-        for raw in (b'{"count":NaN}', b'{"count":Infinity}', b'{"count":-Infinity}'):
+        for raw in (b'{"count":NaN}', b'{"count":Infinity}', b'{"count":-Infinity}',
+                    b'{"rate":1e999}', b'{"settings":{"rate":-1e999}}'):
             with self.subTest(raw=raw):
                 handler.headers = Message()
                 handler.headers['Content-Type'] = 'application/json'
@@ -88,6 +92,46 @@ class PipelineTest(unittest.TestCase):
             answer = explain(work, 'Как повлияло изменение кривой?')
         self.assertEqual(answer['analysisId'], report['analysisId'])
         self.assertTrue(any('дисконтирования' in item['text'] for item in answer['facts']))
+
+    def test_stress_delta_survives_cancellation_in_portfolio_buckets_and_panel(self):
+        day = date(2026, 10, 30)
+        source = self.folder / day.isoformat()
+        curves = json.loads((source / FILES[-1]).read_bytes())
+        contract = read_rows(source / FILES[0], ';')[0]
+        # A cent of change is below one binary64 step at either gross level.
+        with TemporaryDirectory() as output:
+            core = Path(output)
+            rows = [{'instrument_id': key, 'curveCode': code, 'bucketLabel': '1y',
+                     'payment_date': '2027-10-30', 'present_value': value}
+                    for code in CODES for key, value in (
+                        ('A', '900000000000000.01' if code == 'base' else '900000000000000.00'),
+                        ('B', '-900000000000000.00'))]
+            for name in ('discounted_deal_summary.csv', 'discounted_cashflows.csv'):
+                write_rows(core / name, rows, rows[0].keys())
+            panel, metrics = summarize(day, {'A': contract, 'B': contract}, curves, core, [], 'parallel_up')
+        scenarios = {item['code']: item for item in metrics['scenarios']}
+        self.assertEqual(scenarios['base']['pv'], .01)
+        self.assertEqual(scenarios['parallel_up']['delta'], -.01)
+        self.assertEqual(math.fsum(row['value'] for row in metrics['bucketDeltas']['parallel_up']), -.01)
+        self.assertEqual(Decimal(str(panel[0]['stress_delta'])), Decimal('-.01'))
+
+    def test_local_conversation_replay_uses_the_current_workspace_folder(self):
+        args = Namespace(live=False, runs_dir=self.data, mode='fast', jobs=2, case=None, baseline=False)
+        output = StringIO()
+
+        def cases(work):
+            return [(name, work, 'Почему изменился NPV?', 'analysis', {}) for name in ('first', 'second')], {}
+
+        with patch.dict(os.environ), patch.object(server, 'DATA', self.data), redirect_stdout(output), \
+                patch.object(assistant_conversations, 'conversation_cases', side_effect=cases):
+            server.publish(self.folder, self.workspace)
+            assistant_conversations.run(args)
+        rows = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(sorted(row['index'] for row in rows), [1, 2])
+        for row in rows:
+            answer = row['answer']
+            self.assertEqual(answer['analysisId'], self.workspace['report']['analysisId'])
+            self.assertTrue(answer['facts'][0]['sources'])
 
     def test_history_roundtrip_and_switches_scenario_without_cpp(self):
         work = self.workspace

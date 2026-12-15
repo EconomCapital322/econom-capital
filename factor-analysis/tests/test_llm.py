@@ -12,7 +12,7 @@ from service.explanations import CACHE, DIALOGS, StaleDialog, explain, scope as 
 from service.deepseek_smoke import main as smoke_test
 from service.integration import LABELS
 from service.llm import NoRedirect, ProviderError, chat, provider
-from service.reporting import csv_bytes
+from service.reporting import csv_bytes, export
 
 
 SETTINGS = {'DEEPSEEK_API_KEY': 'fake-key-for-tests', 'DEEPSEEK_MODEL': 'deepseek-flash',
@@ -99,6 +99,19 @@ class ExplanationTest(unittest.TestCase):
         self.assertEqual(result['breakdown'][-1]['value'], '< 0,01 ₽')
         self.assertEqual(result['totals'][0]['value'], '0,00 ₽')
 
+    def test_compensating_flows_preserve_nonzero_change_in_brief_and_html(self):
+        work = workspace()
+        work['report'].update(method='calendar-bucket-v1', cashDetails=None, change=-.001, end=99.999,
+                              additions=24.999, decimal={'change': '-0.001'})
+        with patch.dict(os.environ, {'SPECTRUM_LLM_ENABLED': '0'}, clear=True):
+            answer = explain(work, '', summary=True)
+        content, _ = export(work['report'], 'analysis.html')
+        with self.subTest(output='html'):
+            self.assertIn('<td>Изменение</td><td>-0,001</td>', content.decode())
+        with self.subTest(output='ai'):
+            self.assertEqual(answer['presentation']['totals'][0]['value'], '−0,001 ₽')
+            self.assertIn('-0,001 ₽', next(f['text'] for f in answer['facts'] if f['id'] == 'metric.change'))
+
     def test_dominant_model_residual_does_not_imply_a_leading_cause(self):
         work = model_workspace()
         work['report'].update(residual=-25, change=-38, end=2680)
@@ -139,6 +152,19 @@ class ExplanationTest(unittest.TestCase):
         text = answer['presentation']['paragraphs'][0]
         self.assertIn('Новые и выбывшие сделки смягчили снижение', text)
         self.assertIn('30,00 ₽', text)
+
+    def test_compensation_cites_every_summand_when_labels_are_shortened(self):
+        work = model_workspace()
+        work['report'].update(change=0, end=2718, additions=0, exclusions=0, residual=0,
+                              factors=[{'key': 'principal', 'value': 15},
+                                       *({'key': f'driver_{i}', 'value': -i} for i in range(1, 6))])
+        with patch.dict(os.environ, {'SPECTRUM_LLM_ENABLED': '0'}, clear=True):
+            answer = explain(work, 'Какие факторы компенсируют друг друга?')
+        offset = next(row for row in answer['facts'] if row['id'] == 'comparison.offset')
+        self.assertIn('-15,00 ₽', offset['text'])
+        self.assertEqual({source['detail'] for source in offset['sources']},
+                         {'factor:' + item['key'] for item in work['report']['factors']})
+        self.assertIn('в разные стороны', offset['text'])
 
     def test_short_question_and_model_followups_select_the_right_topic(self):
         with patch.dict(os.environ, {'SPECTRUM_LLM_ENABLED': '0'}, clear=True):

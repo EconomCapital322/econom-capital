@@ -1,12 +1,22 @@
 """Versioned analytical exports and spreadsheet-safe text cells."""
 
 import csv
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP, localcontext
 from html import escape
 from io import StringIO
 import json
 
 from .panel import number
+
+
+def format_number(value, precision=2):
+    """Keep the sign of a nonzero change below display precision, as in the charts."""
+    number = Decimal(str(value))
+    with localcontext(rounding=ROUND_HALF_UP):
+        text = f'{number:z,.{precision}f}'
+        if number and abs(number) < Decimal(5).scaleb(-precision - 1):
+            text = f'{number.normalize():.3g}'
+    return text.replace(',', '\xa0').replace('.', ',')
 
 
 def spreadsheet_cell(value):
@@ -87,7 +97,7 @@ def html_report(report, ai):
     def fmt(value, precision=2):
         if value is None:
             return '—'
-        return f'{Decimal(str(value)):z,.{precision}f}'.replace(',', '\xa0').replace('.', ',')
+        return format_number(value, precision)
 
     def factor_value(key, value):
         if key in ('reconciliation', 'residual', 'numericalGap') and value is not None and report.get('unit') in ('₽', 'RUB'):
@@ -116,7 +126,8 @@ def html_report(report, ai):
                     'imported': 'Загруженные рыночные кривые', 'synthetic': 'Учебные кривые', 'fixture': 'Учебные кривые'}
     blocks = [f'<h1>{escape(target)}</h1>', html_table(['Параметр', 'Значение'], [
         ('Начальная дата', report['before']), ('Конечная дата', report['after']),
-        ('Изменение', fmt(report['change'])), ('Единица изменения', report.get('changeUnit', report.get('unit')) or 'Единицы столбца'),
+        ('Изменение', fmt(report.get('decimal', {}).get('change', report['change']))),
+        ('Единица изменения', report.get('changeUnit', report.get('unit')) or 'Единицы столбца'),
         ('Единица уровня', report.get('unit') or 'Единицы столбца'),
         ('Метод', report['method']), ('Модель', model.get('name')), ('Сценарий', scenario),
         ('Происхождение данных', portfolio_source.get(report.get('dataSource'))),
