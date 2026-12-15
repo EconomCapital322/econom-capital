@@ -989,7 +989,16 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
       await replyGate;
       await route.continue();
     }, { times: 1 });
+    let showStage;
+    const stageGate = new Promise(resolve => { showStage = resolve; });
+    const reportStage = async route => {
+      await stageGate;
+      await route.fulfill({ json: { stage: 'factors' } });
+    };
+    // Keep interception active until the delayed answer has actually been released.
+    await page.route('**/api/explain-progress/*', reportStage);
     const exchange = assistant.locator('.assistant-exchange');
+    let initialTop, progressLayout;
     try {
       await assistant.getByRole('button', { name: 'Какие факторы главные?' }).click();
       await exchange.getByText('Готовлю ответ…', { exact: true }).waitFor();
@@ -997,10 +1006,25 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
       assert.equal(await exchange.locator('.assistant-reply').count(), 0);
       assert.equal(await exchange.locator('.assistant-pending').evaluate(element =>
         element.getAnimations({ subtree: true }).some(animation => animation.playState === 'running')), true);
+      const pending = exchange.locator('.assistant-pending');
+      initialTop = await pending.locator('.assistant-mark').evaluate(element => element.offsetTop);
+      showStage();
+      await pending.getByText('Изучаю факторный анализ', { exact: true }).waitFor();
+      progressLayout = await pending.evaluate(element => ({
+        badgeTop: element.querySelector('.assistant-mark').offsetTop,
+        starAnimated: element.querySelector('.assistant-mark .icon').getAnimations().some(a => a.playState === 'running'),
+        cancelLeft: element.querySelector('button').offsetLeft,
+        stageLeft: element.querySelector('[data-research-stage]').offsetLeft,
+      }));
     } finally {
+      showStage();
       releaseReply();
     }
     await assistant.getByText('Показаны проверенные факты расчёта.', { exact: true }).waitFor();
+    await page.unroute('**/api/explain-progress/*', reportStage);
+    assert.equal(progressLayout.badgeTop, initialTop, 'Progress must not move the AI badge');
+    assert.ok(progressLayout.starAnimated, 'The star animates inside the stationary badge');
+    assert.equal(progressLayout.cancelLeft, progressLayout.stageLeft);
     assert.equal(await exchange.getByRole('article', { name: 'Ответ «Спектра»' }).getByText('Спектр AI').count(), 1);
     assert.equal(await exchange.getAttribute('data-enter'), 'reply');
     const followup = 'А без них?\nПоясни одним абзацем.';

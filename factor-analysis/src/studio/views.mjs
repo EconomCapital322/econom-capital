@@ -1071,9 +1071,10 @@ export function assistantConversation(state) {
   const waiting = pending ? `<div class="assistant-exchange">
     ${userQuestion(pending.summary ? summaryRequest : pending.question)}
     <div class="assistant-pending">
-      <div class="assistant-byline">${assistantMark}<div><p class="assistant-author">Спектр AI</p>
-        <p class="assistant-working">${pending.summary ? 'Готовлю резюме…' : 'Готовлю ответ…'}</p>
-        <p data-research-stage role="status">${researchStageLabel(pending.stage)}</p></div></div>
+      ${assistantMark}
+      <div><p class="assistant-author">Спектр AI</p>
+        <p class="assistant-working">${pending.summary ? 'Готовлю резюме…' : 'Готовлю ответ…'}</p></div>
+      <p data-research-stage role="status">${researchStageLabel(pending.stage)}</p>
       <button type="button" class="text-button" data-action="cancel-explanation">Отменить ожидание</button>
     </div>
   </div>` : '';
