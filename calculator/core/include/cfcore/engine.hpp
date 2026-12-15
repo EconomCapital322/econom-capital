@@ -10,8 +10,12 @@
 #include "cfcore/event.hpp"
 #include "cfcore/finance.hpp"
 #include "cfcore/policy.hpp"
+#include "cfcore/prepayment.hpp"
+#include "cfcore/risk.hpp"
 
 namespace cfcore {
+
+class TaskPool;
 
 enum class ErrorCode : uint8_t {
     Ok,
@@ -48,6 +52,8 @@ enum class InterestSource : uint8_t {
 const char* to_string(InterestSource source);
 
 // Итоги по сделке: из них восстанавливается проверка полного погашения.
+enum class ForecastWarning { None, FlatIndex, LastPoint };
+
 struct DealSummary {
     int64_t instrument_id = 0;
     double opening_principal = 0.0;
@@ -57,9 +63,11 @@ struct DealSummary {
     int flow_count = 0;
     std::optional<double> current_interest;
     InterestSource current_interest_source = InterestSource::Unavailable;
+    Date report_date = 0;
+    double total_subsidy = 0.0;
+    ForecastWarning loan_forecast = ForecastWarning::None;
+    ForecastWarning subsidy_forecast = ForecastWarning::None;
 };
-
-inline constexpr int kBucketCount = 19;
 
 // Номер бакета 0..18 для даты. Границы считаются один раз от даты отчёта.
 class Bucketizer {
@@ -67,6 +75,7 @@ public:
     explicit Bucketizer(Date report_date);
     int bucket(Date date) const;
     Date report_date() const { return report_date_; }
+    std::optional<Date> upper_bound(int bucket) const;
 
 private:
     Date report_date_;
@@ -84,6 +93,7 @@ struct BucketKey {
 struct BucketTotals {
     double principal[kBucketCount] = {};
     double interest[kBucketCount] = {};
+    double subsidy[kBucketCount] = {};
 };
 
 // Накопление потоков по ключу. map даёт одинаковый порядок вывода при любом запуске.
@@ -97,6 +107,7 @@ private:
     struct Sums {
         NeumaierSum principal[kBucketCount];
         NeumaierSum interest[kBucketCount];
+        NeumaierSum subsidy[kBucketCount];
     };
     std::map<BucketKey, Sums> sums_;
 };
@@ -111,6 +122,9 @@ struct RunOptions {
     bool keep_flows = false;
     bool keep_repricing = false;
     std::optional<int64_t> trace_deal = std::nullopt;
+    const RiskCoupons* risk_coupons = nullptr;
+    const PrepaymentRates* prepayment_rates = nullptr;
+    TaskPool* task_pool = nullptr;  // Optional shared read/compute/format executor.
 };
 
 struct PortfolioResult {
@@ -119,6 +133,8 @@ struct PortfolioResult {
     std::vector<DealSummary> summaries;
     std::vector<DealError> errors;
     std::vector<EventDetail> event_details;
+    std::vector<RiskAllocation> risk_allocations;
+    std::map<int32_t, PrepaymentPortfolio> prepayment_portfolios;
 };
 
 ErrorCode validate(const Deal& deal, const DealArena& arena);

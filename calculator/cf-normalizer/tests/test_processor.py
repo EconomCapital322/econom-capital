@@ -7,6 +7,7 @@ import polars as pl
 import pytest
 
 from normalizer.processor import OUTPUT_COLUMNS, normalize_deals
+from normalizer.product_rules import parse_product_rules
 from normalizer.reader import read_csv
 
 
@@ -60,6 +61,49 @@ def test_all_55_sample_deals():
     assert result.deals.filter(pl.col("deal_id") == "15")["side"][0] == "LIABILITY"
 
 
+def test_independent_subsidy_reset_does_not_confirm_customer_rate():
+    source = dict(
+        rate_type_cd="FLOAT", base_indicator="CBKEY1M", sub_rate_type_cd="FLOAT",
+        sub_float_indicator="CBKEY1M", sub_interest_rate="0.035",
+        sub_payment_rule_period_cd="1M", sub_repricing_rule_period_cd="1M",
+    )
+    flagged = normalize_deals(deals(source), contractual_v3=True)
+    assert flagged.deals["rate_type_cd"][0] == "FLOAT"
+    assert flagged.deals["sub_rate_type_cd"][0] == "FLOAT"
+    assert ("1", "rate_type_cd", "AMBIGUOUS_RATE_TYPE") in flagged.warnings.rows()
+
+    for fields in ({"repricing_rule_period_cd": "ENDDATE"}, {"base_indicator_rate": "0"}):
+        confirmed = normalize_deals(deals({**source, **fields}), contractual_v3=True)
+        assert "AMBIGUOUS_RATE_TYPE" not in confirmed.warnings["warning_code"].to_list()
+
+
+def test_product_rules_apply_only_to_client_and_fill_missing_prepayment_fields():
+    rules = parse_product_rules(pl.DataFrame({
+        "account_cd": ["DEMO"], "rate_type_cd": ["FIXED"],
+        "behavior_model_cd": ["ANNUALIZED_PERCENT"], "behavior_model_params": ["0.12"],
+    }))
+    source = dict(
+        account_cd="DEMO", rate_type_cd="FLOAT", base_indicator="CBKEY1M",
+        sub_rate_type_cd="FLOAT", sub_interest_rate="0.035", sub_float_indicator="CBKEY1M",
+        sub_payment_rule_period_cd="1M",
+    )
+    result = normalize_deals(deals(source), contractual_v3=True, product_rules=rules)
+    row = result.deals.row(0, named=True)
+    assert (row["rate_type_cd"], row["sub_rate_type_cd"], row["sub_float_indicator"]) == (
+        "FIXED", "FLOAT", "CBKEY1M",
+    )
+    assert (row["prepayment_model"], row["prepayment_rate"]) == ("ANNUALIZED_PERCENT", "0.12")
+
+    scheduled = normalize_deals(deals({**source, "prepayment_schedule": "2023-01-05,25"}),
+                                contractual_v3=True, product_rules=rules)
+    assert scheduled.deals["prepayment_model"][0] is None
+    assert scheduled.deals["prepayment_schedule"][0] == "2023-01-05,25"
+
+    conflicting = normalize_deals(deals({**source, "repricing_rule_period_cd": "1M"}),
+                                  contractual_v3=True, product_rules=rules)
+    assert conflicting.quarantine["reason_code"][0] == "CONFLICTING_PRODUCT_RATE_OVERRIDE"
+
+
 def test_csv_not_converted_to_cashflows():
     result = result_of(discriminator="ANN", regular_payment_rule_period_cd="1M")
     assert result.deals["principal_payment"][0] is None
@@ -86,6 +130,13 @@ def test_mappings_dates_and_zero():
     assert result_of().deals["accrued_interest"][0] is None
 
 
+@pytest.mark.parametrize("day_count", ["ACT_365", "ACT_ACT_ISDA"])
+def test_accepts_canonical_day_count_codes(day_count):
+    result = result_of(day_convention_cd=day_count)
+    assert result.quarantine.is_empty()
+    assert result.deals["day_convention_cd"][0] == day_count
+
+
 def test_portfolio_key_first_accepted_occurrence():
     frame = deals(
         {"deal_id": "1", "product": "mortgage", "behavior_model_cd": "A"},
@@ -97,6 +148,19 @@ def test_portfolio_key_first_accepted_occurrence():
     result = normalize_deals(frame)
     assert result.deals["portfolio_key"].to_list() == ["0", "1", "0", "2"]
     assert result.portfolio_keys == {("mortgage", "A"): 0, ("deposits", "B"): 1, ("", ""): 2}
+
+
+def test_import_keeps_explicit_side_and_key_and_reserves_that_key():
+    result = normalize_deals(deals(
+        {"deal_id": "1", "side": None, "portfolio_key": None},
+        {"deal_id": "2", "side": "LIABILITY", "portfolio_key": "0"},
+        {"deal_id": "3", "side": "ASSET", "portfolio_key": "7", "current_principal_amt": "-100"},
+        {"deal_id": "4", "side": "ASSET", "portfolio_key": str(2**31)},
+    ))
+    assert result.deals.select("deal_id", "side", "portfolio_key").rows() == [
+        ("1", "ASSET", "1"), ("2", "LIABILITY", "0"),
+    ]
+    assert result.quarantine.rows() == [("3", "INVALID_SIDE"), ("4", "INVALID_PORTFOLIO_KEY")]
 
 
 def test_float_external_fixings_optional():
@@ -127,9 +191,20 @@ def test_start_without_period_is_allowed():
     assert result.deals["repricing_rule_period_cd"][0] is None
 
 
-def test_repricing_last_day_but_not_interest_last_day():
-    assert result_of(repricing_rule_day_num="-1").deals["repricing_rule_day_num"][0] == "-1"
-    assert result_of(interest_payment_rule_day_num="-1").quarantine["reason_code"][0] == "INVALID_RULE"
+@pytest.mark.parametrize("prefix", ["interest_payment_rule", "regular_payment_rule", "repricing_rule"])
+@pytest.mark.parametrize("day", ["-1", "0", "31"])
+def test_payment_rule_day_boundaries(prefix, day):
+    column = f"{prefix}_day_num"
+    result = result_of(**{column: day})
+    assert result.quarantine.is_empty()
+    assert result.deals[column][0] == day
+
+
+@pytest.mark.parametrize("prefix", ["interest_payment_rule", "regular_payment_rule", "repricing_rule"])
+@pytest.mark.parametrize("day", ["-2", "32", "1.5"])
+def test_invalid_payment_rule_days(prefix, day):
+    result = result_of(**{f"{prefix}_day_num": day})
+    assert result.quarantine["reason_code"][0] == "INVALID_RULE"
 
 
 def test_extra_columns_are_ignored_and_optional_columns_may_be_absent():
@@ -166,10 +241,13 @@ def test_empty_input_preserves_output_schema():
         ({"report_dttm": "29.02.2023"}, "INVALID_DATE"),
         ({"report_dttm": "31.08.2201"}, "INVALID_DATE"),
         ({"maturity_dttm": "2022-08-31"}, "INVALID_DATE"),
+        ({"deal_dttm": "2050-06-16"}, "INVALID_DATE"),
         ({"current_principal_amt": "0"}, "INVALID_NUMBER"),
         ({"current_principal_amt": "NaN"}, "INVALID_NUMBER"),
         ({"current_principal_amt": "1e309"}, "INVALID_NUMBER"),
-        ({"interest_rate": "0,075"}, "INVALID_NUMBER"),
+        ({"interest_rate": "0,07,5"}, "INVALID_NUMBER"),
+        ({"current_principal_amt": "1 00,00"}, "INVALID_NUMBER"),
+        ({"current_principal_amt": "100%"}, "INVALID_NUMBER"),
         ({"interest_rate": "-0.01"}, "INVALID_NUMBER"),
         ({"floor_limit_interest_rate": "0.10", "cap_limit_interest_rate": "0.05"}, "INVALID_NUMBER"),
         ({"interest_payment_rule_period_cd": "0M"}, "INVALID_RULE"),
@@ -177,6 +255,7 @@ def test_empty_input_preserves_output_schema():
         ({"interest_payment_rule_period_cd": "9" * 5000 + "M"}, "INVALID_RULE"),
         ({"repricing_rule_day_num": "32"}, "INVALID_RULE"),
         ({"interest_payment": "2022-13-01"}, "INVALID_SCHEDULE"),
+        ({"interest_payment": "2050-06-16"}, "INVALID_SCHEDULE"),
         ({"principal_payment": "2022-09-01,-1"}, "INVALID_SCHEDULE"),
         ({"principal_payment": "2022-09-01,foo"}, "INVALID_SCHEDULE"),
         ({"principal_payment": "2022-09-01"}, "INVALID_SCHEDULE"),
@@ -208,3 +287,12 @@ def test_negative_float_spread_is_allowed():
     result = result_of(rate_type_cd="FLOAT", interest_rate="-0.01")
     assert result.quarantine.is_empty()
     assert result.deals["interest_rate"][0] == "-0.01"
+
+
+@pytest.mark.parametrize(("field", "value", "code"), [
+    ("indicator_lag_cd", "-1M", "UNSUPPORTED_INDICATOR_LAG"),
+    ("repricing_dttm_rate_schedule", "2023-01-01,0.12", "AMBIGUOUS_RATE_SCHEDULE"),
+])
+def test_base_does_not_discard_unsupported_rate_conditions(field, value, code):
+    result = result_of(rate_type_cd="FLOAT", **{field: value})
+    assert result.quarantine.rows() == [("1", code)]
