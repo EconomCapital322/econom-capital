@@ -60,3 +60,34 @@ HTTP-сбой нашего API не называется ошибкой MOEX б�
 Для запуска на нескольких датах нужны отдельные выходные каталоги. CLI не имеет
 общего изменяемого выбранного дня, поэтому поздний ответ не может переключить дату
 другой попытки. Файл статуса относится только к данной выходной папке.
+
+## cf-scenarios-v1
+
+Калькулятор публикует отдельный комплект результатов для управляемых запусков
+`discount_only` и `full_scenario`. Команда №3 должна читать комплект целиком по
+`scenario_manifest.json`. Для передачи результатов используйте только
+`contract: "cf-scenarios-v1"` со `status: "ready"` и статусом `ready` для
+каждого кода в `scenario_codes`. Поле `mode` определяет финансовую семантику.
+В `full_scenario` денежные потоки в папке сценария относятся к его собственной кривой.
+
+Файлы для передачи:
+
+- `scenario_deal_summary.csv` — `instrument_id,portfolio_key,side,scenario,pv_base,pv_scenario,dnpv`.
+- `scenario_product_summary.csv` — `portfolio_key,side,scenario,pv_base,pv_scenario,dnpv`.
+- `scenario_flow_bucket_summary.csv` — `side,cash_flow_type,bucket_label,scenario,pv_base,pv_scenario,dnpv`.
+- `scenario_portfolio_summary.csv` — `report_date,scenario,assets_pv,liabilities_pv,portfolio_pv,dnpv`.
+
+PV обязательств содержит знак. Суммы выгрузки выражены в RUB, дробная часть
+использует точку, коды сценариев принадлежат контракту кривых. Для портфеля
+`portfolio_pv = assets_pv + liabilities_pv`, для каждой строки
+`dnpv = pv_scenario - pv_base` с учётом точности Decimal. Группы типа потока
+и бакета, отсутствующие с одной стороны сравнения, получают PV, равный нулю.
+`worst_scenario` и `worst_dnpv` относятся к запрошенным стрессам.
+
+Вложенные папки `scenarios/<code>/core/` сохраняют интерфейс выгрузки ядра,
+а дисконтированные файлы содержат только `curveCode` этой папки. При
+`details: false` файлов отдельных платежей нет. Манифест с
+`legacy_factor_attribution: false` сообщает, что действующее факторное
+разложение на общих CF ещё не поддерживает комплект v1. Для интерфейса
+используются переданные PV и dNPV. Замена ими формата снимка для старого
+разложения отклоняется сервисом аналитики.

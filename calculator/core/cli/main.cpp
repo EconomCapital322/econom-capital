@@ -47,6 +47,7 @@ struct Arguments {
     std::string fixings;
     std::string fallback_fixings;
     std::string projection;
+    bool require_projection = false;
     int threads = 0;
     std::optional<Policy::Mode> mode;
     bool write_flows = true;
@@ -63,6 +64,7 @@ void print_usage() {
     std::cout <<
         "Использование: cfcore --input deals.csv --output-dir out [опции]\n"
         "  --projection FILE  прогноз CBKEY1M (date,value) для расширенного входа\n"
+        "  --require-projection  требовать прогноз для неопределённых будущих фиксаций\n"
         "  --fixings FILE    история индикатора (date,value)\n"
         "  --fallback-fixings FILE  история для сделок без значения индикатора\n"
         "  --input-format auto|csv|parquet|arrow|arrow-stream\n"
@@ -108,6 +110,7 @@ Arguments parse_arguments(std::span<const std::string> argv) {
         else if (name == "--flows-format") args.flows_format = value();
         else if (name == "--parquet-compression") args.parquet_compression = value();
         else if (name == "--projection") args.projection = value();
+        else if (name == "--require-projection") args.require_projection = true;
         else if (name == "--fixings") args.fixings = value();
         else if (name == "--fallback-fixings") args.fallback_fixings = value();
         else if (name == "--threads") args.threads = std::stoi(value());
@@ -421,8 +424,8 @@ int run_cli(std::span<const std::string> argv) {
         if (extended && (args.mode.value_or(Policy::Mode::Base) != Policy::Mode::Base ||
                          args.risk_buckets || args.prepayment.enabled))
             throw std::runtime_error("Расширенный вход требует base без отдельных отчётов 8-МР и БВДПК");
-        if (!args.projection.empty() && !extended)
-            throw std::runtime_error("--projection требует расширенный вход");
+        if ((!args.projection.empty() || args.require_projection) && !extended)
+            throw std::runtime_error("--projection и --require-projection требуют расширенный вход");
         const bool excel = args.mode == Policy::Mode::LegacyExcel;
         const bool contractual = args.mode == Policy::Mode::ContractualV2;
         const Policy policy = contractual ? Policy::contractual_v2() : excel ? Policy::excel_etalon() : Policy{};
@@ -487,6 +490,7 @@ int run_cli(std::span<const std::string> argv) {
                      "flow_count,current_interest,current_interest_source%s\n", extended ? ",total_subsidy" : "");
 
         DealArena arena;
+        arena.require_projection = args.require_projection;
         if (!args.projection.empty()) {
             arena.projection = read_fixings(args.projection);
             if (arena.projection.empty()) throw std::runtime_error("Пустой прогноз");

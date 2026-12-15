@@ -194,6 +194,17 @@ class CurvesClient:
         except (KeyError, TypeError, OverflowError) as exc:
             raise CurvesError("Некорректные точки MOEX.") from exc
 
+    def result_by_id(self, day: date, run_id: str):
+        try:
+            run_id = str(UUID(run_id))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise CurvesError("Некорректный идентификатор расчёта.") from exc
+        value, raw = self.request("/curve-runs/" + run_id + "/result")
+        validate_result(value, day)
+        if value["runId"] != run_id:
+            raise CurvesError("Результат относится к другому запуску.")
+        return value, raw
+
     def result(self, day: date):
         report_date = day.isoformat()
         query = "?" + urlencode({"reportDate": report_date})
