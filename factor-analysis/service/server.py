@@ -33,7 +33,7 @@ from .config import load_env
 from .cash_details import calculate_cash_details
 from .explanations import QUESTION_LIMIT, StaleDialog, analysis_sources, asks_for_deals, explain
 from .history import MAX_ARCHIVE, pack, revalue, unpack
-from .llm import provider, model_endpoint
+from .llm import flag, provider, model_endpoint
 from .reporting import csv_bytes, export, safe_dataset
 from .integration import (CODES, FEATURES, LABELS, ROOT, SCENARIOS, TARGETS, CurvesClient, core_path,
                           curves_url, market_curve_run, portfolio_history, read_rows, selected_curve_ref, validated_snapshot_curves)
@@ -120,6 +120,13 @@ def current():
         return json.loads((folder / "workspace.json").read_bytes())
     except FileNotFoundError:
         return None
+
+
+def workspace_view(workspace):
+    """Expose the current sharing policy without persisting it in reports or listing bank fields."""
+    if not workspace:
+        return workspace
+    return {**workspace, 'assistantAccess': policy(workspace)[0]}
 
 
 def publish(folder, workspace, *, active=True):
@@ -630,6 +637,7 @@ def services():
     if selected.name == "deepseek" and status == "available":
         status = "configured"
     return {"calculator": calculator, "curves": live_ok(curves_url().rstrip("/") + "/openapi.json"),
+            "researchModes": selected.name == "deepseek" and status == "configured" and not flag("SPECTRUM_AI_LEGACY"),
             "llm": status in ("available", "configured"), "ai": {"provider": selected.name, "status": status}}
 
 
@@ -646,11 +654,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'")
         if name:
             self.send_header("Content-Disposition", f'attachment; filename="{name}"')
-        self.end_headers()
         try:
+            self.end_headers()
             self.wfile.write(data)
-        except (BrokenPipeError, ConnectionResetError):
-            pass
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
 
     def reply(self, value, status=200):
         self.send_data(status, json_bytes(value), "application/json; charset=utf-8")
@@ -703,7 +711,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/favicon.ico":
                 return self.send_data(204, b"", "image/x-icon")
             if path == "/api/workspace":
-                return self.reply(current())
+                return self.reply(workspace_view(current()))
             if path == "/api/services":
                 return self.reply(services())
             if (match := re.fullmatch(r"/api/summary/(" + ID + ")/(" + ID + ")", path)):
@@ -788,7 +796,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not WORKSPACE_WRITE.acquire(blocking=False):
                     return self.reply({'error': 'Дождитесь окончания текущего расчёта.'}, 409)
                 try:
-                    return self.reply(import_dataset(request.get('text', ''), str(request.get('filename', 'dataset.csv'))))
+                    work = import_dataset(request.get('text', ''), str(request.get('filename', 'dataset.csv')))
+                    return self.reply(workspace_view(work))
                 finally:
                     WORKSPACE_WRITE.release()
             if path == '/api/profile':
@@ -911,8 +920,13 @@ class Handler(BaseHTTPRequestHandler):
                                   'principal': {side: str(value) for side, value in principal.items()}}
         return result
 
+    def log_request(self, code='-', size='-'):
+        # A request line can include a contract number, a search term or a workspace ID.
+        LOG.debug('HTTP %s %s', self.command if self.command in ('GET', 'POST') else 'other', code)
+
     def log_message(self, template, *args):
-        LOG.debug(template, *args)
+        # BaseHTTPRequestHandler may include the raw request line in parsing errors.
+        LOG.debug('HTTP handler event')
 
 
 class SpectrumHTTPServer(ThreadingHTTPServer):

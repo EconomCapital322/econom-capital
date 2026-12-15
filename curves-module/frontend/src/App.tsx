@@ -24,7 +24,7 @@ export interface CurveLocation {
 }
 
 export type CurveExplainSelection = Required<Pick<CurveLocation, 'reportDate' | 'runId'>> &
-  Pick<CurveLocation, 'workspaceId'> & { scenario: string }
+  Pick<CurveLocation, 'workspaceId'> & { scenario: string; publicMarket?: boolean }
 
 export interface CurveEmbedding {
   active: boolean
@@ -70,16 +70,16 @@ function App({ embedding }: { embedding?: CurveEmbedding } = {}): ReactElement {
   const displayedCalculation = state.status === 'ready' && state.result.reportDate === reportDate ? state.result : null
   const parameters = draft?.date === reportDate ? draft.value : displayedCalculation?.parameters ?? { ...STANDARD_PARAMETERS }
   const run = server.query.data?.run
-  const [lastReady, setLastReady] = useState<{ id: string; result: NonNullable<typeof displayedCalculation> }>()
+  const publicMarket = run?.dataProvenance === 'market' && run.usedParameters.mode === 'standard'
+  const [lastReady, setLastReady] = useState<{ id: string; result: NonNullable<typeof displayedCalculation>; publicMarket: boolean }>()
   if (embedding && displayedCalculation && run && lastReady?.id !== run.runId) {
-    setLastReady({ id: run.runId, result: displayedCalculation })
+    setLastReady({ id: run.runId, result: displayedCalculation, publicMarket })
   }
   const previous = !displayedCalculation && lastReady?.result.reportDate === reportDate ? lastReady : null
   const input = server.query.data?.input
   const raw = input?.available ? inputPreview(input) : null
   const rawPreview = raw && input?.dataProvenance === 'synthetic' ? { ...raw, source: 'Учебные ставки' } : raw
-  const canUse = displayedCalculation && run?.status === 'ready' && run.dataProvenance === 'market' &&
-    run.usedParameters.mode === 'standard' && displayedCalculation.baseCurve.length === 23
+  const canUse = displayedCalculation && run?.status === 'ready' && publicMarket && displayedCalculation.baseCurve.length === 23
   const parametersChanged = displayedCalculation !== null &&
     (parameters.p !== displayedCalculation.parameters.p ||
       parameters.k !== displayedCalculation.parameters.k ||
@@ -121,6 +121,7 @@ function App({ embedding }: { embedding?: CurveEmbedding } = {}): ReactElement {
 
   const Page = embedding ? 'section' : 'main'
   const explainRunId = displayedCalculation && run?.status === 'ready' ? run.runId : previous?.id
+  const explainPublic = previous?.publicMarket ?? publicMarket
   const explain = embedding?.onExplain
   const preparationFailure = server.enabled && server.preparationFailed && state.status === 'error'
   const calculateButton = (
@@ -172,9 +173,9 @@ function App({ embedding }: { embedding?: CurveEmbedding } = {}): ReactElement {
             compact={!!embedding}
             runId={explainRunId}
             sourceScenario={embedding?.location.scenario}
-            onExplain={explain && explainRunId ? scenario => explain({ reportDate, runId: explainRunId, scenario }) : undefined}
+            onExplain={explain && explainRunId ? scenario => explain({ reportDate, runId: explainRunId, scenario, publicMarket: explainPublic }) : undefined}
             onContext={embedding?.onContext ? scenario => {
-              if (active) embedding.onContext?.(scenario && explainRunId ? { reportDate, runId: explainRunId, scenario } : null)
+              if (active) embedding.onContext?.(scenario && explainRunId ? { reportDate, runId: explainRunId, scenario, publicMarket: explainPublic } : null)
             } : undefined}
             error={embedding || preparationFailure ? undefined : state.status === 'error' ? state.message : undefined}
             pending={!!embedding && validDate && (sourceQuery.isPending || server.isPreparing || isRunning)}

@@ -728,6 +728,8 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
             main, details = [], []
     broad = (main and main[0] == 'metric.change' and (summary or len(main) > 1)
              and not focus_factor and not followup)
+    overview = page == 'analysis' and not followup and not deals_requested and (
+        summary or broad or not focus_factor and 'главн' in question.casefold() and 'фактор' in question.casefold())
     nodes = relationships(report, facts, main) if broad else {}
     facts.update(nodes)
     local = {'answer': [rendered_fact(key, facts) for key in main],
@@ -783,7 +785,8 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
                     main = mentioned
                     has_decomposition = 'metric.change' in mentioned and any(
                         facts[key]['group'] == 'contribution' for key in mentioned)
-                    nodes = relationships(report, facts, ['metric.change']) if has_decomposition and report else {}
+                    nodes = (relationships(report, trusted_facts, ['metric.change'])
+                             if has_decomposition and 'metric.change' in trusted_facts and report else {})
                     facts.update(nodes)
                     applied = True
                 elif selected.name == 'deepseek':
@@ -853,7 +856,8 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
             empty = 'В текущем расчёте нет подтверждённых данных для ответа.'
         sections = []
     checked = investigated.paragraphs if investigated is not None else partial
-    display = presentation(report, facts, main, order, nodes, narrative, checked=checked)
+    display = presentation(report, facts, main, order, nodes, narrative, checked=checked,
+                           overview=overview and not cloud_failure, report_facts=trusted_facts)
     share_history = native and status not in ('forbidden', 'protected_question') and allow_external and screened and display
     previous_text = '\n\n'.join(display['paragraphs'])[:5000] if share_history else ''
     return {'mode': 'llm' if applied else 'facts', 'status': status, 'provider': selected.name, 'analysisId': revision,

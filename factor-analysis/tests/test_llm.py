@@ -71,6 +71,42 @@ class ExplanationTest(unittest.TestCase):
         CACHE.clear()
         DIALOGS.clear()
 
+    def test_summary_renders_revision_amounts_and_machine_learning_residual(self):
+        for work in (workspace(), model_workspace()):
+            with self.subTest(mode=work['report']['mode']), patch.dict(os.environ, {'SPECTRUM_LLM_ENABLED': '0'}, clear=True):
+                answer = explain(work, '', summary=True)
+                self.assertEqual(answer['analysisId'], work['report']['analysisId'])
+                display = answer['presentation']
+                self.assertEqual(display['brief']['title'], 'NPV')
+                self.assertTrue(display['brief']['drivers'])
+                self.assertTrue(display['sources'])
+                self.assertEqual([row['label'] for row in display['totals']],
+                                 ['Итоговое изменение', 'Начальное значение', 'Конечное значение'])
+                if work['report']['mode'] == 'ml':
+                    self.assertIn('не подтверждена', display['brief']['conclusion'])
+                    self.assertEqual(display['breakdown'][-1], {'label': 'Остаток модели', 'sign': -1, 'value': '−5,00 ₽'})
+                    self.assertEqual(display['totals'][0]['value'], '−18,00 ₽')
+                else:
+                    self.assertIn('Сверка', display['brief']['conclusion'])
+                    self.assertEqual(display['totals'][0]['value'], '+35,00 ₽')
+
+    def test_balanced_change_and_subcent_gap_remain_distinct(self):
+        work = workspace()
+        work['report'].update(change=0, end=100, additions=25, reconciliation=-1e-14)
+        with patch.dict(os.environ, {'SPECTRUM_LLM_ENABLED': '0'}, clear=True):
+            result = explain(work, '', summary=True)['presentation']
+        self.assertIn('не изменился', result['brief']['conclusion'])
+        self.assertEqual(result['breakdown'][-1]['value'], '< 0,01 ₽')
+        self.assertEqual(result['totals'][0]['value'], '0,00 ₽')
+
+    def test_dominant_model_residual_does_not_imply_a_leading_cause(self):
+        work = model_workspace()
+        work['report'].update(residual=-25, change=-38, end=2680)
+        with patch.dict(os.environ, {'SPECTRUM_LLM_ENABLED': '0'}, clear=True):
+            result = explain(work, 'Почему изменился NPV?')['presentation']
+        self.assertIn('Необъяснённый остаток', result['paragraphs'][0])
+        self.assertEqual(result['breakdown'][-1]['value'], '−25,00 ₽')
+
     def test_falling_npv_explains_driver_and_offset_before_checked_amounts(self):
         work = workspace()
         work['report'].update(start=100, end=45, change=-55, additions=25, exclusions=5,
@@ -426,7 +462,28 @@ class ExplanationTest(unittest.TestCase):
         with patch.dict(os.environ, SETTINGS, clear=True), patch.object(server, 'live_ok', return_value=False):
             result = server.services()
         self.assertEqual(result['ai'], {'provider': 'deepseek', 'status': 'configured'})
+        self.assertFalse(result['researchModes'])
         self.assertNotIn(SETTINGS['DEEPSEEK_API_KEY'], json.dumps(result))
+
+    def test_workspace_access_follows_server_policy_without_changing_the_saved_revision(self):
+        bank = {'source': 'historical', 'portfolioSource': 'bank'}
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(server.workspace_view(None))
+            self.assertEqual(server.workspace_view(bank)['assistantAccess'], 'forbidden')
+            self.assertEqual(server.workspace_view({'source': 'integrated', 'portfolioSource': 'synthetic'})['assistantAccess'], 'aggregate')
+            os.environ['SPECTRUM_AI_BANK_FIELDS'] = 'factor.direction'
+            self.assertEqual(server.workspace_view(bank), {**bank, 'assistantAccess': 'restricted'})
+            self.assertNotIn('assistantAccess', bank)
+
+    def test_debug_log_omits_request_details(self):
+        handler = object.__new__(server.Handler)
+        handler.command = 'GET'
+        handler.requestline = 'GET /api/deals/workspace?q=private-id HTTP/1.1'
+        with self.assertLogs('spectrum', level='DEBUG') as messages:
+            handler.log_request(200)
+            handler.log_message('Bad request %s', handler.requestline)
+        self.assertIn('GET 200', messages.output[0])
+        self.assertNotIn('private-id', str(messages.output))
 
     def test_csv_rejects_interpretation_as_formulas(self):
         csv = csv_bytes([['=SUM(1,2)', '@title', '-82.61', 20, '-SUM(1,2)', '\tref']]).decode('utf-8-sig')

@@ -3,7 +3,7 @@ import { snapshotDates } from './portfolio-dates.mjs';
 
 const icon = (name) => `<svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-${name}"/></svg>`;
 
-export const pages = { analysis: 'Анализ', curves: 'Кривые доходности', scenarios: 'Сценарии', portfolio: 'Портфель', data: 'Данные' };
+export const pages = { analysis: 'Факторный анализ', scenarios: 'Стресс-сценарии', portfolio: 'Портфель', data: 'Данные и источники', curves: 'Кривые доходности' };
 const commonTabs = { timeline: 'Динамика', contributions: 'Вклады' };
 export const codes = { parallel_up: 'Общий рост ставок', parallel_down: 'Общее снижение ставок', steepener: 'Увеличение наклона кривой',
   flattener: 'Уменьшение наклона кривой', short_rate_up: 'Рост краткосрочных ставок', short_rate_down: 'Снижение краткосрочных ставок' };
@@ -30,8 +30,9 @@ const chartLabels = {
 const featureUnits = { principal: '₽', contract_rate: '%', term_years: 'лет', age_years: 'лет', market_1y: '%', market_5y: '%',
   market_short: '%', market_long: '%', market_level: '%', market_slope: 'п.п.', market_curvature: 'п.п.' };
 const exportUrl = (workspace, path) => '/api/export/' + workspace.id + '/' + path;
-const snapshotUrl = (workspace, period) => '#curves?' + new URLSearchParams({
+const snapshotUrl = (workspace, period, scenario) => '#curves?' + new URLSearchParams({
   workspaceId: workspace.id, reportDate: period.date, runId: period.runId,
+  ...(scenario && { scenario }),
 });
 export const titleOf = (work, key) => {
   const scenario = work.report?.scenario || work.scenario;
@@ -53,7 +54,7 @@ const gapMarkup = (gap) => gap.hint ? `<span class="gap-value" title="${esc(gap.
   : esc(gap.label);
 const statuses = { verified: 'Сверено с калькулятором', stable: 'Модельное объяснение устойчиво',
   caution: 'Требуется осторожность', insufficient: 'Недостаточно данных', unavailable: 'Анализ недоступен' };
-const statusBadge = (status) => `<span class="result-status ${esc(status ?? 'caution')}">${statuses[status] ?? statuses.caution}</span>`;
+const statusBadge = (status) => `<span class="result-status ${esc(status ?? 'caution')}">${icon(['verified', 'stable'].includes(status) ? 'check' : 'info')}${statuses[status] ?? statuses.caution}</span>`;
 export const reportTabs = (work) => work?.report?.mode === 'valuation'
   ? { ...commonTabs, instruments: 'Сделки', cash: 'Денежные потоки' }
   : { ...commonTabs, importance: 'Важность', effects: 'Зависимости', interactions: 'Взаимодействия', quality: 'Качество' };
@@ -64,7 +65,7 @@ export const option = (key, label, selected) => `<option value="${esc(key)}"${ke
 const heading = (title, note, action = '') => `<header class="page-heading"><div><h1>${title}</h1>${note ? `<p class="sub">${note}</p>` : ''}</div>${action}</header>`;
 const h2 = (title, note) => `<div class="panel-head"><div><h2>${title}</h2>${note ? `<p class="note">${note}</p>` : ''}</div></div>`;
 const link = (url, text) => `<a class="button small" href="${esc(url)}">${esc(text)}</a>`;
-const assistantButton = `<button class="button small assistant-button" type="button" data-glass="clear" data-action="open-assistant" aria-haspopup="dialog">${icon('spark')}Спросить AI</button>`;
+const assistantButton = `<button class="button small assistant-button" type="button" data-action="open-assistant" aria-haspopup="dialog">${icon('spark')}Спросить AI</button>`;
 const uploadHistoryLink = (label, style = 'button small') => `<a class="${style}" href="#data" data-action="upload-history">${icon('upload')}${label}</a>`;
 const empty = (title, body, actions = '') => `<section class="panel empty"><h2>${title}</h2><p class="sub">${body}</p>${actions ? `<div class="form-actions">${actions}</div>` : ''}</section>`;
 const table = (heads, rows, label) => `${heads.length >= 3 ? `<p class="table-hint note" data-columns="${heads.length}">Таблицу можно листать вправо.</p>` : ''}
@@ -98,9 +99,9 @@ export function bridge(work) {
   const entry = quotient ? 'Вклад учитывает числитель и знаменатель этих наблюдений.' : 'Вклад равен их суммарному значению показателя на эту дату.';
   const exit = quotient ? 'Вклад учитывает вычитание их числителя и знаменателя.' : 'Вклад равен их начальному значению с обратным знаком.';
   const rows = [
-    { key: 'added', label: quotient && !work.periods ? 'Новые наблюдения' : 'Новые сделки',
+    { key: 'added', label: work.periods ? 'Новые сделки' : 'Новые наблюдения',
       value: r.additions, description: `${n(r.added)} новых ID на конечную дату. ${entry}` },
-    { key: 'removed', label: quotient && !work.periods ? 'Выбывшие наблюдения' : 'Выбывшие сделки',
+    { key: 'removed', label: work.periods ? 'Выбывшие сделки' : 'Выбывшие наблюдения',
       value: r.exclusions, description: `${n(r.removed)} ID встречаются только на начальную дату. ${exit}` },
   ];
   rows.push(...(r.structuralEffects ?? []).map((item) => ({ ...item, key: 'structure:' + item.key,
@@ -114,7 +115,7 @@ export function bridge(work) {
   });
   const rest = r.factors.slice(4);
   if (rest.length) rows.push({
-    key: 'other', label: 'Остальные факторы', value: rest.reduce((total, item) => total + item.value, 0),
+    key: 'other', label: 'Остальные факторы', chartLabel: 'Прочие', value: rest.reduce((total, item) => total + item.value, 0),
     description: 'Сумма остальных вкладов по наблюдениям, присутствующим на обе даты.',
   });
   rows.push(r.mode === 'valuation'
@@ -123,7 +124,7 @@ export function bridge(work) {
         description: 'Разница между фактическим изменением стоимости и суммой рассчитанных вкладов.' }
     : { key: 'residual', label: 'Изменение, не объяснённое моделью', chartLabel: 'Остаток модели', value: r.residual,
         gap: reportGap(r, 'residual', unit),
-        description: 'Разница между наблюдаемым изменением по общим сделкам и изменением прогноза модели.' });
+        description: 'Разница между фактическим изменением по общим ID и изменением прогноза модели.' });
   return rows;
 }
 
@@ -216,8 +217,10 @@ export function analysisChart(state) {
   const r = work.report;
   if (chart === 'timeline') return reportTimeline(work, { overview: true });
   const rows = bridge(work);
-  if (chart === 'waterfall') return waterfall({ start: r.start, end: r.end, bars: rows, active: factor,
-    unit: unitOf(work), changeUnit: changeUnitOf(work) });
+  if (chart === 'waterfall') return waterfall({ start: r.start, end: r.end, active: factor,
+    bars: rows.filter(row => row.key !== 'reconciliation' || (row.value && !row.gap.belowCent)),
+    unit: unitOf(work), changeUnit: changeUnitOf(work), zeroScale: state.zeroScale,
+    dates: [periodLabel(r.before), periodLabel(r.after)], metric: r.target === 'npv' && !r.aggregationDetail ? 'NPV' : '' });
   const visible = rows.filter((item) => item.value !== 0 || !['removed', 'added', 'reconciliation', 'residual'].includes(item.key));
   return divergingBars(visible, { active: factor, unit: changeUnitOf(work) })
     + '<p class="note waterfall-note">Вклады сравниваются от нуля по общей шкале. Выберите строку для пояснения.</p>';
@@ -229,8 +232,10 @@ export const reportChartTitles = { waterfall: 'Вклады факторов', c
 function reportTimeline(work, { overview = false } = {}) {
   const r = work.report;
   const unit = unitOf(work);
-  const points = (r.timeline ?? []).map((item) => ({
-    x: Date.parse(item.date), date: item.date, label: day(item.date).slice(0, 5), value: item.value,
+  const history = r.timeline ?? [];
+  const multipleYears = new Set(history.map(item => item.date.slice(0, 4))).size > 1;
+  const points = history.map((item) => ({
+    x: Date.parse(item.date), date: item.date, label: multipleYears ? day(item.date) : day(item.date).slice(0, 5), value: item.value,
     support: item.count, selected: [r.before, r.after].includes(item.date),
   }));
   return lineChart([{ name: titleOf(work, r.target), color: 'var(--chart-total)', points, area: overview }], {
@@ -238,6 +243,16 @@ function reportTimeline(work, { overview = false } = {}) {
     xLabel: 'Отчётная дата', yLabel: metricName(work) + (unit ? ' / ' + unit.trim() : ''),
     inspect: true, period: true, motionKey: [work.id, 'timeline', r.mode, r.target, r.scenario, ...points.map(item => item.date)].join(':'),
   });
+}
+
+const dateFormat = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const periodLabel = (iso) => day(iso) ? dateFormat.format(new Date(iso)).replace(/\s*г\.$/, '').replace('.', '') : '';
+
+function originLabel(work) {
+  const demo = work.portfolioSource === 'synthetic' || work.periods?.some(item => item.curveSource === 'fixture');
+  const label = demo ? 'Демоданные' : work.periods ? 'Снимки ZIP' : 'Таблица CSV';
+  return `<button type="button" class="source-label${demo ? ' demo' : ''}" data-action="calculation-sources"
+    title="Открыть источники расчёта">${label}</button>`;
 }
 
 function reportScope(work, showMode) {
@@ -255,7 +270,7 @@ function reportScope(work, showMode) {
 
 function resultDifference(report, unit) {
   const valuation = report.mode === 'valuation';
-  return { label: valuation ? 'Расхождение с калькулятором' : 'Необъяснённый остаток',
+  return { label: valuation ? 'Расхождение' : 'Остаток модели',
     gap: reportGap(report, valuation ? 'reconciliation' : 'residual', unit),
     hint: valuation ? 'Разница между фактическим изменением стоимости и суммой вкладов.'
       : 'Разница между наблюдаемым изменением по общим сделкам и изменением прогноза.' };
@@ -268,12 +283,17 @@ function contributionRows(work) {
   }))];
 }
 
+function relativeChange(report) {
+  return report.aggregation !== 'share' && report.start > Math.max(.01, Math.abs(report.end) * 1e-9) && report.end >= 0
+    ? 100 * report.change / report.start : null;
+}
+
 function contributionTable(work) {
   const r = work.report;
   const unit = unitOf(work);
   const tail = bridge(work).at(-1);
-  const relative = r.start > Math.max(.01, Math.abs(r.end) * 1e-9) && r.end >= 0
-    ? ` Изменение за период ${esc(signed(100 * r.change / r.start, '%'))}.` : '';
+  const percent = relativeChange(r);
+  const relative = percent === null ? '' : ` Изменение за период ${esc(signed(percent, ' %'))}.`;
   const rows = [{ key: 'start', label: 'На начало периода', value: r.start },
     ...contributionRows(work), tail, { key: 'end', label: 'На конец периода', value: r.end }];
   return h2('Полное разложение', `${n(r.matched)} общих, ${n(r.added)} новых, ${n(r.removed)} выбывших.${relative}`)
@@ -282,47 +302,78 @@ function contributionTable(work) {
         <td class="num ${key === tail.key || key === 'start' || key === 'end' ? '' : tone(value)}">${key === tail.key ? gapMarkup(tail.gap) : fmt(value, ['start', 'end'].includes(key) ? unit : changeUnitOf(work))}</td></tr>`), 'Полное разложение');
 }
 
-function leadingDrivers(work) {
-  return contributionRows(work).filter(({ key, value }) => key !== 'structure:representation_gap' && Math.abs(value) >= .005)
+function rankedDrivers(work) {
+  return contributionRows(work).filter(row => Number.isFinite(row.value))
     .sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
 }
 
+// The direction of a net change may differ from that of the largest individual effect.
 export function driverReading(work, key) {
   const r = work.report;
-  const total = key === 'start' || key === 'end';
-  const item = total ? { key, label: key === 'start' ? 'На начало периода' : 'На конец периода', value: r[key] }
-    : bridge(work).find((row) => row.key === key) ?? contributionRows(work).find((row) => row.key === key) ?? leadingDrivers(work)[0];
-  if (!item) return '';
-  const unit = total ? unitOf(work) : changeUnitOf(work);
-  const amount = item.gap ? gapMarkup(item.gap) : esc(total ? fmt(item.value, unit) : delta(item.value, unit));
-  const counts = { added: r.added, removed: r.removed, 'factor:cash_effect': r.matched, 'factor:discount_effect': r.matched };
-  const count = counts[item.key];
-  const description = Number.isFinite(count)
-    ? `${item.key === 'added' ? 'Новых сделок' : item.key === 'removed' ? 'Выбывших сделок' : 'Общих сделок'} · ${n(count)}`
-    : item.description;
-  return `<div class="driver-focus ${total || item.gap?.belowCent ? '' : tone(item.value)}">
-    <span class="driver-kicker">${total ? 'Оценка' : key ? 'Выбранный вклад' : 'Наибольший вклад'}</span>
-    <h3>${esc(item.label)}</h3><span class="driver-amount">${amount}</span>
-    ${description ? `<p class="note">${esc(description)}</p>` : ''}
-    </div>`;
+  const rows = rankedDrivers(work);
+  if (key) {
+    const total = ['start', 'end'].includes(key);
+    const item = total ? { label: key === 'start' ? 'На начало периода' : 'На конец периода', value: r[key] }
+      : bridge(work).find(row => row.key === key) ?? rows.find(row => row.key === key);
+    if (item) {
+      const amount = item.gap ? gapMarkup(item.gap) : total ? fmt(item.value, unitOf(work)) : delta(item.value, changeUnitOf(work));
+      const count = key === 'added' ? r.added : key === 'removed' ? r.removed
+        : r.mode === 'valuation' && key.startsWith('factor:') ? r.matched : null;
+      const noun = !work.periods ? 'Наблюдений' : key.startsWith('factor:') ? 'Общих сделок' : 'Сделок';
+      const detail = Number.isFinite(count) ? ' · ' + noun + ' ' + n(count) : '';
+      return `${icon('info')}<p>${esc(item.label)} <strong class="driver-amount ${tone(item.value)}">${amount}</strong>${detail}</p>`;
+    }
+  }
+  const direction = Math.sign(r.change);
+  const primary = rows.find(row => direction * row.value > 0);
+  const offset = rows.find(row => direction * row.value < 0);
+  const model = r.mode === 'ml';
+  let text;
+  if (!direction) text = 'Итоговое значение за период не изменилось.';
+  else if (model && (!primary || Math.abs(r.residual) > Math.abs(rows[0].value))) {
+    text = 'Необъяснённый остаток превышает вклад отдельных факторов. Оцените качество модели перед интерпретацией.';
+  } else if (primary) {
+    const movement = direction > 0 ? 'рост' : 'снижение';
+    const drivers = {
+      added: work.periods ? 'Новые сделки' : 'Новые наблюдения',
+      removed: work.periods ? 'Выбывшие сделки' : 'Выбывшие наблюдения',
+      ...(!model && {
+        'factor:cash_effect': 'Изменения платежей по действующим сделкам',
+        'factor:discount_effect': 'Изменения коэффициентов дисконтирования',
+      }),
+    };
+    if (drivers[primary.key]) text = `${drivers[primary.key]} внесли наибольший вклад в ${movement}.`;
+    else text = `Модель связывает ${movement} прежде всего с фактором «${esc(primary.label)}».`;
+    if (offset) text += drivers[offset.key]
+      ? ` ${drivers[offset.key]} сдержали ${movement}.` : ` Фактор «${esc(offset.label)}» сдержал ${movement}.`;
+  } else text = 'Сравните изменение показателя с расхождением в расчёте.';
+  return `${icon('info')}<p>${text}</p>`;
 }
 
 function driverOverview(work, active) {
-  const r = work.report;
+  const rows = rankedDrivers(work);
+  const max = Math.abs(rows[0]?.value) || 1;
+  const change = Math.abs(work.report.change);
   const unit = changeUnitOf(work);
-  const rows = leadingDrivers(work);
-  const leaders = [rows.find(({ value }) => value > 0), rows.find(({ value }) => value < 0)].filter(Boolean);
-  if (!leaders.length) return '';
-  const gap = r.mode === 'ml' && Math.abs(r.residual) > Math.abs(rows[0].value);
-  const links = [...new Set([...leaders, ...rows])].slice(0, 3);
   return `<aside class="driver-overview" aria-label="Детали вкладов">
     <div class="driver-reading" aria-live="polite">${driverReading(work, active)}</div>
-    <div class="driver-links">${links.map(({ key, value, label }) => `<button class="driver-row" type="button" data-action="factor"
-      data-key="${esc(key)}" aria-pressed="${active === key}" aria-haspopup="dialog">
-      <span>${esc(label)}</span><strong class="${tone(value)}">${delta(value, unit)}</strong>${icon('chevron')}</button>`).join('')}
+    <div class="driver-head"><h2>Факторы</h2>
+      <button type="button" class="text-button" data-action="research">Подробный анализ${icon('arrow')}</button>
     </div>
-    ${gap ? '<p class="note">Остаток больше любого отдельного вклада.</p>' : ''}
-    </aside>`;
+    <div class="driver-links">
+      <div class="driver-key"><b>№</b><span>Фактор</span><strong>Вклад${unit ? ', ' + esc(unit.trim()) : ''}</strong>
+        <em tabindex="0" title="Вклад со знаком в процентах от абсолютного изменения показателя. При нулевом изменении доля не определяется.">% от |Δ|</em></div>
+      ${rows.map(({ key, value, label }, index) => {
+        const part = change ? 100 * value / change : null;
+        return `<button class="driver-row ${tone(value)}" type="button" data-action="factor" data-key="${esc(key)}"
+          aria-pressed="${active === key}" aria-haspopup="dialog">
+          <b aria-hidden="true">${index + 1}</b><span>${esc(label)}</span>
+          <strong>${delta(value, unit)}</strong><em>${delta(part, ' %')}</em>
+          <i aria-hidden="true" style="--share:${50 * Math.abs(value) / max}%"></i>${icon('chevron')}
+        </button>`;
+      }).join('')}
+    </div>
+  </aside>`;
 }
 
 function aggregationFields(work, prefs, target) {
@@ -414,68 +465,93 @@ export function methodologyContent(work) {
     ${exports}`;
 }
 
-export function analysisPage(state) {
-  const { workspace: work, factor, chart, research, tab } = state;
-  if (!work?.report) {
-    return heading('Факторный анализ', '') + empty(
-      work ? 'Проверьте настройки таблицы' : 'Подготовьте историю портфеля',
-      work ? esc(work.setupError || 'Укажите дату, ID и показатель для анализа.') : 'Создайте тестовый портфель или загрузите историю за несколько дат.',
-      `<a href="#portfolio" data-action="new-run" class="button primary">Создать тестовый портфель</a>${link('#data', 'Загрузить историю')}`);
-  }
+function analysisHeader(state) {
+  const { workspace: work, view, generating } = state;
+  const tabs = [['overview', 'Обзор'], ['research', 'Исследование'], ['method', 'Методика']];
+  const levels = tabs.map(([action, label]) => {
+    const current = view === (action === 'research' ? 'details' : action);
+    const back = action === 'overview' && !current ? ' aria-label="К обзору"' : '';
+    return `<button type="button" data-action="${action}" aria-pressed="${current}"${back}>${label}</button>`;
+  }).join('');
+  const modes = work.periods ? segments('change-mode', work.report.mode,
+    [['valuation', 'Расчётный'], ['ml', 'ML-анализ']], 'Сменить режим отчёта', generating) : '';
+  return `<header class="overview-header">
+    <div class="analysis-levels" role="group" aria-label="Факторный анализ">${levels}</div>
+    <div class="overview-tools">${originLabel(work)}${modes}
+      <button class="button small" type="button" data-action="edit-parameters" aria-label="Изменить параметры" title="Изменить параметры">
+        ${icon('sliders')}<span>Параметры</span></button>
+    </div></header>`;
+}
+
+function reportSummary(work) {
   const r = work.report;
   const unit = unitOf(work);
-  const difference = resultDifference(r, changeUnitOf(work));
-  const settings = `<button class="button small" type="button" data-action="edit-parameters" aria-label="Изменить параметры">
-    ${icon('sliders')}<span class="parameter-label">Изменить параметры</span><span class="parameter-label-short">Параметры</span></button>`;
-  const ask = assistantButton;
-  const scope = reportScope(work, research || !work.periods);
-  if (research) {
+  const changeUnit = changeUnitOf(work);
+  const numberKey = `${r.mode}:${r.target}:${r.scenario ?? 'base'}:${unit}`;
+  const difference = resultDifference(r, changeUnit);
+  const relative = relativeChange(r);
+  const period = (key, date) => `<div><dt><time datetime="${esc(date)}">${periodLabel(date)}</time></dt>
+    <dd tabindex="0" title="${fmt(r[key], unit)}">${numberMarkup(numberKey + ':' + key, r[key], unit, 'level')}</dd></div>`;
+  const check = r.mode === 'ml'
+    ? `<button type="button" class="quality-link" data-action="fact-source" data-key="#quality" title="Открыть проверку качества модели">${statusBadge(r.status)}${icon('chevron')}</button>`
+    : statusBadge(r.status);
+  return `<section class="report-summary" aria-label="Итог сравнения">
+    <div class="report-hero">
+      <h1 aria-label="${esc(metricName(work))}">Изменение ${esc(metricName(work))}</h1>
+      <div class="hero-line"><strong class="hero-value" tabindex="0" title="${delta(r.change, changeUnit)}">${numberMarkup(numberKey + ':change', r.change, changeUnit, 'headline')}</strong>
+      ${relative === null ? '' : `<span class="relative-change ${tone(relative)}" title="К началу периода">${delta(relative, ' %')}${relative ? icon('trend') : ''}</span>`}</div>
+    </div>
+    <dl class="period-figures">${period('start', r.before)}${period('end', r.after)}</dl>
+    <div class="result-check" role="group" aria-label="Проверка результата">${check}
+      <button type="button" class="difference" data-action="factor" data-key="${r.mode === 'valuation' ? 'reconciliation' : 'residual'}" aria-haspopup="dialog" title="${difference.hint}">${difference.label} <strong>${gapMarkup(difference.gap)}</strong></button></div>
+  </section>`;
+}
+
+export function analysisPage(state) {
+  const { workspace: work, factor, chart, view, tab } = state;
+  if (!work?.report) {
+    if (work) return heading('Факторный анализ', '') + empty('Проверьте настройки таблицы',
+      esc(work.setupError || 'Укажите дату, ID и показатель для анализа.'), link('#data', 'Настроить данные'));
+    return heading('Факторный анализ', '') + `<section class="start-analysis report-sheet">
+      <div><h2>Подготовьте историю портфеля</h2><p class="sub">Сравните две даты и разберите, как сделки, платежи и ставки повлияли на NPV.</p>
+        <div class="form-actions"><a href="#portfolio" data-action="new-run" class="button primary">Создать тестовый портфель${icon('arrow')}</a>
+          ${link('#data', 'Загрузить историю')}</div></div>
+      <div><h2>Демонстрационный расчёт</h2><p class="sub">Синтетические сделки за семь дат и учебные кривые. Подключение к MOEX не требуется.</p>
+        <button type="button" class="text-button" data-action="demo" ${state.generating ? 'disabled' : ''}>Рассчитать демопример${icon('arrow')}</button></div>
+      </section>`;
+  }
+  const r = work.report;
+  const header = analysisHeader(state);
+  const scope = reportScope(work, view !== 'overview' || !work.periods);
+  if (view === 'method' || view === 'details') {
+    const method = view === 'method';
     const menu = Object.entries(reportTabs(work)).map(([key, label]) =>
       `<button type="button" data-action="tab" data-key="${key}" aria-pressed="${tab === key}">${label}</button>`).join('');
-    return `<div class="report-layout research-view">
-      <button type="button" class="text-button back-link" data-action="overview">${icon('arrow')}К обзору</button>
-      <header class="report-header"><div><h1>Подробный анализ</h1><p class="research-metric">${esc(metricName(work))}</p>
-        ${scope}</div><div class="data-actions">${ask}</div></header>
-      <section class="research-sheet" id="analysis-tabs" aria-label="Детали факторного анализа">
-        <div class="tabs motion-track" role="group" aria-label="Разделы аналитики" data-motion-track="report-tabs"><span class="selection-pill" aria-hidden="true"></span>${menu}</div>
-        <div class="tab-body" id="tab-body">${analysisTab(state)}</div>
-      </section>
-      <details class="details technical" id="analysis-methodology"><summary>Методология и выгрузки</summary>
-        <div id="methodology-body">${methodologyContent(work)}</div>
-      </details>
-    </div>`;
+    const content = `<div id="methodology-body">${methodologyContent(work)}</div>`;
+    return `<div class="report-layout research-view">${header}
+      <section class="report-sheet research-sheet">
+        <header class="report-header"><div><h1>${method ? 'Методика расчёта' : 'Подробный анализ'} · ${esc(metricName(work))}</h1>
+          ${scope}</div>${assistantButton}</header>
+        ${method ? `<section id="analysis-methodology">${content}</section>` : `
+          <section id="analysis-tabs" aria-label="Детали факторного анализа">
+            <div class="tabs motion-track" role="group" aria-label="Разделы аналитики" data-motion-track="report-tabs"><span class="selection-pill" aria-hidden="true"></span>${menu}</div>
+            <div class="tab-body" id="tab-body">${analysisTab(state)}</div>
+          </section>
+          <details class="details technical" id="analysis-methodology"><summary>Методология и выгрузки</summary>${content}</details>`}
+      </section></div>`;
   }
-  const numberKey = `${r.mode}:${r.target}:${r.scenario ?? 'base'}:${unit}`;
-  const relative = r.aggregation !== 'share' && r.start > Math.max(.01, Math.abs(r.end) * 1e-9) && r.end >= 0
-    ? 100 * r.change / r.start : null;
-  const modes = work.periods ? segments('change-mode', r.mode, [['valuation', 'Расчётный'], ['ml', 'ML-анализ']], 'Сменить режим отчёта', state.generating) : '';
-  return `<div class="report-layout">
-    <header class="report-header overview-header">
-      <div><h1>${esc(metricName(work))}</h1>${scope}</div>
-      <div class="data-actions overview-tools">${modes}${settings}</div>
-    </header>
+  return `<div class="report-layout">${header}
     <div class="report-sheet overview-sheet">
-      <section class="report-summary" aria-label="Итог сравнения">
-        <div class="report-totals">
-          <div class="report-hero"><span>Изменение за период</span><strong class="hero-value ${tone(r.change)}" title="${delta(r.change, changeUnitOf(work))}">${numberMarkup(numberKey + ':change', r.change, changeUnitOf(work), 'headline')}</strong>
-            ${relative === null ? '' : `<span class="relative-change">${delta(relative, '%')} к началу периода</span>`}</div>
-          <dl class="period-figures">
-            <div><dt>На начало периода</dt><dd title="${fmt(r.start, unit)}">${numberMarkup(numberKey + ':start', r.start, unit, 'level')}</dd></div>
-            <div class="period-end"><dt>На конец периода</dt><dd title="${fmt(r.end, unit)}">${icon('arrow')}${numberMarkup(numberKey + ':end', r.end, unit, 'level')}</dd></div>
-          </dl>
-        </div>
-        <div class="result-check" role="group" aria-label="Проверка результата">${statusBadge(r.status)}
-          <span class="difference" title="${difference.hint}"><span>${difference.label}</span><strong>${gapMarkup(difference.gap)}</strong></span></div>
-      </section>
+      ${reportSummary(work)}
       <section class="attribution" id="waterfall">
         <header class="chart-head"><h2 id="overview-chart-title">${reportChartTitles[chart]}</h2>
           <div class="chart-tools">
           ${segments('analysis-chart', chart, [['waterfall', 'Водопад'], ['contributions', 'Вклады'], ['timeline', 'Динамика']], 'Вид графика', false, 'bridge-chart')}
           ${expandChart('#bridge-chart')}</div></header>
-        <div id="bridge-chart" data-chart-title="${reportChartTitles[chart]}" data-chart-scope="${esc(numberKey)}" data-view="${chart}">${analysisChart(state)}</div>
+        <div id="bridge-chart" data-chart-title="${reportChartTitles[chart]}" data-chart-scope="${esc(r.analysisId)}" data-view="${chart}">${analysisChart(state)}</div>
         ${driverOverview(work, factor)}
       </section>
-      <div class="report-actions"><button type="button" class="button primary" data-action="research">Подробный анализ${icon('arrow')}</button>${ask}</div>
+      <footer class="report-actions">${scope}${assistantButton}</footer>
     </div>
   </div>`;
 }
@@ -655,6 +731,27 @@ function higherOrderPanel(work, unit) {
     <p class="note">Подтверждённое улучшение означает, что тройной компонент снижает ошибку на проверенных датах в зоне, покрытой обучением. Вывод ограничен выбранными признаками и формой модели.</p></section>`;
 }
 
+const rSquared = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 3, maximumFractionDigits: 5 });
+
+function validationHistory(validation, unit, loss) {
+  const values = select => validation.map(row => ({
+    x: Date.parse(row.date), label: day(row.date), support: row.rows,
+    value: row.controlSupported === false ? null : select(row),
+  }));
+  const points = values(row => row.mae);
+  if (points.filter(point => Number.isFinite(point.value)).length < 2) return '';
+  const median = values(row => row.median?.mae);
+  const reference = median.some(point => Number.isFinite(point.value));
+  const series = [{ name: 'Модель', points, color: 'var(--chart-total)' }];
+  if (reference) series.push({ name: 'Медиана', points: median, color: 'var(--muted-strong)', dash: '6 4' });
+  return `<details class="details validation-history"${validation.length > 2 ? ' open' : ''}>
+    <summary>Ошибка на контрольных датах</summary>
+    <ul class="legend"><li><i class="swatch"></i>Модель</li>${reference ? '<li><i class="swatch selected"></i>Медиана</li>' : ''}</ul>
+    ${lineChart(series, { title: 'Динамика ошибки на контрольных датах', unit, inspect: true,
+      yLabel: loss + (unit ? ', ' + unit.trim() : ''), xLabel: 'Контрольная дата' })}
+  </details>`;
+}
+
 function qualityPanel(work, unit) {
   const r = work.report;
   const changeUnit = changeUnitOf(work);
@@ -677,9 +774,10 @@ function qualityPanel(work, unit) {
     missing_share: 'Разница долей пропусков' };
   return `<div id="quality">${h2('Проверка качества модели', `${esc(r.model.name)} обучена по ${day(r.model.trainedThrough)}. Медианный ориентир проверяется по каждой контрольной дате.`)}
     ${quality}<p class="note quality-definition">${weighted ? 'Модель и взвешенная медиана проверяются с весами каждой даты. Эффективный размер показывает, сколько равных наблюдений даёт сопоставимую опору.' :
-      'MAE показывает среднее отклонение модели от факта. Чем меньше значение, тем точнее оценка.'}</p>
-    ${scored.length ? `<p class="quality-coverage">Модель точнее медианы на <strong>${n(passed)} из ${n(scored)}</strong> контрольных дат${scored.length !== validation.length
+      'MAE — среднее абсолютное отклонение прогноза от факта. Чем оно меньше, тем точнее прогноз.'}</p>
+    ${scored.length ? `<p class="quality-coverage">Модель точнее медианы на <strong>${n(passed)} из ${n(scored.length)}</strong> контрольных дат${scored.length !== validation.length
       ? `<span>${n(validation.length - scored.length)} без оценки превосходства</span>` : ''}</p>` : ''}
+    ${validationHistory(validation, unit, loss)}
     ${!r.validationPeriods ? '<p class="note">Ревизия создана до проверки статуса по каждой дате. Новый расчёт применяет актуальный критерий.</p>' : ''}
     ${r.aggregation === 'weighted_mean' && !r.validationLoss ? '<p class="note">В этой сохранённой ревизии MAE рассчитан по строкам. Новый расчёт учитывает веса.</p>' : ''}
     ${table([['Дата'], ['Проверка'], ['Наблюдений', 'num'], [loss, 'num'], [loss + ' медианы', 'num'],
@@ -688,7 +786,7 @@ function qualityPanel(work, unit) {
       ? 'negative' : item.beatsMedian ? 'positive' : ''}">${baseline(item)}</span></td><td class="num">${item.rows}</td>
       <td class="num">${fmt(item.mae, unit)}</td><td class="num">${fmt(item.median.mae, unit)}</td>
       ${weighted ? `<td class="num">${n(item.effectiveRows)}</td>` : ''}
-      <td class="num">${fmt(item.rmse, unit)}</td><td class="num">${n(item.r2)}</td><td class="num">${delta(item.bias, unit)}</td>
+      <td class="num">${fmt(item.rmse, unit)}</td><td class="num" title="${Number.isFinite(item.r2) ? String(item.r2).replace('.', ',') : ''}">${Number.isFinite(item.r2) ? rSquared.format(item.r2) : '—'}</td><td class="num">${delta(item.bias, unit)}</td>
       <td class="num">${delta(item.aggregateError, changeUnit)}</td></tr>`), 'Ошибки модели разложения')}
     ${displayed.length < validation.length ? `<p class="note">Показаны первые и последние 30 дат из ${n(validation.length)}. ${link(reportUrl(work, 'quality.csv'), 'Скачать все даты CSV')}</p>` : ''}
     <p class="note">Ошибка изменения ${aggregate} по датам ${endSentence(delta(r.aggregateChangeError, changeUnit))} Необъяснённый остаток по общим наблюдениям ${endSentence(gapMarkup(reportGap(r, 'residual', changeUnit)))}</p>
@@ -758,16 +856,21 @@ function effectPanel(state, work, unit) {
   const affected = plots?.dependencies?.map((key) => titleOf(work, key)).join(', ');
   const warning = !chart ? `<p class="status warn">${esc(plots?.reason ?? 'Для этого графика недостаточно наблюдений.')}${affected ? ' ' + esc(affected) : ''}</p>` : '';
   const records = mode === 'ale' ? effect.points : mode === 'pdp' ? plots?.pdp : [];
-  const refits = effect.refitShapes?.length && mode === 'ale' ? `<p class="note">Форма при переобучении на подвыборках. ${effect.refitShapes.map((item) => esc(item.label)).join(' · ')}</p>` : '';
+  const shapes = new Map();
+  if (mode === 'ale') for (const { label } of effect.refitShapes ?? []) {
+    shapes.set(label, 1 + (shapes.get(label) ?? 0));
+  }
+  const refits = shapes.size ? `<p class="note">Форма при переобучении на подвыборках · ${[...shapes].map(([label, count]) => `${esc(label)} × ${n(count)}`).join(' · ')}</p>` : '';
   const preliminary = mode === 'ale' && effect.confirmed === false && effect.shape !== 'unconfirmed';
-  return `<div id="effects" class="panel-head"><div><h2>Как меняется связь с показателем</h2><p class="note">${esc(sourceLabel)}</p></div>
+  return `<div id="effects" class="panel-head"><div><h2>Как меняется связь с показателем</h2>
+      <p class="note">${numeric ? notes[mode] : 'Средний вклад SHAP по категории. Группы с менее чем тремя наблюдениями скрыты.'}</p></div>
     <div class="effect-controls"><label class="field">Признак<select id="effect-select">${effects.map((item) => option(item.key, titleOf(work, item.key), effect.key)).join('')}</select></label>
       ${numeric ? `<label class="field">Вид графика<select id="effect-plot" aria-label="Вид графика">${Object.entries(plotModes).map(([key, label]) => option(key, label, mode)).join('')}</select></label>` : ''}</div></div>
     <div id="effect-detail">${mode === 'ale' ? `<div class="effect-summary"><strong>${preliminary ? 'Предварительная форма · ' : ''}${esc(effect.shapeLabel ?? 'Тип зависимости не подтверждён')}</strong><span>${effect.support ?? 0} наблюдений${effect.range ? ` · диапазон ${effect.range.map(n).join(' – ')}` : ''}${effect.stability != null && effect.shape !== 'unconfirmed' ? ` · форма в ${n(effect.stability * 100)}% повторных выборок` : ''}</span></div>` : ''}
     ${mode !== 'ale' && effect.range ? `<p class="note effect-range">Наблюдаемые значения ${effect.range.map(n).join('–')}${esc(xUnit ? ' ' + xUnit.slice(2) : '')}.</p>` : ''}
     ${preliminary ? '<p class="status warn">Для подтверждения формы нужны согласие переобучений, достаточная выборка и качество на отложенных датах.</p>' : ''}
     ${mode === 'ale' && effect.outsideTrainingRows ? `<p class="note">За опорным интервалом обучения ${n(effect.outsideTrainingRows)} наблюдений. Они исключены из ALE.</p>` : ''}
-    ${chart || warning}${refits}<p class="note">${numeric ? notes[mode] : 'Средний вклад SHAP по категории. Группы с менее чем тремя наблюдениями скрыты.'}</p>
+    ${chart || warning}${refits}
     ${['ice', 'pdp'].includes(mode) && chart ? `<p class="note">Сетка ограничена центральной частью обучения и конечной даты. Опорная выборка — ${plots.predictionRows} наблюдений. График описывает реакцию модели на подстановку.</p>` : ''}
     ${records?.length ? table([['Значение'], [mode === 'pdp' ? 'Средний прогноз' : 'Эффект', 'num'], ['Наблюдений', 'num'],
       ...(mode === 'ale' && numeric ? [['Наклон на единицу признака', 'num'], ['Разброс при повторной выборке', 'num']] : [])],
@@ -783,7 +886,12 @@ export function analysisTab(state) {
   if (tab === 'instruments') return instrumentPanel(work);
   if (tab === 'contributions') return `<div class="research-contributions">${divergingBars(bridge(work), { unit: changeUnitOf(work), active: state.factor })}</div>` + contributionTable(work);
   if (r.mode === 'ml' && ['importance', 'interactions', 'effects'].includes(tab) && r.diagnosticsReady === false) {
-    return h2('Углублённая аналитика', 'Дополнительный расчёт запускается по запросу.')
+    const tools = {
+      importance: ['Важность признаков', 'Сравните рост ошибки при перестановке признака со средним модулем вклада SHAP.'],
+      effects: ['Зависимости признаков', 'Для числовых признаков доступны локальные эффекты ALE, вклады SHAP, средний прогноз PDP и индивидуальные кривые ICE.'],
+      interactions: ['Совместное влияние факторов', 'Проверьте силу взаимодействия пар признаков и устойчивость оценки при переобучении.'],
+    };
+    return h2(...tools[tab]) + '<p class="note">Один расчёт подготовит все три раздела. Доступность графиков зависит от модели и объёма данных.</p>'
       + `<button type="button" data-action="diagnostics" class="button primary" ${state.generating ? 'disabled' : ''}>Рассчитать детализацию</button>`;
   }
   const factorLabel = (name) => esc(titleOf(work, name));
@@ -800,7 +908,7 @@ export function analysisTab(state) {
       + `<div class="grid-two"><div><h3>Важность по точности модели</h3><p class="note">Насколько растёт ошибка MAE, если перемешать значения признака на проверочной дате.</p>
         ${bars(stats.map((item) => ({ ...item, label: titleOf(work, item.key) })), { unit, label: 'Глобальная важность по росту MAE' })}</div>
         <div><h3>Средний модуль вклада SHAP</h3><p class="note">По общим сделкам на конечную дату сравнения.</p>
-        ${bars(shared, { unit, label: 'Глобальная важность по среднему модулю SHAP' })}</div></div>`
+        ${bars(shared, { unit, label: 'Глобальная важность по среднему модулю SHAP', magnitudeOnly: true })}</div></div>`
       + (stats.length ? table([['Признак'], ['Средний рост MAE', 'num'], ['Минимум по датам', 'num'], ['Максимум по датам', 'num'], ['Дат', 'num']],
         stats.map((item) => `<tr><th scope="row">${factorLabel(item.key)}</th><td class="num">${delta(item.value, unit)}</td><td class="num">${delta(item.low, unit)}</td>
           <td class="num">${delta(item.high, unit)}</td><td class="num">${item.folds.length}</td></tr>`), 'Глобальная важность по датам') : '')
@@ -834,6 +942,17 @@ export function researchStageLabel(stage) {
   return Object.hasOwn(researchStages, stage) ? researchStages[stage] : '';
 }
 
+export function deepSeekState(health, access) {
+  if (!health) return 'Проверяем подключение';
+  if (health.unavailable) return 'Нет связи с сервером';
+  if (health.ai?.provider === 'local') return 'Выбрана локальная модель';
+  if (health.ai?.provider !== 'deepseek') return 'Отключён на сервере';
+  if (access === 'forbidden') return 'Только локально';
+  if (health.ai.status === 'forbidden') return 'Внешние запросы запрещены';
+  if (health.ai.status === 'unconfigured') return 'Не настроен на сервере';
+  return health.llm ? '' : 'Сервис недоступен';
+}
+
 export function assistantStatus(state) {
   if (state.pending) return '<span class="assistant-status working"><i aria-hidden="true"></i>Готовит ответ</span>';
   const { health, answer } = state;
@@ -847,7 +966,8 @@ export function assistantStatus(state) {
         : answer.aiMode === 'auto' ? 'DeepSeek · быстрый ответ' : 'DeepSeek ответил'
       : 'Локальная модель ответила';
     tone = 'ready';
-  } else if (answer?.status === 'forbidden' || !answer && health?.ai?.status === 'forbidden') {
+  } else if (answer?.status === 'forbidden' || !answer && (health?.ai?.status === 'forbidden'
+      || provider === 'deepseek' && state.assistantContext?.access === 'forbidden')) {
     title = 'Внешний AI запрещён';
     tone = 'limited';
   } else if (['unavailable', 'timeout', 'authorization', 'payment', 'limited', 'model_unavailable'].includes(answer?.status)
@@ -900,9 +1020,8 @@ export function assistantPanel(state) {
     <div class="drawer-body assistant" id="assistant" tabindex="-1">
       <div id="answer" role="log" aria-label="Диалог со «Спектром»" aria-live="polite">${assistantConversation(state)}</div>
       <div class="assistant-starters">
-        <div class="assistant-welcome">${assistantMark}
-          <h3>Что объяснить в расчёте?</h3>
-          <p>Выберите вопрос или задайте свой.</p>
+        <div class="assistant-welcome">
+          <h3>Разобрать результат</h3>
         </div>
         <div class="question-list" role="group" aria-label="Быстрые вопросы">${questions.map((question) =>
           `<button type="button" data-action="question" data-key="${esc(question)}">${esc(question)}${icon('arrow')}</button>`).join('')}</div>
@@ -919,15 +1038,19 @@ export function assistantPanel(state) {
 ${esc(state.question)}</textarea>
           <button class="button primary icon-button" type="submit" aria-label="Объяснить" title="Отправить вопрос" ${state.pending ? 'disabled' : ''}>${icon('arrow')}</button>
         </div>
-        <div id="assistant-modes" class="assistant-modes" role="group" aria-label="Режим DeepSeek"
-          ${state.health?.ai?.provider === 'deepseek' && state.health?.llm ? '' : 'hidden'}>
-          <button type="button" data-action="assistant-mode" data-key="auto" aria-pressed="${state.aiMode === 'auto'}">Автоматический</button>
+        <details class="assistant-offline" id="assistant-offline" hidden>
+          <summary>Режимы DeepSeek <span></span></summary>
+          <p></p>
+        </details>
+        <label id="assistant-consent" class="check" hidden>
+          <input type="checkbox" name="allowExternal" disabled> Разрешить запросы к DeepSeek</label>
+        <p id="assistant-limits" class="note" hidden></p>
+        <div id="assistant-modes" class="assistant-modes" role="group" aria-label="Режим DeepSeek" hidden>
+          <button type="button" data-action="assistant-mode" data-key="auto" aria-label="Автоматический" aria-pressed="${state.aiMode === 'auto'}">Авто<span>матический</span></button>
           <button type="button" data-action="assistant-mode" data-key="fast" aria-pressed="${state.aiMode === 'fast'}">Быстрый</button>
           <button type="button" data-action="assistant-mode" data-key="deep" aria-pressed="${state.aiMode === 'deep'}"
             title="Ответ может занять больше времени.">Глубокий анализ</button>
         </div>
-        <label id="assistant-consent" class="check" ${state.health?.ai?.provider === 'deepseek' && state.health?.llm ? '' : 'hidden'}>
-          <input type="checkbox" name="allowExternal" ${state.allowExternal ? 'checked' : ''}> Разрешить запросы к DeepSeek</label>
       </form>
       <div class="assistant-actions">
         <button type="button" class="text-button" data-action="new-dialogue">${icon('plus')}Новый диалог</button>
@@ -1016,15 +1139,23 @@ function assistantAnswerBody(answer) {
     `<div><dt>${esc(label)}</dt><dd class="numeral">${esc(value)}</dd></div>`).join('');
   const details = model.evidence.filter(text => !model.paragraphs.includes(text));
   const others = sources.slice(1);
-  return `<div class="facts assistant-copy">${model.paragraphs.map(text => `<p>${inline(text)}</p>`).join('')}</div>
+  const brief = model.brief;
+  const intro = brief && model.composition !== 'tool_investigation' ? model.paragraphs.slice(0, 1) : model.paragraphs;
+  return `<div class="facts assistant-copy">${intro.map(text => `<p>${inline(text)}</p>`).join('')}</div>
+    ${brief ? `<h4>Разложение изменения ${esc(brief.title)}</h4>` : ''}
     ${rows ? `<table class="assistant-breakdown" aria-label="${model.breakdown.some(row => row.source) ? 'Вклады по сделкам' : 'Вклады в изменение'}"><tbody>${rows}</tbody></table>` : ''}
     ${totals ? `<dl class="assistant-totals">${totals}</dl>` : ''}
+    ${brief ? `<h4>Главные факторы</h4>
+      <div class="assistant-drivers">${brief.drivers.map(text => `<p>${inline(text)}</p>`).join('')}</div>
+      <h4>Вывод</h4><p>${inline(brief.conclusion)}</p>` : ''}
     ${model.limits.length ? `<div class="assistant-limits">${model.limits.map(text => `<p>${inline(text)}</p>`).join('')}</div>` : ''}
     ${sources.length || details.length ? `<div class="assistant-citations">
-      ${sources.length ? source(sources[0], sources[0].title) : ''}
-      ${others.length || details.length ? `<details class="assistant-evidence"><summary>Подробности и источники${others.length ? ` (${others.length})` : ''}</summary>
+      ${brief ? '<h4>Источники данных</h4>' : ''}
+      ${brief ? `<div class="assistant-source-list">${sources.map(ref => source(ref)).join('')}</div>`
+        : sources.length ? source(sources[0]) : ''}
+      ${details.length || (!brief && others.length) ? `<details class="assistant-evidence"><summary>${brief ? 'Проверка расчёта' : `Подробности и источники${others.length ? ` (${others.length})` : ''}`}</summary>
         ${details.map(text => `<p>${inline(text)}</p>`).join('')}
-        ${others.length ? `<div class="assistant-source-list">${others.map(ref => source(ref)).join('')}</div>` : ''}</details>` : ''}
+        ${!brief && others.length ? `<div class="assistant-source-list">${others.map(ref => source(ref)).join('')}</div>` : ''}</details>` : ''}
     </div>` : ''}`;
 }
 
@@ -1035,13 +1166,14 @@ function termLabel(label) {
 
 export function scenarioPage(state) {
   const { workspace: work } = state;
-  const title = 'Чувствительность к ставкам';
+  const title = 'Стресс-сценарии';
   if (!work?.periods?.length) return heading(title, '')
     + empty('Нужен портфель с рассчитанными потоками', 'Создайте тестовый портфель или загрузите архив со снимками калькулятора.',
       `<a href="#portfolio" data-action="new-run" class="button primary">Создать тестовый портфель</a>${uploadHistoryLink('Загрузить снимки')}`);
   const dates = work.periods.map((item) => item.date);
   const item = work.periods.find((item) => item.date === state.scenarioDay) ?? work.periods.at(-1);
   const stresses = item.scenarios.filter((entry) => entry.code !== 'base');
+  const maxEffect = Math.max(...stresses.map(entry => Math.abs(entry.delta))) || 1;
   const worst = stresses.reduce((current, value) => current.delta <= value.delta ? current : value);
   const active = stresses.find((entry) => entry.code === state.scenarioCode) ?? worst;
   const base = item.scenarios.find((entry) => entry.code === 'base');
@@ -1050,7 +1182,8 @@ export function scenarioPage(state) {
   const scenarioNumber = (name, value, format) => numberMarkup(`${work.id}:${item.date}:${name}`, value, ' ₽', format);
   const buckets = (item.bucketDeltas?.[active.code] ?? []).filter((entry) => Math.abs(entry.value) >= 0.01)
     .map((entry) => ({ ...entry, label: termLabel(entry.label) }));
-  return heading(title, '', assistantButton) + `
+  return heading(title, '', `<div class="page-actions">${originLabel(work)}${assistantButton}</div>`) + `
+    <section class="report-sheet stress-sheet" aria-label="Чувствительность к ставкам">
     <div class="scenario-toolbar toolbar"><label class="field">Отчётная дата<select id="scenario-date">${dateOpts(dates, item.date)}</select></label>
       <span class="scope-meta">${n(item.deals)} сделок · ${esc(curveSources[item.curveSource] ?? 'Сохранённый снимок')}</span>
       <label class="field scenario-choice">Стресс-сценарий<select id="scenario-select" aria-label="Стресс-сценарий">${stressOptions(active.code)}</select></label>
@@ -1062,9 +1195,13 @@ export function scenarioPage(state) {
         <span class="note scenario-active">${esc(codes[active.code])}</span></dd></div>
       <div><dt>ΔPV к базе</dt><dd class="${tone(active.delta)}" title="${delta(active.delta, ' ₽')}">${scenarioNumber('delta', active.delta, 'signed')}</dd></div>
     </dl>
-    <div class="scenario-worst"><span>${worst.delta < 0 ? 'Наибольшее снижение PV' : 'Минимальное ΔPV'}</span>
-      <button class="text-button" type="button" data-action="scenario-worst" data-key="${esc(worst.code)}" aria-pressed="${active.code === worst.code}">
-        ${esc(codes[worst.code])}<strong class="${tone(worst.delta)}">${delta(worst.delta, ' ₽')}</strong>${icon('chevron')}</button></div>
+    <div class="scenario-worst" tabindex="-1">
+      ${active === worst
+        ? `<span>${worst.delta < 0 ? 'Выбранный сценарий даёт наибольшее снижение PV на эту дату.' : 'У выбранного сценария минимальное изменение PV на эту дату.'}</span>`
+        : `<span>${worst.delta < 0 ? 'Наибольшее снижение PV' : 'Минимальное ΔPV'}</span>
+          <button class="text-button" type="button" data-action="scenario-worst" data-key="${esc(worst.code)}">
+            ${esc(codes[worst.code])}<strong class="${tone(worst.delta)}">${delta(worst.delta, ' ₽')}</strong>${icon('chevron')}</button>`}
+    </div>
     <div class="scenario-layout">
       <section class="rate-panel">
         <h2>Кривые ставок</h2>
@@ -1073,16 +1210,18 @@ export function scenarioPage(state) {
           { name: codes[active.code], color: active.delta < 0 ? 'var(--chart-negative)' : 'var(--chart-positive)', points: plotted(active.code), dash: '6 4', morph: true }],
           { title: 'Базовая и выбранная стрессовая кривые', unit: '%', xLabel: 'Срок (логарифмическая шкала)', yLabel: 'Доходность, % годовых', tall: true,
             domain: curveDomain, motionKey: `${work.id}:${item.date}:curves`, inspect: true })}
-        <a class="text-button" href="${esc(snapshotUrl(work, item))}">Открыть использованные кривые${icon('arrow')}</a>
+        <a class="text-button" href="${esc(snapshotUrl(work, item, active.code))}">Открыть использованные кривые${icon('arrow')}</a>
       </section>
       <section class="stress-picker" aria-label="Стресс для сравнения">
-        <h2>Сценарии</h2>
+        <h2>Изменение PV по сценариям</h2>
         <div class="stress-list" role="group" aria-label="Выбор сценария">${stresses.map((entry) =>
           `<button type="button" data-action="scenario" data-key="${esc(entry.code)}" aria-pressed="${active.code === entry.code}">
             <span>${esc(codes[entry.code])}${entry === worst ? '<small>Наиболее неблагоприятный</small>' : ''}</span>
-            <strong class="${tone(entry.delta)}">${delta(entry.delta, ' ₽')}</strong></button>`).join('')}</div>
+            <strong class="${tone(entry.delta)}">${delta(entry.delta, ' ₽')}
+              <i class="stress-bar" aria-hidden="true" style="--length:${Math.abs(entry.delta) / maxEffect * 50}%"></i></strong></button>`).join('')}</div>
       </section>
     </div>
+    </section>
     <details class="details technical" id="scenario-results" data-scenario-detail="results"><summary>Оценки и выгрузки для всех сценариев</summary>
       <p class="note">PV — стоимость будущих платежей на выбранную дату.</p>
       ${table([['Сценарий'], ['PV, ₽', 'num'], ['Разница с базой, ₽', 'num']], item.scenarios.map((entry) =>
@@ -1103,7 +1242,7 @@ function input(name, label, value, limits) {
   return `<label class="field">${label}<input ${limits} name="${name}" value="${esc(value)}" required></label>`;
 }
 
-const defaultPortfolio = {
+export const defaultPortfolio = {
   count: 120, monthly: 16, periods: 7, valuationDate: '2026-10-30', seed: '4317', amountMin: 200000, amountMax: 1100000,
   termMin: 12, termMax: 84, rateMin: 10, rateMax: 19, liabilityShare: 0, annuity: 60, linear: 30, bullet: 10,
   fixed: 70, floating: 30, benchmark: 14, termProfile: 'uniform',
@@ -1111,7 +1250,7 @@ const defaultPortfolio = {
 const termProfiles = { uniform: 'Равномерно', short: 'Больше коротких', long: 'Больше длинных' };
 const sources = { api: 'Рыночные кривые через API', saved: 'Сохранённые рыночные кривые', fixture: 'Учебные кривые (офлайн)' };
 const sourceNotes = {
-  api: 'Кривые MOEX на каждую отчётную дату через API команды 2.',
+  api: 'Ставки MOEX на каждую отчётную дату из сервиса кривых.',
   saved: 'Сохранённые рыночные снимки на те же даты с исходными Run ID.',
   fixture: 'Синтетические кривые для проверки расчёта без подключения к MOEX.',
 };
@@ -1217,9 +1356,9 @@ export function portfolioPage(state) {
   const selected = last && state.portfolioTab === 'holdings' ? 'holdings' : 'builder';
   const subtitle = selected === 'holdings'
     ? portfolioSources[work.portfolioSource] ?? 'Загруженные сделки'
-    : 'Воспроизводимый набор сделок с договорными потоками';
-  const title = heading('Портфель', esc(subtitle), selected === 'holdings' ? assistantButton : '');
+    : 'Тестовые сделки и договорные платежи';
   const navigation = last ? segments('portfolio-tab', selected, [['builder', 'Конструктор'], ['holdings', 'Состав портфеля']], 'Портфель') : '';
+  const title = heading('Портфель', esc(subtitle), last ? `<div class="page-actions">${navigation}${selected === 'holdings' ? assistantButton : ''}</div>` : '');
   const progress = `<div id="portfolio-progress" aria-live="polite">${portfolioProgress(state.portfolioJob)}</div>`;
   if (selected === 'holdings') {
     const date = work.periods.find((period) => period.date === state.portfolioDay) ?? last;
@@ -1230,13 +1369,17 @@ export function portfolioPage(state) {
       ${toUpdate.runId !== pin.runId ? `<p class="note">Текущая оценка относится к прежнему снимку. Переоценка применит выбранные коэффициенты к тем же платежам за эту дату и сохранит новую ревизию.</p>
         <button class="button" type="button" data-action="curve-revalue" ${state.generating ? 'disabled' : ''}>Переоценить портфель</button>` : ''}
       <button class="text-button" type="button" data-action="curve-clear">Снять выбор</button></div>` : '';
-    return title + navigation + progress + selection + `<section class="panel holdings" id="portfolio-holdings" data-date="${date.date}"><header class="panel-head holdings-head"><div><h2>Состав портфеля</h2>
+    return title + progress + selection + `<section class="panel holdings" id="portfolio-holdings" data-date="${date.date}"><header class="panel-head holdings-head"><div><h2>Состав портфеля</h2>
       <p class="note" data-holdings-date>${holdingsDateNote(date)}</p></div>
       <div class="data-actions">${link(exportUrl(work, date.date + '/calculator_input.csv'), 'CSV для калькулятора')}
         <a class="button small" href="#analysis" data-action="overview">Открыть факторный анализ</a></div></header>
-      <div class="holdings-periods" role="group" aria-label="Снимки портфеля">${work.periods.map((period) =>
-        `<button class="holding-date" type="button" data-action="holding-date" data-key="${period.date}" aria-pressed="${period.date === date.date}">
-          <time datetime="${period.date}">${day(period.date)}</time><span>${n(period.deals)} сделок</span></button>`).join('')}</div>
+      <div class="holdings-periods" role="group" aria-label="Снимки портфеля по датам и PV базы">${work.periods.map((period) => {
+        const pv = period.scenarios.find(scenario => scenario.code === 'base')?.pv;
+        return `<button class="holding-date" type="button" data-action="holding-date" data-key="${period.date}" aria-pressed="${period.date === date.date}">
+          <time datetime="${period.date}">${day(period.date)}</time>
+          <span>${n(period.deals)} сделок</span>
+          <b title="PV базы · ${fmt(pv, ' ₽')}">PV ${compact(pv, ' ₽')}</b></button>`;
+      }).join('')}</div>
       <div id="holding-overview"></div>
       <section class="holdings-ledger" aria-labelledby="holdings-ledger-title"><h3 id="holdings-ledger-title">Реестр сделок</h3>
       <form class="toolbar deal-search" id="deal-search"><label class="field">Дата<select id="portfolio-date">${dateOpts(work.periods.map((p) => p.date), date.date)}</select></label>
@@ -1250,8 +1393,8 @@ export function portfolioPage(state) {
             ['principal', 'По остатку'], ['pv', 'По PV'], ['term', 'По ближайшему сроку'],
           ].map(([key, label]) => option(key, label, state.dealSort)).join('')}</select></label>
         </div></form>
-      <p class="note" data-holdings-loading role="status" hidden></p>
-      <div id="deal-table" aria-live="polite"><p class="note">Загрузка списка сделок…</p></div></section>
+      <div class="deal-results"><p class="note" data-holdings-loading role="status" hidden></p>
+        <div id="deal-table" aria-live="polite"></div></div></section>
       <details class="details"><summary>Результаты калькулятора</summary><div class="data-actions">
         ${link(exportUrl(work, date.date + '/deal_summary.csv'), 'Сводка по сделкам')}
         ${link(exportUrl(work, date.date + '/cashflows.csv'), 'Платежи CSV')}
@@ -1259,19 +1402,22 @@ export function portfolioPage(state) {
       </div></details></section>`;
   }
   const ranges = [
-    ['amountMin', 'Сумма от, ₽', 'number" min="0.01" step="0.01'], ['amountMax', 'Сумма до, ₽', 'number" min="0.01" step="0.01'],
+    ['amountMin', 'Сумма от, ₽', 'number" min="0.01" max="10000000000" step="0.01'], ['amountMax', 'Сумма до, ₽', 'number" min="0.01" max="10000000000" step="0.01'],
     ['termMin', 'Срок от, мес.', 'number" min="1" max="360'], ['termMax', 'Срок до, мес.', 'number" min="1" max="360'],
     ['rateMin', 'Ставка от, %', 'number" min="0" max="100" step="0.01'], ['rateMax', 'Ставка до, %', 'number" min="0" max="100" step="0.01'],
   ];
-  const curve = settings.curveSource ?? 'api';
-  return title + navigation + progress + `<div class="portfolio-layout">
+  // The generator only stores deal settings. Read the actual source from the valued dates.
+  const previous = last?.curveSource;
+  const uniform = ['fixture', 'saved'].includes(previous) && work.periods.every(period => period.curveSource === previous);
+  const curve = settings.curveSource ?? (uniform ? previous : 'api');
+  return title + progress + `<div class="portfolio-layout">
     <form class="panel builder" id="generate-form">
       <section><h2>Размер и период</h2>
         <div class="form-grid">
           ${input('count', 'Сделок на старте', settings.count, 'type="number" min="20" max="1500"')}
           ${input('monthly', 'Новых сделок в месяц', settings.monthly, 'type="number" min="0" max="250"')}
           ${input('periods', 'Число отчётных дат', settings.periods, 'type="number" min="4" max="12"')}
-          ${input('valuationDate', 'Конечная отчётная дата', settings.valuationDate, 'type="date"')}
+          ${input('valuationDate', 'Конечная отчётная дата', settings.valuationDate, 'type="date" min="2020-01-01" max="2099-12-31"')}
         </div>
         <p class="note">Предыдущие даты приходятся на последние будни месяца.</p>
       </section>
@@ -1395,10 +1541,9 @@ export function servicesList(health) {
   if (health.unavailable) return '<li>Состояние неизвестно</li>';
   const provider = health.ai?.provider === 'local' ? 'Локальная модель' : 'DeepSeek';
   return Object.entries({ calculator: 'Калькулятор', curves: 'Кривые ставок', llm: provider }).map(([key, label]) => {
-    const facts = key === 'llm' && health.ai?.provider === 'facts';
-    const status = facts ? 'Проверенные факты' : key === 'llm' && health.ai?.status === 'configured'
-      ? 'Настроен' : health[key] ? 'Подключено' : 'Недоступно';
-    return `<li><span>${label}</span><span class="service-state ${status === 'Недоступно' ? 'unavailable' : 'available'}">${status}</span></li>`;
+    const status = key === 'llm' && provider === 'DeepSeek'
+      ? deepSeekState(health) || 'Настроен' : health[key] ? 'Подключено' : 'Недоступно';
+    return `<li><span>${label}</span><span class="service-state ${health[key] ? 'available' : 'unavailable'}">${status}</span></li>`;
   }).join('');
 }
 
@@ -1425,7 +1570,7 @@ export function dataPage(state) {
     ${choice}${uploadBox(format)}
   </section>`;
   const source = integrated ? portfolioSources[work.portfolioSource] ?? 'Снимки портфеля' : work?.filename ?? 'Загруженная таблица';
-  const title = heading('Данные', work?.profile ? esc(source) : 'Импорт истории для факторного анализа', work?.profile ? assistantButton : '');
+  const title = heading('Данные и источники', work?.profile ? esc(source) : 'Импорт истории для факторного анализа', work?.profile ? assistantButton : '');
   const connections = `<details class="details technical" id="data-services"><summary>Подключения</summary>
     <ul id="services" class="service-list" aria-live="polite">${servicesList(state.health)}</ul></details>`;
   if (!work?.profile) return title + importer + connections;
@@ -1494,7 +1639,7 @@ export function dataPage(state) {
       <header class="panel-head"><p class="note">${candidates.length} потенциальных факторов${factorCount != null ? `, ${factorCount} отобрано` : ''}.</p>
       <span id="mapping-verified" class="result-status verified" ${state.preview ? '' : 'hidden'}>Структура проверена</span></header>
       <form id="mapping-form">
-        <div class="mapping-step"><h3>Колонки и период</h3><div class="form-grid">
+        <div class="mapping-step" ${ready ? 'data-ready' : ''}><h3>Колонки и период</h3><div class="form-grid">
           ${integrated ? '' : field('dateColumn', 'Дата', dateFields) + field('idColumn', 'ID', columns.map((col) => col.name))}
           ${field('target', ['ratio', 'share'].includes(prefs.aggregation) ? 'Числитель' : 'Целевой показатель', targets)}
           ${aggregationFields(work, prefs, prefs.target)}
@@ -1513,7 +1658,7 @@ export function dataPage(state) {
         <div class="form-actions"><button class="button" type="button" data-action="check-mapping" ${!ready || state.generating ? 'disabled' : ''}>Проверить структуру</button>
           <button class="button primary" type="submit" ${!ready || state.generating ? 'disabled' : ''}>Рассчитать вклады</button></div>
       </form></details>`;
-  return title + `<div class="data-workbench">${importer}${quality}</div>
+  return title + `<div class="report-sheet data-workbench">${importer}${quality}</div>
     <section class="data-catalog" aria-labelledby="data-catalog-title">
       <h2 id="data-catalog-title">Настройка и источники</h2>${mapping}${evidence}${connections}</section>`;
 }

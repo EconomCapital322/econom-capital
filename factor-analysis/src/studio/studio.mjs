@@ -6,8 +6,8 @@ import { installSelectMenus } from './select-menu.mjs';
 import { commandPalette } from './command-palette.mjs';
 import { animateContent, animatePage, captureIndicators, installPanels, motionAllowed, openPanel, requestClose, syncIndicators, transitionChart } from './motion.mjs';
 import { analysisChart, analysisPage, analysisTab, assistantConversation, assistantPanel, assistantStatus, researchStageLabel, comparisonPanel,
-  codes, dataPage, dealTable, driverReading, factorDetails, flowDialog, holdingsDateNote, holdingsOverview, instrumentResults, methodologyContent, metricName, pages, portfolioCurveNote, portfolioPage, reportChartTitles,
-  portfolioPreview, portfolioProgress, reportTabs, scenarioPage, servicesList, titleOf, uploadBox } from './views.mjs';
+  codes, dataPage, defaultPortfolio, dealTable, driverReading, factorDetails, flowDialog, holdingsDateNote, holdingsOverview, instrumentResults, methodologyContent, metricName, pages, portfolioCurveNote, portfolioPage, reportChartTitles,
+  portfolioPreview, portfolioProgress, reportTabs, scenarioPage, servicesList, titleOf, uploadBox, deepSeekState } from './views.mjs';
 
 const main = document.querySelector('#content');
 const studioScreen = document.querySelector('#studio-screen');
@@ -32,7 +32,7 @@ const state = {
   workspace: null, route: 'analysis', tab: 'timeline', factor: null, effect: null, effectPlot: 'ale', scenarioCode: null,
   scenarioDay: null, portfolioDay: null, dealQuery: '', dealFilters: {}, dealSort: 'principal', dealPage: 0, draft: null, answer: null,
   mapping: null, preview: null, comparison: null, pair: null, pairDeal: null, health: null, generating: false,
-  chart: 'waterfall', research: false, portfolioTab: 'builder', portfolioJob: null, sourceFormat: 'csv',
+  chart: 'waterfall', view: 'overview', portfolioTab: 'builder', portfolioJob: null, sourceFormat: 'csv',
   question: '', assistantFactor: null, allowExternal: false, pending: null, assistantMessage: '',
   assistantContext: null, dialogId: null, turns: [], summary: null, aiMode: 'auto',
   curveSelection: null,
@@ -43,19 +43,28 @@ let dealsRequest = 0;
 let instrumentRequest = 0;
 let flowRequest = 0;
 let healthTimer;
-let explanationRequest, mappingRequest;
+let explanationRequest, mappingRequest, dealRequest;
 const pageContexts = new Map();
 let displayedPage, navigationRevision = 0;
 let curveModule, curveLoading, curveLocation, lastCurveHash;
 history.scrollRestoration = 'manual';
 
-async function api(path, { body, ...options } = {}) {
-  const response = await fetch(path, body ? {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body), ...options,
-  } : options);
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || 'Сервер не выполнил запрос.');
+async function api(path, { body, signal } = {}) {
+  const timeout = AbortSignal.timeout(path === '/api/explain' ? 240_000 : body ? 120_000 : 25_000);
+  const request = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  let response, result;
+  try {
+    response = await fetch(path, { signal: request, ...(body && {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }) });
+    result = await response.json();
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    if (timeout.aborted) throw new Error('Время ожидания ответа истекло. Проверьте соединение с сервером.');
+    if (!response) throw new Error('Не удалось связаться с сервером «Спектра». Проверьте подключение.');
+    throw new Error(response.ok ? 'Сервер вернул некорректный ответ.' : `Сервис недоступен (HTTP ${response.status}). Повторите попытку.`);
+  }
+  if (!response.ok) throw new Error(result?.error || 'Сервер не выполнил запрос.');
   return result;
 }
 
@@ -73,6 +82,19 @@ function updatePortfolioJob(job) {
 
 function syncBusy() {
   root.toggleAttribute('data-calculating', state.generating);
+  // Resolve the current controls each time. Navigation can replace a form while a job is running.
+  for (const control of document.querySelectorAll(
+    '#generate-form [type="submit"], #compare-form [type="submit"], [data-action="change-mode"], [data-action="demo"], ' +
+    '[data-action="curve-revalue"], [data-action="diagnostics"], .upload-form input')) {
+    control.disabled = state.generating;
+  }
+  for (const control of studioScreen.querySelectorAll('#mapping-form button')) {
+    control.disabled = state.generating || !control.form.querySelector('.mapping-step[data-ready]');
+  }
+  for (const control of studioScreen.querySelectorAll('.upload-form [type="submit"]')) {
+    control.disabled = state.generating || !control.form.querySelector('[type=file]').files[0]?.size;
+  }
+  syncAssistantButtons();
 }
 
 function routeName() {
@@ -82,12 +104,14 @@ function routeName() {
 
 function readAnalysisLocation() {
   const query = new URLSearchParams(location.hash.split('?')[1]);
-  state.research = query.get('view') === 'details';
+  const view = query.get('view');
+  state.view = ['details', 'method'].includes(view) ? view : 'overview';
   const tab = query.get('tab');
-  if (state.research && Object.hasOwn(reportTabs(state.workspace), tab)) state.tab = tab;
+  if (state.view === 'details' && Object.hasOwn(reportTabs(state.workspace), tab)) state.tab = tab;
 }
 
-const analysisLocation = () => state.research ? 'analysis?view=details&tab=' + state.tab : 'analysis';
+const analysisLocation = () => state.view === 'details' ? 'analysis?view=details&tab=' + state.tab
+  : state.view === 'method' ? 'analysis?view=method' : 'analysis';
 
 function curveRoute() {
   const params = new URLSearchParams(location.hash.split('?')[1]);
@@ -115,6 +139,7 @@ function showCurveLocation(next) {
   const hash = new URLSearchParams({ reportDate: next.reportDate });
   if (next.runId) hash.set('runId', next.runId);
   if (next.workspaceId) hash.set('workspaceId', next.workspaceId);
+  if (Object.hasOwn(codes, next.scenario)) hash.set('scenario', next.scenario);
   lastCurveHash = 'curves?' + hash;
   history.replaceState(history.state, '', '#' + lastCurveHash);
   renderCurves(true);
@@ -159,7 +184,9 @@ function renderCurves(active) {
       curveModule = mountCurves(curveScreen);
       renderCurves(state.route === 'curves');
     }).catch(() => {
-      curveScreen.innerHTML = '<h1>Кривые доходности</h1><p class="status error" role="alert">Не удалось загрузить интерфейс кривых. Перезапустите «Спектр» и обновите страницу.</p>';
+      curveScreen.innerHTML = `<section class="panel empty"><h1>Кривые доходности</h1>
+        <p class="status error" role="alert">Не удалось загрузить интерфейс кривых. Проверьте соединение и обновите страницу.</p>
+        <button type="button" class="button primary" data-action="reload-curves">Обновить страницу</button></section>`;
     });
   }
 }
@@ -168,6 +195,7 @@ function swapWorkspace(workspace) {
   explanationRequest?.abort();
   explanationRequest = null;
   mappingRequest?.abort();
+  dealRequest?.abort();
   dealsRequest++;
   flowRequest++;
   closeDialogs();
@@ -176,14 +204,24 @@ function swapWorkspace(workspace) {
   lastCurveHash = null;
   if (!assistant.open && !dock.minimized()) assistant.replaceChildren();
   settings.replaceChildren();
+  if (state.workspace?.id !== workspace?.id) {
+    state.scenarioCode = state.scenarioDay = state.portfolioDay = null;
+    state.portfolioJob = null;
+    state.dealPage = 0;
+    state.dealQuery = '';
+    state.dealFilters = {};
+    state.dealSort = 'principal';
+  }
   state.workspace = workspace;
+  state.workspaceError = '';
   state.tab = 'timeline';
   state.pair = null;
   state.pairDeal = null;
   state.comparison = null;
-  state.research = false;
+  state.view = 'overview';
   state.preview = null;
   state.factor = null;
+  state.zeroScale = false;
   state.effect = null;
   state.effectPlot = 'ale';
   state.answer = null;
@@ -201,7 +239,8 @@ function swapWorkspace(workspace) {
 }
 
 function render({ navigating = false } = {}) {
-  syncBusy();
+  periodObserver.disconnect();
+  if (state.route !== 'portfolio' || state.portfolioTab !== 'holdings') dealRequest?.abort();
   for (const anchor of document.querySelectorAll('[data-route]')) {
     if (anchor.dataset.route === state.route) anchor.setAttribute('aria-current', 'page');
     else anchor.removeAttribute('aria-current');
@@ -213,16 +252,25 @@ function render({ navigating = false } = {}) {
   studioScreen.hidden = curvesActive;
   if (curvesActive || curvesWereActive) renderCurves(curvesActive);
   syncIndicators(navigation);
-  if (curvesActive) { syncDockContext(); return; }
+  if (curvesActive) { syncBusy(); syncDockContext(); return; }
+  if (state.workspaceError) {
+    studioScreen.innerHTML = `<section class="panel empty"><h1>Не удалось открыть рабочую область</h1>
+      <p class="sub" role="alert">${esc(state.workspaceError)}</p>
+      <div class="form-actions"><button type="button" class="button primary" data-action="retry-workspace">Повторить загрузку</button></div></section>`;
+    return;
+  }
   const previousIndicators = navigating ? new Map() : captureIndicators(studioScreen);
   const previousCharts = !navigating && motionAllowed() ? captureCharts(studioScreen) : null;
   studioScreen.innerHTML = { analysis: analysisPage, scenarios: scenarioPage, portfolio: portfolioPage, data: dataPage }[state.route](state);
+  syncBusy();
+  const strip = studioScreen.querySelector('.holdings-periods');
+  if (strip) periodObserver.observe(strip);
   syncIndicators(studioScreen, previousIndicators);
   if (previousCharts) animateCharts(studioScreen, previousCharts);
   restoreChartViews(studioScreen);
   syncDockContext();
   if (state.route === 'portfolio') return loadDeals();
-  if (state.route === 'analysis' && state.research && state.tab === 'instruments') return loadInstruments();
+  if (state.route === 'analysis' && state.view === 'details' && state.tab === 'instruments') return loadInstruments();
 }
 
 function closeDialogs() {
@@ -289,6 +337,7 @@ function assistantScope(factor, curve) {
   const report = work?.report;
   const page = state.route;
   const scope = { page, workspaceId: work?.id ?? null, analysisId: report?.analysisId ?? null };
+  let access = work?.assistantAccess;
   let title = pages[page], subtitle = '', reportLabel = '';
   if (page === 'analysis') {
     if (!report) return null;
@@ -296,13 +345,13 @@ function assistantScope(factor, curve) {
     title = factor?.label ?? metricName(work);
     subtitle = day(report.before) + ' — ' + day(report.after);
     reportLabel = [metricName(work), report.mode === 'valuation' ? 'Расчётный анализ' : 'ML-анализ'].join(' · ');
-    if (!factor && state.research && state.tab === 'effects' && report.effects?.length) {
+    if (!factor && state.view === 'details' && state.tab === 'effects' && report.effects?.length) {
       const selected = report.effects.find(item => item.key === state.effect)
         ?? report.effects.find(item => item.points?.length) ?? report.effects[0];
       scope.analysisFocus = { kind: 'effect', item: selected.key };
       title = titleOf(work, selected.key);
     }
-    if (!factor && state.research && state.tab === 'interactions' && report.interactions?.length) {
+    if (!factor && state.view === 'details' && state.tab === 'interactions' && report.interactions?.length) {
       const item = state.pair ?? 0;
       const selected = report.interactions[item];
       if (selected) {
@@ -315,6 +364,8 @@ function assistantScope(factor, curve) {
     scope.curveRef = { reportDate: curve.reportDate, runId: curve.runId };
     scope.curveWorkspaceId = curve.workspaceId ?? null;
     scope.scenario = curve.scenario;
+    if (!curve.workspaceId) access = curve.publicMarket === false ? 'forbidden' : 'aggregate';
+    else if (curve.workspaceId !== work?.id || access === 'restricted') access = 'forbidden';
     title = codes[curve.scenario] ?? title;
     subtitle = day(curve.reportDate) + (curve.workspaceId ? ' · Снимок оценки' : ' · Готовый запуск');
   } else if (page === 'data') {
@@ -330,7 +381,7 @@ function assistantScope(factor, curve) {
     subtitle = day(scope.reportDate);
   }
   if (page === 'analysis' && title === metricName(work)) reportLabel = reportLabel.split(' · ').at(-1);
-  return { ...scope, key: JSON.stringify(scope), title, subtitle, reportLabel };
+  return { ...scope, key: JSON.stringify({ ...scope, access }), title, subtitle, reportLabel, access };
 }
 
 function setAssistantContext(context) {
@@ -358,6 +409,7 @@ function setAssistantContext(context) {
   state.assistantContext = context;
   if (context?.page === 'analysis' && state.summary?.analysisId !== context.analysisId) state.summary = null;
   assistant.innerHTML = assistantPanel(state);
+  refreshAssistant();
   assistant.dataset.contextReady = String(Boolean(context));
   dock.resize();
   if (saved?.scroll) assistant.querySelector('.drawer-body').scrollTop = saved.scroll;
@@ -382,7 +434,7 @@ function currentCurveContext() {
 
 function syncDockContext() {
   if ((!assistant.open || !dock.isDocked()) && !dock.minimized()) return;
-  const selectedFactor = state.route === 'analysis' && (!state.research || state.tab === 'contributions')
+  const selectedFactor = state.route === 'analysis' && (state.view !== 'details' || state.tab === 'contributions')
     ? state.assistantFactor : null;
   setAssistantContext(assistantScope(selectedFactor, currentCurveContext()));
 }
@@ -400,14 +452,30 @@ function openAssistant(factor = null, curve = null, source, showEmpty = false) {
 function refreshAssistant() {
   const status = document.querySelector('#assistant-status');
   if (status) status.innerHTML = assistantStatus(state);
-  const consent = document.querySelector('#assistant-consent');
-  if (consent) consent.hidden = state.health?.ai?.provider !== 'deepseek' || !state.health?.llm;
-  const modes = document.querySelector('#assistant-modes');
-  if (modes) {
-    modes.hidden = !consent || consent.hidden;
-    for (const button of modes.querySelectorAll('button')) {
-      button.setAttribute('aria-pressed', String(button.dataset.key === state.aiMode));
-    }
+  const access = state.assistantContext?.access;
+  const reason = deepSeekState(state.health, access);
+  if (reason) state.allowExternal = false;
+  const form = assistant.querySelector('#explain-form');
+  if (!form) return;
+  syncAssistantButtons();
+  const offline = form.querySelector('#assistant-offline');
+  offline.hidden = !reason;
+  offline.querySelector('span').textContent = reason;
+  offline.querySelector('p').textContent = access === 'forbidden'
+    ? 'Политика обработки этих данных допускает только локальный ответ. Внешние запросы для этого набора отключены.'
+    : 'Автоматический режим, быстрый ответ и глубокий анализ доступны при подключении DeepSeek. Сейчас ответы формируются локально.';
+  form.querySelector('#assistant-consent').hidden = Boolean(reason);
+  form.elements.allowExternal.disabled = Boolean(reason);
+  form.elements.allowExternal.checked = state.allowExternal;
+  const modes = form.querySelector('#assistant-modes');
+  modes.hidden = Boolean(reason) || access === 'restricted' || state.health?.researchModes === false;
+  const limit = form.querySelector('#assistant-limits');
+  limit.hidden = Boolean(reason) || !modes.hidden;
+  limit.textContent = access === 'restricted' ? 'Только разрешённые поля. Резюме формируется локально.'
+    : 'Сервер использует единый режим ответа.';
+  for (const button of modes.querySelectorAll('button')) {
+    button.disabled = !state.allowExternal || Boolean(state.pending);
+    button.setAttribute('aria-pressed', String(button.dataset.key === state.aiMode));
   }
 }
 
@@ -489,13 +557,14 @@ function selectTab(tab, focus = false) {
   const direction = Math.sign(tabs.indexOf(tab) - tabs.indexOf(state.tab)) || 1;
   if (state.tab !== tab) state.assistantFactor = null;
   state.tab = tab;
-  if (state.research) {
+  if (state.view === 'details') {
     history.replaceState(history.state, '', '#' + analysisLocation());
     displayedPage = analysisLocation();
   }
   hideChartTooltip();
   transitionChart(target, () => {
     target.innerHTML = analysisTab(state);
+    syncBusy();
     restoreChartViews(target);
   }, { crossfade: focus, direction });
   for (const control of document.querySelectorAll('[data-action="tab"]')) {
@@ -520,8 +589,10 @@ const openCommands = commandPalette(palette, (source) => {
   if (state.workspace?.report && !state.generating) {
     commands.push({ title: 'Изменить параметры анализа', group: 'Расчёт', keywords: 'метрика период даты',
       run: () => openSettings(source) });
-    commands.push({ title: state.research ? 'К обзору' : 'Подробный анализ', group: 'Анализ',
-      run: () => { state.research = !state.research; navigate('analysis'); } });
+    commands.push({ title: state.view === 'overview' ? 'Подробный анализ' : 'К обзору', group: 'Анализ',
+      run: () => { state.view = state.view === 'overview' ? 'details' : 'overview'; navigate('analysis'); } });
+    commands.push({ title: 'Методика и выгрузки', group: 'Анализ', keywords: 'формулы экспорт',
+      run: () => { state.view = 'method'; navigate('analysis'); } });
   }
   const assistantButton = [...main.querySelectorAll('[data-action="open-assistant"]')].find((button) => !button.closest('[hidden]'));
   if (dock.minimized()) commands.push({ title: 'Восстановить AI', group: 'Помощник', run: () => { syncDockContext(); dock.open(source); } });
@@ -557,7 +628,9 @@ const remember = (job) => {
   } catch { /* Running in a browser with storage disabled is supported. */ }
 };
 
-async function followJob(id, kind = 'report', portfolioSettings = null) {
+const reportError = message => notice(message, 'error');
+
+async function followJob(id, kind = 'report', portfolioSettings = null, onError = reportError) {
   remember({ id, kind, portfolioSettings });
   try {
     let errors = 0;
@@ -584,15 +657,7 @@ async function followJob(id, kind = 'report', portfolioSettings = null) {
         } else {
           const workspaceChanged = state.workspace?.id !== latest.id;
           swapWorkspace(latest);
-          if (workspaceChanged) {
-            state.scenarioCode = null;
-            state.scenarioDay = null;
-            state.portfolioDay = null;
-            state.dealPage = 0;
-            state.dealQuery = '';
-            state.dealFilters = {};
-            state.dealSort = 'principal';
-          }
+          if (workspaceChanged && kind !== 'portfolio') state.curveSelection = null;
           if (kind === 'portfolio') {
             if (latest.periods.some((p) => p.date === state.curveSelection?.reportDate && p.runId === state.curveSelection.runId)) {
               state.portfolioDay = state.curveSelection.reportDate;
@@ -621,7 +686,7 @@ async function followJob(id, kind = 'report', portfolioSettings = null) {
     }
   } catch (error) {
     if (kind === 'portfolio') updatePortfolioJob(null);
-    notice(error.message, 'error');
+    onError(error.message);
     return false;
   } finally {
     remember(null);
@@ -629,42 +694,49 @@ async function followJob(id, kind = 'report', portfolioSettings = null) {
   }
 }
 
-async function launch(path, body, message, kind = 'report') {
+async function launch(path, body, message, kind = 'report', onError = reportError) {
   if (state.generating) return false;
+  const initiating = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
   state.generating = true;
   syncBusy();
   if (kind !== 'diagnostics') {
     if (state.pending) stopWaiting();
     mappingRequest?.abort();
   }
-  const initiating = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
-  const locked = [...main.querySelectorAll('button[type="submit"], [data-action="diagnostics"], [data-action="change-mode"]'),
-    ...settings.querySelectorAll('button[type="submit"]'),
-    ...drawer.querySelectorAll('[data-action="diagnostics"]')]
-    .map((control) => [control, control.disabled]);
-  for (const [control] of locked) control.disabled = true;
   initiating?.setAttribute('aria-busy', 'true');
   notice(message);
   try {
-    const { job } = await api(path, { body });
-    return await followJob(job, kind, path === '/api/run' ? body : null);
+    const { job } = await api(path, { body: typeof body === 'function' ? await body() : body });
+    return await followJob(job, kind, kind === 'portfolio' && path === '/api/run' ? body : null, onError);
   } catch (error) {
-    notice(error.message, 'error');
+    onError(error.message);
     return false;
   } finally {
     state.generating = false;
     syncBusy();
     initiating?.removeAttribute('aria-busy');
-    for (const [control, previous] of locked) {
-      if (control.isConnected) control.disabled = previous;
-    }
-    const submit = settings.querySelector('#compare-form button[type="submit"]');
-    if (submit) submit.disabled = false;
   }
 }
 
 async function generate(form) {
   if (state.generating) return;
+  const fields = form.elements;
+  const value = name => fields[name].valueAsNumber;
+  const planned = value('count') + value('monthly') * (value('periods') - 1);
+  if (planned > 1500) fields.count.setCustomValidity('С учётом новых выдач за период должно быть не больше 1 500 сделок.');
+  for (const prefix of ['amount', 'term', 'rate']) {
+    if (value(prefix + 'Min') > value(prefix + 'Max')) {
+      fields[prefix + 'Max'].setCustomValidity('Максимум должен быть не меньше минимума.');
+    }
+  }
+  for (const group of [['annuity', 'linear', 'bullet'], ['fixed', 'floating']]) {
+    const total = group.reduce((sum, name) => sum + value(name), 0);
+    if (Math.abs(total - 100) > 1e-8) fields[group[0]].setCustomValidity('Сумма долей в этой группе должна составлять 100%.');
+  }
+  if (!/^[\p{L}\p{N}_-]{1,64}$/u.test(fields.seed.value.trim())) {
+    fields.seed.setCustomValidity('Используйте буквы, цифры, дефис или подчёркивание.');
+  }
+  if (!form.reportValidity()) return;
   const settings = Object.fromEntries(new FormData(form));
   for (const key of ['count', 'monthly', 'periods', 'liabilityShare']) settings[key] = Number(settings[key]);
   settings.useSavedCurves = settings.curveSource === 'saved';
@@ -704,8 +776,17 @@ function settingsFrom(form, config) {
   return body;
 }
 
+function validPeriod(form) {
+  const { before, after } = form.elements;
+  const dates = Array.from(before.options, option => option.value).filter(Boolean);
+  const start = before.value || dates.at(-2);
+  const end = after.value || dates.at(-1);
+  after.setCustomValidity(start && end && start >= end ? 'Конечная дата должна быть позже начальной.' : '');
+  return after.reportValidity();
+}
+
 async function analyze(form, config = false) {
-  if (!state.workspace || state.generating) return;
+  if (!state.workspace || state.generating || !validPeriod(form)) return;
   const body = { ...settingsFrom(form, config), background: true };
   if (!config) {
     applyComparison(form, false);
@@ -728,6 +809,7 @@ async function changeReportMode(mode) {
 }
 
 async function checkMapping(form) {
+  if (state.generating || !validPeriod(form)) return;
   mappingRequest?.abort();
   const request = new AbortController();
   mappingRequest = request;
@@ -749,8 +831,6 @@ async function importCsv(form) {
   if (state.generating) return;
   const file = new FormData(form).get('csvfile');
   if (!file?.size) return;
-  const button = form.querySelector('button');
-  button.disabled = true;
   form.querySelector('[data-file-warning]').hidden = true;
   state.generating = true;
   syncBusy();
@@ -759,7 +839,10 @@ async function importCsv(form) {
   notice('Проверяем историю из CSV.');
   try {
     if (file.size > 6_000_000) throw new Error('Выберите CSV размером до 6 МБ.');
-    swapWorkspace(await api('/api/import', { body: { filename: file.name, text: await file.text() } }));
+    const text = await file.text();
+    if (!text.trim()) throw new Error('В файле нет данных. Выберите заполненный CSV.');
+    swapWorkspace(await api('/api/import', { body: { filename: file.name, text } }));
+    state.curveSelection = null;
     state.generating = false;
     notice('CSV загружен. Проверьте колонки и запустите анализ.');
     render();
@@ -768,7 +851,6 @@ async function importCsv(form) {
   } finally {
     state.generating = false;
     syncBusy();
-    button.disabled = false;
   }
 }
 
@@ -778,14 +860,13 @@ async function importHistory(form) {
   const file = values.get('history');
   if (!file?.size || file.size > 16_000_000) return importError(form, 'Выберите ZIP размером до 16 МБ.');
   form.querySelector('[data-file-warning]').hidden = true;
-  try {
+  const archive = async () => {
     const fileBytes = new Uint8Array(await file.arrayBuffer());
     const parts = [];
     for (let i = 0; i < fileBytes.length; i += 12_288) parts.push(btoa(String.fromCharCode(...fileBytes.subarray(i, i + 12_288))));
-    await launch('/api/import-history', { archive: parts.join(''), provenance: values.has('bank') ? 'bank' : 'external' }, 'Проверяем историю из ZIP.');
-  } catch (error) {
-    importError(form, error.message);
-  }
+    return { archive: parts.join(''), provenance: values.has('bank') ? 'bank' : 'external' };
+  };
+  await launch('/api/import-history', archive, 'Проверяем историю из ZIP.', 'report', message => importError(form, message));
 }
 
 function importError(form, message) {
@@ -820,6 +901,7 @@ function stopWaiting(message = '') {
 }
 
 function newDialogue() {
+  state.allowExternal = false;
   state.turns = [];
   state.dialogId = null;
   state.answer = null;
@@ -853,11 +935,14 @@ function refreshAnswer(phase = '') {
       current.dataset.enter = phase;
     }
   }
-  for (const control of assistant.querySelectorAll('#explain-form button[type="submit"], [data-action="prepare-summary"]')) {
-    if (state.pending && control === document.activeElement) host?.parentElement.focus({ preventScroll: true });
-    control.disabled = Boolean(state.pending);
-  }
   refreshAssistant();
+}
+
+function syncAssistantButtons() {
+  for (const control of assistant.querySelectorAll('#explain-form button[type="submit"], [data-action="prepare-summary"], [data-action="question"], [data-action="regenerate-answer"]')) {
+    if (state.pending && control === document.activeElement) assistant.querySelector('#answer')?.parentElement.focus({ preventScroll: true });
+    control.disabled = state.generating || Boolean(state.pending);
+  }
 }
 
 function followResearch(progressId, controller) {
@@ -894,7 +979,7 @@ async function ask(form, summary = false, regenerate = false) {
   const question = summary ? '' : prior?.question ?? String(values.get('question') || '').trim();
   const parentId = prior ? prior.parentId : state.dialogId;
   if (!summary && !question) return;
-  state.allowExternal = values.has('allowExternal');
+  state.allowExternal = !deepSeekState(state.health, context.access) && values.has('allowExternal');
   if (!summary && !regenerate) {
     state.question = '';
     form.elements.question.value = '';
@@ -909,12 +994,14 @@ async function ask(form, summary = false, regenerate = false) {
   const stopProgress = followResearch(progressId, controller);
   let answer;
   try {
-    const { key, title, subtitle, reportLabel, ...scope } = context;
+    const { key, title, subtitle, reportLabel, access, ...scope } = context;
     const response = await api('/api/explain', { body: { ...scope, question, summary,
-      dialogId: parentId, allowExternal: state.allowExternal,
-      aiMode: state.aiMode, regenerate, progressId }, signal: controller.signal });
-    if (controller.signal.aborted || state.assistantContext?.key !== key || response.workspaceId !== scope.workspaceId
-        || response.analysisId !== scope.analysisId || response.page !== scope.page) return;
+      dialogId: parentId, allowExternal: state.allowExternal && !(summary && access === 'restricted'),
+      aiMode: form.querySelector('#assistant-modes').hidden ? 'auto' : state.aiMode, regenerate, progressId }, signal: controller.signal });
+    if (controller.signal.aborted || state.assistantContext?.key !== key) return;
+    if (response?.workspaceId !== scope.workspaceId || response.analysisId !== scope.analysisId || response.page !== scope.page) {
+      throw new Error('Ответ относится к другому расчёту. Обновите отчёт и повторите вопрос.');
+    }
     answer = response;
   } catch (error) {
     if (!controller.signal.aborted) answer = { error: error.message };
@@ -948,8 +1035,12 @@ async function copyAnswer(index) {
   const answer = turn.answer;
   const model = answer.presentation;
   const text = model ? [
-    ...model.paragraphs, ...model.breakdown.map(row => row.label + ' — ' + row.value),
-    ...model.totals.map(row => row.label + ' — ' + row.value), ...model.evidence, ...model.limits,
+    ...(model.brief && model.composition !== 'tool_investigation' ? model.paragraphs.slice(0, 1) : model.paragraphs),
+    model.brief ? 'Разложение изменения ' + model.brief.title : '', ...model.breakdown.map(row => row.label + ' — ' + row.value),
+    ...model.totals.map(row => row.label + ' — ' + row.value),
+    ...(model.brief ? ['Главные факторы', ...model.brief.drivers, 'Вывод', model.brief.conclusion] : []),
+    ...model.evidence, ...model.limits,
+    ...(model.sources.length ? ['Источники данных', ...model.sources.map(ref => ref.title)] : []),
   ] : [answer.empty || '', ...(answer.facts ?? []).map(fact => fact.text)];
   try {
     await navigator.clipboard.writeText(text.filter(Boolean).join('\n\n'));
@@ -960,38 +1051,60 @@ async function copyAnswer(index) {
   refreshAnswer();
 }
 
+function revealHoldingDate(strip) {
+  const active = strip.querySelector('[aria-pressed=true]');
+  if (!active || strip.scrollWidth <= strip.clientWidth) return;
+  const cell = active.getBoundingClientRect();
+  const frame = strip.getBoundingClientRect();
+  // Move only the date strip. Changing the date in the ledger must not scroll the page.
+  if (cell.left < frame.left) strip.scrollLeft += cell.left - frame.left;
+  else if (cell.right > frame.right) strip.scrollLeft += cell.right - frame.right;
+}
+const periodObserver = new ResizeObserver(entries => {
+  for (const { target, contentRect } of entries) {
+    const columns = Math.max(1, Math.floor(contentRect.width / 136));
+    target.style.setProperty('--period-size', 100 / columns + '%');
+    revealHoldingDate(target);
+  }
+});
+
 async function loadDeals() {
   const panel = document.querySelector('#deal-table');
   const summary = document.querySelector('#holding-overview');
   const work = state.workspace;
   if (!panel || !work?.periods?.length) return;
+  dealRequest?.abort();
+  const request = new AbortController();
+  dealRequest = request;
   const serial = ++dealsRequest;
   const selected = document.querySelector('#portfolio-date').value;
   const holdings = document.querySelector('#portfolio-holdings');
   const loading = holdings.querySelector('[data-holdings-loading]');
   const dateChanged = holdings.dataset.date !== selected;
   const scroll = panel.querySelector('.table-wrap')?.scrollLeft;
+  const expanded = summary.querySelector('details')?.open;
   if (dateChanged) {
-    loading.textContent = 'Загружаем сделки на ' + day(selected) + '…';
-    loading.hidden = false;
-    panel.inert = true;
-    panel.setAttribute('aria-busy', 'true');
+    const date = work.periods.find(period => period.date === selected);
+    holdings.querySelector('[data-holdings-date]').textContent = holdingsDateNote(date);
+    for (const link of holdings.querySelectorAll('a[href^="/api/export/"]')) {
+      const path = link.getAttribute('href');
+      link.setAttribute('href', path.replace('/' + holdings.dataset.date + '/', '/' + selected + '/'));
+    }
+    holdings.dataset.date = selected;
+    summary.replaceChildren();
+    syncDockContext();
   }
+  loading.textContent = 'Загружаем сделки на ' + day(selected) + '…';
+  loading.hidden = false;
+  panel.inert = true;
+  panel.setAttribute('aria-busy', 'true');
+  if (dateChanged) panel.replaceChildren();
   const params = new URLSearchParams({ date: selected, q: state.dealQuery, sort: state.dealSort, page: state.dealPage });
   for (const [key, value] of Object.entries(state.dealFilters)) if (value) params.set(key, value);
   if (dateChanged || !summary.children.length) params.set('overview', '1');
   try {
-    const data = await api('/api/deals/' + work.id + '?' + params);
+    const data = await api('/api/deals/' + work.id + '?' + params, { signal: request.signal });
     if (panel.isConnected && serial === dealsRequest) {
-      if (dateChanged) {
-        const date = work.periods.find(period => period.date === selected);
-        holdings.querySelector('[data-holdings-date]').textContent = holdingsDateNote(date);
-        for (const link of holdings.querySelectorAll('a[href^="/api/export/"]')) {
-          const path = link.getAttribute('href');
-          link.setAttribute('href', path.replace('/' + holdings.dataset.date + '/', '/' + selected + '/'));
-        }
-        holdings.dataset.date = selected;
-      }
       for (const select of document.querySelectorAll('[data-deal-filter]')) {
         const key = select.dataset.dealFilter;
         const label = value => key === 'side' ? ({ ASSET: 'Активы', LIABILITY: 'Обязательства' }[value] ?? value) : value;
@@ -1004,19 +1117,20 @@ async function loadDeals() {
       panel.innerHTML = dealTable(data);
       if (scroll) panel.querySelector('.table-wrap')?.scrollTo({ left: scroll });
       if (data.overview) {
-        const expanded = summary.querySelector('details')?.open;
         summary.innerHTML = holdingsOverview(data.overview, work.periods);
         if (expanded) summary.querySelector('details').open = true;
       }
     }
   } catch (error) {
-    if (panel.isConnected && serial === dealsRequest) panel.innerHTML = `<p class="status error">${esc(error.message)}</p>`;
+    if (panel.isConnected && serial === dealsRequest && !request.signal.aborted) {
+      panel.innerHTML = `<p class="status error" role="alert">${esc(error.message)}</p>
+        <button type="button" class="button small" data-action="retry-deals">Повторить загрузку сделок</button>`;
+    }
   } finally {
     if (panel.isConnected && serial === dealsRequest) {
       loading.hidden = true;
       panel.inert = false;
       panel.removeAttribute('aria-busy');
-      syncDockContext();
     }
   }
 }
@@ -1147,6 +1261,7 @@ function refreshEffect() {
   main.querySelector('#effects .note').textContent = next.querySelector('#effects .note').textContent;
   hideChartTooltip();
   main.querySelector('#effect-detail').replaceWith(next.querySelector('#effect-detail'));
+  restoreChartViews(main.querySelector('#effect-detail'));
   syncDockContext();
 }
 
@@ -1165,6 +1280,7 @@ function refreshInteraction(localOnly = false) {
     if (button) button.setAttribute('aria-pressed', incoming[index].querySelector('button').getAttribute('aria-pressed'));
   });
   main.querySelector('#interaction-detail').replaceWith(next.querySelector('#interaction-detail'));
+  restoreChartViews(main.querySelector('#interaction-detail'));
   syncDockContext();
 }
 
@@ -1213,8 +1329,8 @@ function openFactSource(key, detail, date) {
     return;
   }
   if (key === '#waterfall' && detail) {
-    state.research = false;
-    if (state.route !== 'analysis') {
+    if (state.route !== 'analysis' || state.view === 'method') {
+      state.view = 'overview';
       navigate('analysis', () => selectFactor(detail));
       return;
     }
@@ -1234,7 +1350,7 @@ function openFactSource(key, detail, date) {
     '#higher-order': 'interactions', '#effects': 'effects', '#cash-details': 'cash', '#valuation-detail': 'contributions',
     '#deal-attribution': 'instruments' }[key];
   if (targetTab && Object.hasOwn(reportTabs(state.workspace), targetTab)) state.tab = targetTab;
-  state.research = key !== '#waterfall';
+  state.view = key === '#waterfall' ? 'overview' : key === '#analysis-methodology' ? 'method' : 'details';
   const anchors = ['#waterfall', '#quality', '#interactions', '#higher-order', '#effects', '#cash-details',
     '#valuation-detail', '#analysis-methodology', '#deal-attribution'];
   const source = key === '#higher-order' && /^\d+$/.test(detail) ? '#triple-' + detail : key;
@@ -1252,7 +1368,22 @@ function openFactSource(key, detail, date) {
 
 function action(element) {
   const { action: kind, key } = element.dataset;
+  if (kind === 'retry-workspace') {
+    element.disabled = true;
+    element.textContent = 'Загружаем…';
+    void start();
+  }
+  if (kind === 'retry-deals') void loadDeals();
+  if (kind === 'reload-curves') location.reload();
   if (kind === 'factor') selectFactor(key, element);
+  if (kind === 'waterfall-scale') {
+    const host = element.closest('#bridge-chart');
+    if (!host) return;
+    state.zeroScale = !state.zeroScale;
+    hideChartTooltip();
+    host.innerHTML = analysisChart(state);
+    host.querySelector('[data-action="waterfall-scale"]')?.focus({ preventScroll: true });
+  }
   if (kind === 'analysis-chart') selectChart(key, element);
   if (kind === 'edit-parameters') openSettings(element);
   if (kind === 'open-assistant') openAssistant(null, null, element);
@@ -1261,7 +1392,7 @@ function action(element) {
     else openAssistant(null, currentCurveContext(), element, true);
   }
   if (kind === 'minimize-assistant') dock.minimize();
-  if (kind === 'restore-assistant') { syncDockContext(); dock.open(element); }
+  if (kind === 'restore-assistant') { syncDockContext(); dock.open(assistantLauncher); }
   if (kind === 'deal-reset') {
     state.dealQuery = ''; state.dealFilters = {}; state.dealSort = 'principal'; state.dealPage = 0;
     document.querySelector('#deal-sort').value = state.dealSort;
@@ -1281,8 +1412,12 @@ function action(element) {
   if (kind === 'regenerate-answer') void ask(assistant.querySelector('#explain-form'), false, true);
   if (kind === 'cancel-explanation') stopWaiting('Ожидание отменено.');
   if (kind === 'prepare-summary') void ask(assistant.querySelector('#explain-form'), true);
-  if (kind === 'overview' || kind === 'research') {
-    state.research = kind === 'research';
+  if (kind === 'demo' && !state.workspace && !state.generating) {
+    void launch('/api/run', { ...defaultPortfolio, curveSource: 'fixture', demoCurves: true },
+      'Рассчитываем демонстрационный портфель на учебных кривых.', 'demo');
+  }
+  if (kind === 'overview' || kind === 'research' || kind === 'method') {
+    state.view = kind === 'research' ? 'details' : kind;
     state.assistantFactor = null;
     navigate('analysis', undefined, { top: true });
   }
@@ -1297,6 +1432,7 @@ function action(element) {
     state.sourceFormat = key;
     const importer = element.closest('.data-import');
     importer.querySelector('.upload-box').replaceWith(fragment(uploadBox(key)));
+    syncBusy();
     for (const control of importer.querySelectorAll('[data-action="source-format"]')) {
       control.setAttribute('aria-pressed', String(control.dataset.key === key));
     }
@@ -1333,7 +1469,7 @@ function action(element) {
   if (kind === 'tab' && key !== state.tab) selectTab(key, true);
   if ((kind === 'scenario' || kind === 'scenario-worst') && element.getAttribute('aria-pressed') !== 'true') {
     state.scenarioCode = key;
-    refreshScenarios(kind === 'scenario-worst' ? '[data-action="scenario-worst"]' : '[data-action="scenario"][aria-pressed="true"]');
+    refreshScenarios(kind === 'scenario-worst' ? '.scenario-worst' : '[data-action="scenario"][aria-pressed="true"]');
   }
   if (kind === 'flow') void showFlows(key, element);
   if (kind === 'holding-date') {
@@ -1372,7 +1508,7 @@ function action(element) {
     const at = dates.indexOf(element.dataset.date);
     state.comparison = { mode: 'valuation', target: 'stress_delta', scenario: key,
       before: dates[Math.max(0, at - 1)], after: dates[Math.max(1, at)] };
-    state.research = false;
+    state.view = 'overview';
     navigate('analysis', () => openSettings(source));
   }
   if (kind === 'deal-page') {
@@ -1443,6 +1579,7 @@ document.addEventListener('submit', (event) => {
 });
 document.addEventListener('change', (event) => {
   const element = event.target;
+  if (element.matches('#compare-form select, #mapping-form select')) element.form.elements.after.setCustomValidity('');
   if (element.id === 'report-with-summary') {
     for (const link of main.querySelectorAll('[data-report-download]')) {
       const url = new URL(link.href);
@@ -1460,6 +1597,7 @@ document.addEventListener('change', (event) => {
     name.textContent = file?.name || 'Файл не выбран';
     name.title = file?.name || '';
     element.form.querySelector('button[type="submit"]').disabled = !file?.size || state.generating;
+    if (file && !file.size) importError(element.form, 'Файл пуст. Выберите файл с данными.');
   }
   if (element.id === 'factor-select') selectFactor(element.value);
   if (element.id === 'effect-select') {
@@ -1511,6 +1649,7 @@ document.addEventListener('change', (event) => {
     for (const control of main.querySelectorAll('[data-action="holding-date"]')) {
       control.setAttribute('aria-pressed', String(control.dataset.key === element.value));
     }
+    revealHoldingDate(main.querySelector('.holdings-periods'));
     void loadDeals();
   }
   if (element.form?.id === 'mapping-form') {
@@ -1547,9 +1686,12 @@ studioScreen.addEventListener('drop', (event) => {
   event.preventDefault();
   picker.classList.remove('is-dragging');
   const control = picker.querySelector('input[type="file"]');
+  if (control.disabled) return;
   const extensions = control.accept.split(',').filter((value) => value.startsWith('.'));
   const files = event.dataTransfer.files;
   if (files.length !== 1 || !extensions.some((extension) => files[0].name.toLowerCase().endsWith(extension))) {
+    control.value = '';
+    control.dispatchEvent(new Event('change', { bubbles: true }));
     importError(control.form, 'Перетащите один файл. Допустимые форматы — ' + extensions.join(', ') + '.');
     return;
   }
@@ -1557,9 +1699,16 @@ studioScreen.addEventListener('drop', (event) => {
   control.dispatchEvent(new Event('change', { bubbles: true }));
 });
 
+document.addEventListener('invalid', event => {
+  if (event.target.form?.id !== 'generate-form') return;
+  const details = event.target.closest('details');
+  if (details) details.open = true;
+}, true);
+
 document.addEventListener('input', (event) => {
   const element = event.target;
   if (element.form?.id === 'generate-form') {
+    for (const field of element.form.querySelectorAll('input:invalid')) field.setCustomValidity('');
     const draft = Object.fromEntries(new FormData(element.form));
     state.draft = draft;
     if (element.name === 'curveSource') {
@@ -1581,7 +1730,10 @@ document.addEventListener('input', (event) => {
     if (element.name === 'question') {
       state.question = element.value;
     }
-    if (element.name === 'allowExternal') state.allowExternal = element.checked;
+    if (element.name === 'allowExternal') {
+      state.allowExternal = element.checked;
+      refreshAssistant();
+    }
   }
 });
 
@@ -1627,22 +1779,6 @@ document.fonts.ready.then(fitIndicators);
 function syncScrollEdge() {
   root.toggleAttribute('data-scroll-edge', window.scrollY > 8);
 }
-const navGlass = navigation.querySelector('.workspace-nav');
-let reflectionFrame = 0;
-navGlass.addEventListener('pointermove', event => {
-  if (reflectionFrame || event.pointerType !== 'mouse' || !motionAllowed() || root.dataset.transparency === 'reduced') return;
-  const { clientX } = event;
-  reflectionFrame = requestAnimationFrame(() => {
-    reflectionFrame = 0;
-    const bounds = navGlass.getBoundingClientRect();
-    if (bounds.width) navGlass.style.setProperty('--glass-light-x', `${Math.round(100 * (clientX - bounds.left) / bounds.width)}%`);
-  });
-}, { passive: true });
-navGlass.addEventListener('pointerleave', () => {
-  cancelAnimationFrame(reflectionFrame);
-  reflectionFrame = 0;
-  navGlass.style.removeProperty('--glass-light-x');
-});
 window.addEventListener('scroll', syncScrollEdge, { passive: true });
 syncScrollEdge();
 
@@ -1654,6 +1790,7 @@ async function start() {
   state.route = routeName();
   try {
     swapWorkspace(await api('/api/workspace'));
+    state.route = routeName();
     if (state.route === 'analysis') readAnalysisLocation();
     if (state.route === 'curves') lastCurveHash = location.hash.slice(1);
     displayedPage = pageKey();
@@ -1668,13 +1805,17 @@ async function start() {
     }
     render();
   } catch (error) {
-    notice(error.message, 'error');
+    state.workspaceError = error.message;
     render();
   } finally {
     delete root.dataset.opening;
   }
+  if (!healthTimer) watchServices();
+}
+function watchServices() {
   void updateHealth();
   healthTimer = window.setInterval(updateHealth, 30_000);
 }
-window.addEventListener('pagehide', () => clearInterval(healthTimer));
+window.addEventListener('pagehide', () => { clearInterval(healthTimer); healthTimer = null; });
+window.addEventListener('pageshow', event => { if (event.persisted && !healthTimer) watchServices(); });
 void start();

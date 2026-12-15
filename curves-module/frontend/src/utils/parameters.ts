@@ -19,11 +19,10 @@ export function isPositiveParameter(value: number): boolean {
   return Number.isFinite(value) && value > 0 && value <= MAX_SCENARIO_PARAMETER
 }
 
+const rateFormat = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
 export function formatRate(value: number): string {
-  return new Intl.NumberFormat('ru-RU', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(value)
+  return rateFormat.format(value)
 }
 
 /** Preserve the selected number, including tiny positive shocks. Rate labels
