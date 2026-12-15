@@ -48,9 +48,9 @@ async function theme(page, colorScheme) {
   await page.emulateMedia({ colorScheme });
   await page.waitForFunction(value => document.documentElement.dataset.theme === value, colorScheme);
   // WebKit can paint the new text over the preceding theme's background.
-  // Measure the settled palette, leaving the motion samples below independent.
-  await page.waitForFunction(() => !document.getAnimations().some(animation =>
-    animation.playState === 'running' && /color|fill|stroke/.test(animation.transitionProperty)));
+  // Follow the page background. Firefox can suspend transitions on hidden controls.
+  await page.waitForFunction(() => !document.documentElement.getAnimations().some(animation =>
+    animation.playState === 'running' && animation.transitionProperty === 'background-color'));
 }
 
 async function axeCheck(page) {
