@@ -1,8 +1,10 @@
 from dataclasses import replace
 from decimal import Decimal, localcontext
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
-from service.valuation import BUCKETS, CODES, Snapshot, bridge, instrument_bridge
+from service.valuation import BUCKETS, CODES, Snapshot, bridge, instrument_bridge, load_snapshot
 
 
 def snapshot(day, positions, base='.80', stress='.70'):
@@ -20,6 +22,13 @@ def snapshot(day, positions, base='.80', stress='.70'):
 
 
 class ValuationTest(unittest.TestCase):
+    def test_scenario_export_cannot_be_loaded_as_legacy_snapshot(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "scenario_manifest.json").write_text('{"contract":"cf-scenarios-v1"}')
+            with self.assertRaisesRegex(ValueError, "cf-scenarios-v1"):
+                load_snapshot(root, "2026-01-31")
+
     def first(self, positions=None, base='.80'):
         return snapshot('2026-01-31', positions or {'A': ('ASSET', 100)}, base)
 

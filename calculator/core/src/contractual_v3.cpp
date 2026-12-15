@@ -71,8 +71,11 @@ ErrorCode set_coupon(const Deal& d, const DealArena& arena, Coupon& c, Date rese
         const Date fixing = add_months(reset, -lag.months) - lag.days;
         std::optional<double> index;
         const bool use_projection = !arena.projection.empty() && (sub || terms.key_monthly);
+        if (fixing > d.report_date && arena.require_projection && !use_projection)
+            return ErrorCode::MissingScenarioProjection;
         if (fixing > d.report_date && use_projection) {
             index = last_known_rate(arena.projection, fixing);
+            if (!index && arena.require_projection) return ErrorCode::MissingScenarioProjection;
             c.source = RateSource::Projection;
             if (fixing > arena.projection.back().date) c.forecast = ForecastWarning::LastPoint;
         } else if (!arena.external_fixings && indicator && !lag.months && !lag.days) {

@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+from decimal import DecimalException
 from datetime import date
 import json
 import os
@@ -75,7 +76,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--curves-url', default=os.getenv('CURVES_API_URL'), help='адрес публичного API кривых')
     parser.add_argument('--curve-scenario', choices=(*CODES,'all'), default='base')
     parser.add_argument('--curves-wait', type=float, default=120, help='ожидание подготовки даты, секунд')
+    parser.add_argument("--scenario-mode", choices=("discount_only", "full_scenario"),
+                        help="версионированная оценка PV и dNPV")
+    parser.add_argument("--scenario-config", type=Path)
+    parser.add_argument("--scenario-aggregate-only", action="store_true", help="без файлов отдельных платежей")
+    curve_input = parser.add_mutually_exclusive_group()
+    curve_input.add_argument("--curves-result", type=Path, help="сохранённый JSON комплекта кривых")
+    curve_input.add_argument("--curves-run-id", help="UUID готового расчёта кривых")
     args = parser.parse_args(argv)
+    if args.scenario_mode:
+        if not args.cfcore or not (args.curves_result or args.curves_url):
+            parser.error("--scenario-mode требует --cfcore и API кривых или --curves-result")
+        if args.no_flows or args.arrow_stream or args.projection:
+            parser.error("В сценарном режиме используйте --scenario-aggregate-only, --format и --scenario-config")
+        args.format = args.format or "csv"
+    elif args.scenario_config or args.scenario_aggregate_only or args.curves_result or args.curves_run_id:
+        parser.error("Новые параметры оценки требуют --scenario-mode")
     if args.curves_url and (args.cfcore is None or args.no_flows):
         parser.error('--curves-url требует --cfcore и запись денежных потоков')
     if args.curves_url and not args.format and not args.arrow_stream:
@@ -136,7 +152,7 @@ def main(argv: list[str] | None = None) -> int:
             temporary.replace(integration_status)
 
     try:
-        if args.curves_url:
+        if args.curves_url and not args.scenario_mode:
             args.output_dir.mkdir(parents=True, exist_ok=True)
             integration_status = args.output_dir / 'integration-status.json'
             set_integration_status('preparing')
@@ -170,12 +186,24 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--projection несовместим с отдельными отчётами 8-МР и БВДПК")
         if args.product_rules and not extended:
             parser.error("--product-rules требует расширенного расчёта v3")
+        if args.scenario_mode and (not extended or args.risk_coupons or
+                                   any(value is not None for _, value in prepayment_options)):
+            parser.error("--scenario-mode требует v3 и несовместим с отдельными расчётами 8-МР и БВДПК")
         rules = parse_product_rules(read_csv(args.product_rules)) if args.product_rules else None
         result = normalize_deals(source, use_external_fixings=args.fixings is not None,
                                  contractual_v2=policy == "contractual-v2",
                                  contractual_v3=extended,
                                  use_default_key_rate=args.fallback_fixings is not None,
                                  product_rules=rules)
+        if args.scenario_mode:
+            from normalizer.scenarios import run_scenarios
+
+            if args.manual and not result.deals.is_empty():
+                instrument_id = int(result.deals["deal_id"][0])
+                if args.trace_deal is not None and args.trace_deal != instrument_id:
+                    raise ValueError("--trace-deal должен совпадать с instrument_id ручной сделки")
+                args.trace_deal = instrument_id
+            return run_scenarios(args, result, field_sources, flows_format=flows_format, write_errors=write_errors)
         output_dir = args.output_dir
         output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -322,7 +350,8 @@ def main(argv: list[str] | None = None) -> int:
             if manifest["deals_ok"] != 1:
                 print(f"Ручная сделка не рассчитана. См. {core_dir / 'errors.csv'}", file=sys.stderr)
                 return 2
-    except (OSError, ValueError, subprocess.SubprocessError, pl.exceptions.PolarsError, pa.ArrowException) as exc:
+    except (OSError, ValueError, KeyError, csv.Error, DecimalException, subprocess.SubprocessError,
+            pl.exceptions.PolarsError, pa.ArrowException) as exc:
         set_integration_status('failed', reason='INTEGRATION_FAILED')
         parser.exit(2, f"Ошибка: {exc}\n")
 

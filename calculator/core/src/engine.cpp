@@ -90,6 +90,7 @@ const char* to_string(ErrorCode code) {
         case ErrorCode::ScheduleSumMismatch: return "SCHEDULE_SUM_MISMATCH";
         case ErrorCode::ScheduleEndsEarly: return "SCHEDULE_ENDS_EARLY";
         case ErrorCode::MissingRate: return "MISSING_RATE";
+        case ErrorCode::MissingScenarioProjection: return "MISSING_SCENARIO_PROJECTION";
         case ErrorCode::TooManyEvents: return "TOO_MANY_EVENTS";
         case ErrorCode::NonFiniteResult: return "NON_FINITE_RESULT";
         case ErrorCode::ParseError: return "PARSE_ERROR";

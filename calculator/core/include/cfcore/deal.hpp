@@ -63,6 +63,7 @@ struct DealArena {
     std::vector<RateFixing> projection;  // сценарий, отдельно от наблюдений
     bool external_fixings = false;
     bool fallback_fixings = false;  // история применяется только без ставки в сделке
+    bool require_projection = false;
 };
 
 struct FixingLag {

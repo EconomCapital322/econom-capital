@@ -34,6 +34,7 @@ enum class ErrorCode : uint8_t {
     InvalidIndicatorLag,
     UnsupportedIndicatorLag,
     InterestExceedsAnnuity,
+    MissingScenarioProjection,
 };
 
 const char* to_string(ErrorCode code);
