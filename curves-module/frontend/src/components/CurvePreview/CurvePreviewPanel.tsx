@@ -6,6 +6,7 @@ import { canExportCurveCalculation, downloadCurveCsv } from '../../utils/curveCs
 import { downloadCurveXlsx } from '../../utils/curveXlsx'
 import { Button } from '../ui/Button'
 
+const tenor = new Intl.NumberFormat('ru-RU', { style: 'unit', unit: 'year', unitDisplay: 'long', maximumFractionDigits: 4 })
 const exportIcon = new URL('../../assets/images/export.svg', import.meta.url).href
 const chevronIcon = new URL('../../assets/images/curves-chevron.svg', import.meta.url).href
 
@@ -114,6 +115,7 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
   const [hoveredPoint, setHoveredPoint] = useState<number | null>(null)
   const [focusedPoint, setFocusedPoint] = useState<number | null>(null)
   const [pin, setPin] = useState<{ scope: string; label: string } | null>(null)
+  const [range, setRange] = useState<{ scope: string; start: number; count: number }>()
   const [legendExpanded, setLegendExpanded] = useState(true)
   const [highlightedCurve, setHighlightedCurve] = useState<string | null>(null)
   const tableRef = useRef<HTMLDivElement | null>(null)
@@ -194,7 +196,18 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
   const legendCurves = [...curves].sort((a, b) => legendOrder.indexOf(a.code) - legendOrder.indexOf(b.code))
   const emphasizedCurve = visibleCurves.find(curve => curve.code === highlightedCurve)
   const pinned = pinnedLabel ? basePoints.findIndex(point => point.label === pinnedLabel) : -1
-  const activePoint = pinned >= 0 ? pinned : hoveredPoint ?? focusedPoint
+  // Zoom only changes the tenor window. Keep rates, the table and exports on the full grid.
+  const total = basePoints.length
+  const windowSize = range?.scope === pinScope ? Math.min(total, range.count) : total
+  const first = range?.scope === pinScope ? Math.min(total - windowSize, range.start) : 0
+  const last = first + windowSize - 1
+  const inWindow = (i: number) => i >= first && i <= last
+  const activePoint = inWindow(pinned) ? pinned : hoveredPoint ?? focusedPoint
+  const changeRange = (count: number, start = Math.round((inWindow(pinned) ? pinned : (first + last) / 2) - (count - 1) / 2)) => {
+    setRange({ scope: pinScope, start: Math.max(0, Math.min(total - count, start)), count })
+    setHoveredPoint(null)
+    setFocusedPoint(null)
+  }
   const selectedPoint = activePoint !== null ? basePoints[activePoint] : null
   const dateLabel = new Date(`${preview.reportDate}T00:00:00`).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', }).replace(' г.', '')
   const heading = showSource ? 'Исходные ставки' : result ? 'Базовая и стрессовые кривые' : 'Базовая кривая'
@@ -213,7 +226,8 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
   // the chart span. Tick count is bounded independently of the rate range.
   const scale = Math.max(1, Math.abs(min), Math.abs(max))
   const normalizedSpan = max / scale - min / scale
-  const x = (i: number) => left + i * (W - left - right) / Math.max(1, basePoints.length - 1)
+  const spacing = (W - left - right) / Math.max(1, windowSize - 1)
+  const x = (i: number) => left + (i - first) * spacing
   const y = (rate: number) => normalizedSpan === 0
     ? (H - bottom + top) / 2
     : top + (max / scale - rate / scale) * (H - top - bottom) / normalizedSpan
@@ -222,7 +236,7 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
   const formatTick = (tick: number) => Math.abs(tick) >= 1e6
     ? tick.toExponential(1)
     : new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 }).format(tick)
-  const tickStride = compact ? Math.max(1, Math.ceil(basePoints.length * 37 / (W - left - right))) : 1
+  const tickStride = compact ? Math.max(1, Math.ceil(windowSize * 37 / (W - left - right))) : 1
 
   function togglePin(i: number) {
     setPin(pinned === i ? null : { scope: pinScope, label: basePoints[i].label })
@@ -268,25 +282,37 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
       <div id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${view}`} tabIndex={0}>
         {view === 'graph' ? (
           <div className="curve-chart" tabIndex={0} role="region" aria-label="График кривых с горизонтальной прокруткой">
-            <p>Доходность, % годовых</p>
+            <div className="curve-scale">
+              <p>Доходность, % годовых</p>
+              {total > 4 && visibleCurves.length > 0 && <div role="group" aria-label="Масштаб по срокам">
+                {windowSize < total && <input type="range" min={0} max={total - windowSize} value={first}
+                  aria-label="Начало диапазона сроков" aria-valuetext={`${basePoints[first].label} – ${basePoints[last].label}`}
+                  onChange={event => changeRange(windowSize, Number(event.currentTarget.value))} />}
+                <button type="button" aria-label="Уменьшить масштаб кривых" disabled={windowSize === total}
+                  onClick={() => changeRange(Math.min(total, windowSize * 2))}>−</button>
+                <button type="button" aria-label="Увеличить масштаб кривых" disabled={windowSize <= 4}
+                  onClick={() => changeRange(Math.max(4, Math.ceil(windowSize / 2)))}>+</button>
+                <button type="button" disabled={windowSize === total} onClick={() => changeRange(total)}>Сбросить</button>
+              </div>}
+            </div>
             {visibleCurves.length === 0 ? <div className="curve-chart__empty" role="status">Выберите кривую для отображения</div> : <div className="curve-chart__plot" ref={plotRef}>
             <svg viewBox={`0 0 ${W} ${H}`} role="group" aria-label={`${heading} на ${dateLabel}. Выберите срок клавишей Tab, затем используйте стрелки.`}>
               <title>{result ? 'Базовая кривая и шесть сценариев IRRBB' : 'Доходность по расчётным срокам'}</title>
               {ticks.map((tick, i) => <g key={i}><path d={`M${left} ${y(tick)}H${W - right}`} stroke="var(--chart-grid)" /><text x={left - 12} y={y(tick) + 4} textAnchor="end">{formatTick(tick)}</text></g>)}
-              {basePoints.map((point, i) => (i === basePoints.length - 1 || (i % tickStride === 0 && i < basePoints.length - tickStride)) &&
+              {basePoints.map((point, i) => inWindow(i) && (i === last || ((i - first) % tickStride === 0 && i <= last - tickStride)) &&
                 <text key={point.label} x={x(i)} y={H - 15} textAnchor="middle">{point.label}</text>)}
               {visibleCurves.map(curve => (
                 <CurveTrace key={curve.code} code={curve.code} color={curve.color} dash={curve.dash}
                   muted={Boolean(emphasizedCurve && emphasizedCurve !== curve)}
-                  points={curve.points.map((point, i) => `${x(i)},${y(point.rate)}`).join(' ')} />
+                  points={curve.points.slice(first, last + 1).map((point, i) => `${x(i + first)},${y(point.rate)}`).join(' ')} />
               ))}
-              {selectedPoint && activePoint !== null && <g className="curve-crosshair" aria-hidden="true" pointerEvents="none">
+              {selectedPoint && activePoint !== null && inWindow(activePoint) && <g className="curve-crosshair" aria-hidden="true" pointerEvents="none">
                 <path d={`M${x(activePoint)} ${top}V${H - bottom}`} stroke="var(--page-muted)" strokeDasharray="3 4" />
                 {visibleCurves.map(curve => <circle key={curve.code} cx={x(activePoint)} cy={y(curve.points[activePoint].rate)} r="3.5" fill={curve.color} stroke="var(--color-white)" />)}
               </g>}
-              {basePoints.map((point, i) => (
-                <rect key={point.label} className="curve-chart__hit" x={x(i) - (W - left - right) / Math.max(1, basePoints.length - 1) / 2} y={top} width={(W - left - right) / Math.max(1, basePoints.length - 1)} height={H - top - bottom} fill="transparent" role="button" tabIndex={i === (focusedPoint ?? 0) ? 0 : -1}
-                  aria-label={`${point.label}, тенор ${point.tenorYears} года. ${visibleCurves.map(curve => `${curve.name}: ${formatRate(curve.points[i].rate)}%`).join('; ')}`}
+              {basePoints.map((point, i) => inWindow(i) && (
+                <rect key={point.label} className="curve-chart__hit" x={x(i) - spacing / 2} y={top} width={spacing} height={H - top - bottom} fill="transparent" role="button" tabIndex={i === (focusedPoint ?? first) ? 0 : -1}
+                  aria-label={`${point.label}, тенор ${tenor.format(point.tenorYears)}. ${visibleCurves.map(curve => `${curve.name}: ${formatRate(curve.points[i].rate)}%`).join('; ')}`}
                   aria-describedby={activePoint === i ? tooltipId : undefined} aria-pressed={pinned === i}
                   onClick={() => togglePin(i)}
                   onMouseEnter={() => { setFocusedPoint(null); setHoveredPoint(i) }} onMouseLeave={() => setHoveredPoint(null)}
@@ -295,8 +321,8 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
                     if (event.key === 'Escape') { setHoveredPoint(null); setFocusedPoint(null); setPin(null) }
                     if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
                       event.preventDefault()
-                      const next = event.key === 'Home' ? 0 : event.key === 'End' ? basePoints.length - 1 : Math.max(0, Math.min(basePoints.length - 1, i + (event.key === 'ArrowRight' ? 1 : -1)))
-                      const target = event.currentTarget.parentElement?.querySelectorAll<SVGRectElement>('.curve-chart__hit')[next]
+                      const next = event.key === 'Home' ? first : event.key === 'End' ? last : Math.max(first, Math.min(last, i + (event.key === 'ArrowRight' ? 1 : -1)))
+                      const target = event.currentTarget.parentElement?.querySelectorAll<SVGRectElement>('.curve-chart__hit')[next - first]
                       if (pinned >= 0) setPin({ scope: pinScope, label: basePoints[next].label })
                       target?.focus()
                     }
@@ -304,10 +330,10 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
                   }} />
               ))}
             </svg>
-            {selectedPoint && activePoint !== null && <div className={`curve-chart__tooltip ${activePoint > basePoints.length / 2 ? 'curve-chart__tooltip--left' : ''}`} id={tooltipId} role="tooltip" style={{ left: `${x(activePoint) / W * 100}%` }}>
-              <strong>{selectedPoint.label} · тенор {new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 4 }).format(selectedPoint.tenorYears)} года</strong>
+            {selectedPoint && activePoint !== null && inWindow(activePoint) && <div className={`curve-chart__tooltip ${activePoint > (first + last) / 2 ? 'curve-chart__tooltip--left' : ''}`} id={tooltipId} role="tooltip" style={{ left: `${x(activePoint) / W * 100}%` }}>
+              <strong>{selectedPoint.label} · тенор {tenor.format(selectedPoint.tenorYears)}</strong>
               {visibleCurves.map(curve => <div key={curve.code}><span><i className="curve-series-dot" style={{ backgroundColor: curve.color }} aria-hidden="true" />{curve.name}</span><b>{formatRate(curve.points[activePoint].rate)}%</b></div>)}
-              {pinned >= 0 && <small>Закреплено · Esc для сброса</small>}
+              {inWindow(pinned) && <small>Закреплено · Esc для сброса</small>}
             </div>}
             </div>}
             <p className="curve-chart__x">Срок бакета</p>

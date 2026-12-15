@@ -159,7 +159,67 @@ def precise_lead(key, facts):
     return None
 
 
-def presentation(report, facts, main, order, nodes, preferred=(), *, checked=()):
+def report_brief(report, facts, supporting):
+    """Build the numeric and interpretive sections exclusively from this revision's evidence."""
+    metric = facts[CHANGE]
+    title = metric['meta']['metric']
+    if not report.get('aggregationDetail'):
+        title = {'npv': 'NPV', 'stress_delta': 'ΔPV'}.get(report['target'], title)
+    keys = sorted(contribution_keys(facts, metric['unit']), key=lambda k: -abs(decimal(facts[k])))
+    keys = [key for key in keys if decimal(facts[key])]
+    valuation = report['mode'] == 'valuation'
+    tail = 'validation.reconciliation' if valuation else 'model.residual'
+    levels = (CHANGE, 'metric.start', 'metric.end')
+    totals = [numeric_row(key, facts, signed=key == CHANGE) for key in levels]
+    totals[0]['label'] = 'Итоговое изменение'
+    rows = [numeric_row(key, facts, signed=True) for key in keys]
+    sources = [*keys, *levels]
+    if not valuation:
+        for key in rounding_adjustments(facts):
+            rows.append(numeric_row(key, facts, signed=True))
+            sources.append(key)
+    if tail in facts and facts[tail]['value'] is not None:
+        gap = decimal(facts[tail])
+        if not valuation or gap:
+            row = numeric_row(tail, facts, signed=True)
+            row['label'] = 'Расхождение' if valuation else 'Остаток модели'
+            if 0 < abs(gap) < Decimal('0.01') and metric['unit'] in ('₽', 'RUB'):
+                row.update(value='< 0,01 ' + metric['unit'], sign=0)
+            rows.append(row)
+        sources.append(tail)
+
+    drivers = [row['text'] for row in supporting]
+    if not drivers:
+        for key in keys[:2]:
+            fact = facts[key]
+            if key in (ADDED, REMOVED):
+                drivers.append(fact['text'])
+            elif fact['meaning']:
+                direction = 'отрицательный' if decimal(fact) < 0 else 'положительный'
+                drivers.append(f'Вклад «{fact["title"]}» {direction}. {fact["meaning"]}')
+            else:
+                drivers.append(fact['text'])
+    if not drivers:
+        drivers.append('В разложении нет ненулевых факторных вкладов.')
+    if valuation:
+        verdict = ('Сверка с калькулятором пройдена.' if facts.get(tail, {}).get('meta', {}).get('status') == 'verified'
+                   else 'Проверьте расхождение с калькулятором.')
+    else:
+        verdict = ('Вклады описывают связи в модели. Причинность по ним установить нельзя.'
+                   if report.get('status') == 'stable' else
+                   'Устойчивость объяснения не подтверждена. Проверьте остаток и ошибки на контрольных датах.')
+        sources.extend(key for key in ('model.quality', 'limitation.causality') if key in facts)
+    movement = 'вырос' if decimal(metric) > 0 else 'снизился' if decimal(metric) < 0 else 'не изменился'
+    conclusion = f'За период показатель «{title}» {movement}. {verdict}'
+    return {'title': title, 'drivers': drivers, 'conclusion': conclusion}, rows, totals, sources
+
+
+def rounding_adjustments(facts):
+    return [key for key, fact in facts.items() if key.startswith('structure.')
+            and fact['group'] == 'reconciliation' and fact['value'] is not None and decimal(fact)]
+
+
+def presentation(report, facts, main, order, nodes, preferred=(), *, checked=(), overview=False, report_facts=None):
     if not order.get('answer'):
         return ({'paragraphs': [row['text'] for row in checked], 'breakdown': [], 'totals': [],
                  'evidence': [], 'limits': [], 'sources': [], 'paragraphSources': [[] for _ in checked],
@@ -175,16 +235,9 @@ def presentation(report, facts, main, order, nodes, preferred=(), *, checked=())
         paragraphs = [selected[0]['text']]
         if len(selected) > 1:
             paragraphs.append(' '.join(row['text'] for row in selected[1:]))
-        if report['mode'] == 'valuation':
-            keys = sorted(contribution_keys(facts, facts[CHANGE]['unit']), key=lambda key: -abs(decimal(facts[key])))
-            rows = [numeric_row(key, facts, signed=True) for key in keys if decimal(facts[key])]
-            totals = [{**numeric_row(key, facts, signed=key == CHANGE),
-                       'label': 'Итоговое изменение' if key == CHANGE else facts[key]['title']}
-                      for key in (CHANGE, 'metric.start', 'metric.end')]
-            source_rows = [rendered_fact(key, facts) for key in keys]
-        else:
+        if report['mode'] == 'ml':
             details = [row['text'] for row in order.get('evidence', []) if row['id'] == 'model.residual']
-        source_rows = selected + source_rows + order['answer']
+        source_rows = selected + order['answer']
     else:
         rendered = [row for row in order['answer'] if row['id'] == primary]
         lead = precise_lead(primary, facts)
@@ -216,8 +269,23 @@ def presentation(report, facts, main, order, nodes, preferred=(), *, checked=())
         check = facts.get('validation.reconciliation')
         if check and check['meta'].get('status') == 'verified':
             details = [check['text'], *limits, *details]
-            limits = ['Сверено с калькулятором. Вклад потоков объединяет изменения платежей по действующим договорам.']
+            limits = [] if overview else ['Сверено с калькулятором. Вклад потоков объединяет изменения платежей по действующим договорам.']
             source_rows.append(rendered_fact('validation.reconciliation', facts))
+    brief = None
+    # Cross-section tool results must not become components of this report's total.
+    ledger = report_facts if report_facts is not None else facts
+    if (overview or nodes) and all(key in ledger for key in (CHANGE, 'metric.start', 'metric.end')):
+        brief, rows, totals, inputs = report_brief(report, ledger, selected[1:] if nodes else ())
+        if not checked and report['mode'] == 'ml' and rows:
+            # The residual is not a feature and must not be presented as one.
+            residual = ledger.get('model.residual')
+            if residual and residual['value'] is not None and decimal(residual) and all(
+                    abs(decimal(residual)) > abs(decimal(ledger[key]))
+                    for key in contribution_keys(ledger, ledger[CHANGE]['unit'])):
+                paragraphs = ['Необъяснённый остаток больше каждого отдельного вклада. По модели нельзя уверенно выделить основную причину изменения.']
+        if not checked and not nodes and not decimal(ledger[CHANGE]):
+            paragraphs = ['Начальное и конечное значения совпали. Направление отдельных вкладов показано в разложении.']
+        source_rows.extend(rendered_fact(key, ledger) for key in inputs)
     sources = []
     for row in source_rows + order.get('limits', []):
         for ref in row['sources']:
@@ -237,6 +305,7 @@ def presentation(report, facts, main, order, nodes, preferred=(), *, checked=())
             paragraph_sources.append(refs)
         details = [row['text'] for row in order['answer'] if row['id'].startswith('derived.')]
     return {'paragraphs': paragraphs, 'breakdown': rows, 'totals': totals,
+            **({'brief': brief} if brief else {}),
             'evidence': list(dict.fromkeys(details))[:4], 'limits': list(dict.fromkeys(limits)), 'sources': sources,
             **({'paragraphSources': paragraph_sources, 'composition': 'tool_investigation'} if checked else
                {'composition': 'verified_plan' if preferred else 'verified_evidence'})}

@@ -67,7 +67,7 @@ export function assistantDock(dialog, restoreButton) {
   }
 
   function minimize() {
-    if (!dialog.open || !isDocked() || dialog.hasAttribute('data-closing')) return;
+    if (!dialog.open || dialog.hasAttribute('data-closing')) return;
     const body = dialog.querySelector('.drawer-body');
     collapsedScroll = { body, top: body?.scrollTop };
     minimizePending = true;

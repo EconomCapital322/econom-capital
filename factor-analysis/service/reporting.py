@@ -65,6 +65,24 @@ def html_table(headers, rows):
     return f'<div class="table"><table><thead><tr>{heading}</tr></thead><tbody>{body}</tbody></table></div>'
 
 
+def brief_html(display):
+    brief = display['brief']
+    intro = display['paragraphs']
+    if display['composition'] != 'tool_investigation':
+        intro = intro[:1]
+    result = [f'<p>{escape(text)}</p>' for text in intro]
+    result.append(f'<h3>Разложение изменения {escape(brief["title"])}</h3>')
+    rows = [*display['breakdown'], *display['totals']]
+    result.append(html_table(['Компонент', 'Значение'], [(row['label'], row['value']) for row in rows]))
+    result.append('<h3>Главные факторы</h3>')
+    result.extend(f'<p>{escape(text)}</p>' for text in brief['drivers'])
+    result.append(f'<h3>Вывод</h3><p>{escape(brief["conclusion"])}</p>')
+    result.extend(f'<p>{escape(text)}</p>' for text in display['limits'])
+    result.append('<h3>Источники данных</h3>')
+    result.append('<ul>' + ''.join(f'<li>{escape(ref["title"])}</li>' for ref in display['sources']) + '</ul>')
+    return result
+
+
 def html_report(report, ai):
     def fmt(value, precision=2):
         if value is None:
@@ -163,6 +181,10 @@ def html_report(report, ai):
     if ai and ai.get('analysisId') == report.get('analysisId') and ai.get('sections'):
         summary = ai.get('kind') == 'summary'
         blocks.append('<h2>Аналитическое резюме</h2>' if summary else '<h2>Пояснение по проверенным фактам</h2>')
+        display = ai.get('presentation') or {}
+        if display.get('brief'):
+            blocks.extend(brief_html(display))
+            blocks.append('<details><summary>Подтверждающие сведения</summary>')
         for section in ai['sections']:
             if not summary or section['title'] != 'Аналитическое резюме':
                 blocks.append(f'<h3>{escape(section["title"])}</h3>')
@@ -172,14 +194,17 @@ def html_report(report, ai):
                 sources = f'<br><small>Источники · {escape(" / ".join(references))}</small>' if references else ''
                 lines.append(f'<li>{escape(fact["text"])}{sources}</li>')
             blocks.append('<ul>' + ''.join(lines) + '</ul>')
+        if display.get('brief'):
+            blocks.append('</details>')
     return ('''<!doctype html><html lang="ru"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <title>Спектр · Отчёт анализа</title><style>
-body{font:1rem/1.55 system-ui,sans-serif;color:#172923;background:#f8faf9;margin:2rem auto;padding:0 1rem;max-width:72rem}
+body{font:15px/1.55 Inter,system-ui,sans-serif;color:#101b33;background:#fff;margin:2rem auto;padding:0 1rem;max-width:72rem}
+h1{font-size:1.75rem}h2{font-size:1.25rem}summary{cursor:pointer;color:#144fcf}td{font-variant-numeric:tabular-nums}
 h1,h2,h3{line-height:1.2}h2{margin-top:2rem}.table{overflow:auto}table{border-collapse:collapse;width:100%;background:white}
-td,th{text-align:left;vertical-align:top;border-bottom:1px solid #d9e3de;padding:.55rem .75rem;overflow-wrap:anywhere}
-th{background:#e5efeb}@media print{body{background:white;margin:0}.table{overflow:visible}}
+td,th{text-align:left;vertical-align:top;border-bottom:1px solid #dfe5ef;padding:.55rem .75rem;overflow-wrap:anywhere}
+th{background:#f4f7fb}@media print{body{background:white;margin:0}.table{overflow:visible}}
 </style><main>''' + ''.join(blocks) + '</main></html>').encode('utf-8')
 
 

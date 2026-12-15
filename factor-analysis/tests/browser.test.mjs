@@ -1527,3 +1527,98 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     await rm(data, { recursive: true, force: true });
   }
 });
+
+test('offline demo opens a traceable report, restores the assistant and zooms only the visible tenors', { timeout: 95_000 }, async () => {
+  const data = await mkdtemp(join(tmpdir(), 'spectrum-offline-'));
+  const server = spawn(python, ['-m', 'service.server', '--port', '0'], {
+    env: { ...process.env, SPECTRUM_DATA_DIR: data, SPECTRUM_CURVES_DIR: join(data, 'curves-cache'),
+      SPECTRUM_LLM_ENABLED: '0', DEEPSEEK_API_KEY: '', SPECTRUM_CURVES_URL: 'http://127.0.0.1:1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let browser;
+  try {
+    const origin = await waitForServer(server);
+    browser = await browserType.launch({ headless: true, executablePath: process.env.SPECTRUM_CHROME || undefined });
+    const page = await browser.newPage({ reducedMotion: 'reduce', viewport: { width: 1280, height: 800 } });
+    page.setDefaultTimeout(6000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const action = key => page.locator('[data-action="' + key + '"]');
+    await page.goto(origin);
+    await action('demo').waitFor();
+    await record(page, '10-offline-start');
+    await action('demo').click();
+    await page.locator('#waterfall').waitFor({ timeout: 30_000 });
+    const work = await (await page.request.get(origin + '/api/workspace')).json();
+    assert.ok(work.periods.every(period => period.curveSource === 'fixture'));
+    assert.equal(await page.locator('.source-label').textContent(), 'Демоданные');
+    const amount = page.locator('.hero-value [data-number-value]');
+    assert.equal(Number(await amount.getAttribute('data-number-value')), work.report.change);
+    const scale = action('waterfall-scale');
+    const initial = await scale.textContent();
+    await scale.press('Enter');
+    assert.notEqual(await scale.textContent(), initial);
+    assert.equal(Number(await amount.getAttribute('data-number-value')), work.report.change);
+    await action('method').press('Enter');
+    await page.locator('.methodology-intro').waitFor();
+    assert.match(page.url(), /#analysis\?view=method/);
+    await page.goBack();
+    await page.locator('#waterfall').waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await action('open-global-assistant').click();
+    await page.getByRole('button', { name: 'Почему изменился NPV?' }).click();
+    const answer = page.locator('#answer');
+    await answer.locator('.assistant-source-list').waitFor();
+    assert.ok((await answer.locator('.assistant-copy p').first().textContent()).length > 20);
+    assert.deepEqual(await answer.locator('h4').allTextContents(),
+      ['Разложение изменения NPV', 'Главные факторы', 'Вывод', 'Источники данных']);
+    const draft = page.getByRole('textbox', { name: 'Вопрос по расчёту' });
+    await draft.fill('Поясни этот вклад');
+    await action('minimize-assistant').click();
+    await action('restore-assistant').click();
+    assert.equal(await draft.inputValue(), 'Поясни этот вклад');
+    await action('minimize-assistant').click();
+    await page.locator('[data-route="scenarios"]').click();
+    await page.locator('.rate-panel > a').click();
+    const points = page.locator('.curve-chart__hit');
+    await points.first().waitFor();
+    const total = await points.count();
+    await page.getByRole('button', { name: 'Увеличить масштаб кривых' }).press('Enter');
+    assert.ok(await points.count() < total);
+    const slider = page.getByRole('slider', { name: 'Начало диапазона сроков' });
+    await slider.press('Home');
+    assert.equal(await slider.inputValue(), '0');
+    await points.first().press('Enter');
+    await page.getByRole('tab', { name: 'Таблица' }).click();
+    assert.equal(await page.locator('.curve-table tbody tr').count(), total);
+    assert.equal(await page.locator('[data-curve-pinned]').count(), 1);
+    await page.getByRole('tab', { name: 'График' }).click();
+    await page.locator('.curve-scale').getByText('Сбросить').click();
+    assert.equal(await points.count(), total);
+    await noOverflow(page, cases);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.locator('[data-route="analysis"]').click();
+    await page.locator('[data-action="change-mode"][data-key="ml"]').click();
+    await page.locator('.quality-link').click({ timeout: 25_000 });
+    await page.locator('#quality').waitFor();
+    const { report } = await (await page.request.get(origin + '/api/workspace')).json();
+    const scored = report.validationPeriods.filter(row => row.beatsMedian != null && row.controlSupported !== false);
+    assert.equal(await page.locator('.quality-coverage strong').textContent(),
+      scored.filter(row => row.beatsMedian).length + ' из ' + scored.length);
+    assert.ok(scored.length >= 2);
+    const cells = page.locator('#quality table').first().locator('tbody tr').first().locator('td');
+    const r2 = report.validationPeriods[0].r2;
+    const rendered = Number((await cells.nth(5).textContent()).replace(',', '.'));
+    assert.ok(Math.abs(rendered - r2) < 0.000006);
+    await page.locator('.validation-history summary').click();
+    await page.getByRole('img', { name: 'Динамика ошибки на контрольных датах' }).waitFor();
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser?.close();
+    if (server.exitCode === null && server.signalCode === null) {
+      server.kill();
+      await once(server, 'close');
+    }
+    await rm(data, { recursive: true, force: true });
+  }
+});

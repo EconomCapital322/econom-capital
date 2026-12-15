@@ -93,6 +93,13 @@
 .results-panel--table .result-parameters { margin-top: 18px; }
 .curve-chart { padding: 0 28px; overflow-x: auto; overscroll-behavior-x: contain; }
 .curve-chart p { font-size: 11px; color: var(--color-text-secondary); line-height: 17px; margin: 0 0 0 26px; }
+.curve-scale, .curve-scale [role="group"] { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.curve-scale { flex: none; justify-content: space-between; margin-block: 4px; }
+.curve-scale p { margin: 0; font-size: 12px; font-weight: 500; }
+.curve-scale input { width: clamp(72px, 16vw, 180px); accent-color: var(--chart-base); }
+.curve-scale button { min-width: 32px; min-height: 32px; padding: 3px 8px; background: var(--color-white); font-size: 13px; font-weight: 600; color: var(--color-text-secondary); border: 1px solid var(--page-border); border-radius: 7px; }
+.curve-scale button:not(:disabled):hover { border-color: var(--chart-base); color: var(--chart-base); }
+.curve-scale button:disabled { opacity: .58; }
 .curve-chart svg { width: 100%; min-width: 1000px; height: auto; display: block; }
 .curve-chart text { fill: var(--color-text-secondary); font-family: var(--font-family), sans-serif; font-size: 11px; }
 .curve-chart .curve-chart__x { text-align: right; margin: -2px 5px 0; }

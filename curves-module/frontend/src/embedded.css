@@ -21,7 +21,7 @@
   --curve-dialog-input-bg: var(--surface-subtle);
   --curve-dialog-input-border: var(--control-line);
   --curve-panel-radius: var(--radius);
-  --curve-parameter-size: 20px;
+  --curve-parameter-size: 16px;
   --curve-heading-size: var(--type-page);
   --curve-subtitle-size: var(--type-body);
   --curve-section-gap: var(--s5);
@@ -50,7 +50,7 @@
 
 .curve-app::before { content: none; }
 .curve-app .curve-page { display: block; padding: 0; }
-.curve-page__heading h1 { font: 400 var(--type-page)/1.11 var(--font-heading); letter-spacing: -.052em; }
+.curve-page__heading h1 { font: 660 var(--type-page)/1.22 var(--font-heading); letter-spacing: -.032em; }
 .curve-page__heading p { margin-top: 5px; font-size: var(--curve-subtitle-size); font-weight: 400; }
 .curve-archive-head { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: var(--s3); margin-bottom: var(--s5); }
 .curve-archive-head .curve-page__heading { margin: 0; min-width: 0; }
@@ -64,8 +64,9 @@
   min-height: 0;
   padding: var(--s3) var(--s4);
   margin: 0;
-  border-block: 1px solid var(--rule);
-  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: var(--curve-panel-radius);
+  background: var(--surface);
 }
 .parameters-control { flex: 1; }
 .parameters-control__value { gap: 10px; }
@@ -117,8 +118,7 @@
 .curve-result-message { margin: 0 0 10px; color: var(--muted-strong); overflow-wrap: anywhere; font-size: 13px; }
 .curve-result-message[role="alert"] { color: var(--negative); }
 .results-region { min-width: 0; margin: 0 0 12px; }
-.results-panel { border-block: 1px solid var(--rule); background: transparent; }
-.results-panel--table { border: 1px solid var(--rule); border-radius: var(--curve-panel-radius); background: var(--surface); }
+.results-panel { border: 1px solid var(--rule); border-radius: var(--curve-panel-radius); background: var(--surface); }
 .curve-app .results-panel--graph { height: auto; }
 .curve-app .results-panel--graph > [role="tabpanel"] { display: block; overflow: visible; }
 .curve-app .results-panel--table { height: 460px; }
@@ -171,7 +171,7 @@
   margin-bottom: var(--s3);
   border-bottom: 1px solid var(--rule);
 }
-.results-panel h2 { font: 580 var(--type-heading)/1.25 var(--font-ui); letter-spacing: -.027em; }
+.results-panel h2 { font: 650 var(--type-heading)/1.25 var(--font-ui); letter-spacing: -.027em; }
 .results-view-tabs {
   padding: 3px;
   border: 1px solid var(--rule);
@@ -205,6 +205,9 @@
 .curve-chart__plot, .curve-chart svg { min-width: 0; }
 .curve-chart__plot { flex: none; height: clamp(250px, 35vh, 362px); min-height: 0; }
 .curve-chart__plot > svg { height: 100%; }
+.curve-chart__plot > svg > g:not(.curve-crosshair) > path { stroke-dasharray: 4 4; }
+.curve-scale { margin-block: 4px 10px; }
+.curve-scale button { border-color: var(--rule); border-radius: var(--control); }
 .curve-chart text { font: var(--type-caption) var(--font-ui); }
 .curve-chart__tooltip { max-width: min(85%, 280px); padding: var(--s2) var(--s3); color: var(--ink); font-size: var(--type-caption); }
 .curve-chart__tooltip small { display: block; margin-top: 4px; font-size: 11px; color: var(--muted-strong); }
@@ -290,7 +293,7 @@
   .curve-chart__plot { height: clamp(178px, 52cqi, 218px); }
   .curve-chart { padding-inline: 8px; }
   .curve-chart text { font-size: 11px; }
-  .curve-chart__tooltip { top: 4px; inset-inline: 0; margin: 0 auto; transform: none; }
+  .curve-chart__tooltip { top: 4px; inset-inline: 0 !important; margin: 0 auto; transform: none; }
   .results-panel__header { padding: 12px; }
   .results-panel__header > div:first-child { flex-basis: 100%; }
   .results-panel h2 { font-size: clamp(18px, 5.2cqi, var(--type-heading)); }

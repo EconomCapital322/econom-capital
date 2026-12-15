@@ -24,7 +24,7 @@
     root.dataset.transparency = system.reducedTransparency.matches ? 'reduced' : preferences.transparency;
     root.dataset.motion = system.reducedMotion.matches ? 'reduced' : preferences.motion;
     root.dataset.density = preferences.density;
-    themeColor.content = theme === 'dark' ? '#141e2d' : '#edf2f8';
+    themeColor.content = theme === 'dark' ? '#0c1220' : '#f6f8fb';
     const button = document.querySelector('[data-action="toggle-theme"]');
     if (button) {
       const label = theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему';

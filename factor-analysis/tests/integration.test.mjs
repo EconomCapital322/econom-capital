@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
-import { displayNumber, gapAmount, lineChart, numberMarkup, waterfall } from '../src/studio/charts.mjs';
+import { bars, displayNumber, gapAmount, lineChart, numberMarkup, waterfall } from '../src/studio/charts.mjs';
 import { dateCountLabel } from '../src/studio/views.mjs';
 
 const read = (file) => readFileSync(new URL('../' + file, import.meta.url), 'utf8');
@@ -108,4 +108,32 @@ test('chart gaps and absent amounts are rendered without invented points or amou
   assert.doesNotMatch(plot, /data-point="2"/);
   assert.match(numberMarkup('empty', undefined, ' ₽'), /data-number-value=""[^>]*>—<\/span>/);
   assert.deepEqual([1, 4, 8].map(dateCountLabel), ['1 дата', '4 даты', '8 дат']);
+});
+
+test('waterfall uses a shared currency scale without rounding a small driver to zero', () => {
+  const options = { start: 30_000_000, end: 28_001_540, unit: ' ₽', metric: 'NPV', bars: [
+    { key: 'drop', label: 'Снижение', value: -2_000_000 },
+    { key: 'small', label: 'Прочие', value: 1540 },
+  ] };
+  const plot = waterfall(options);
+  assert.match(plot, /NPV, млн ₽/);
+  assert.match(plot, /\+0,0015/);
+  assert.match(plot, /Показать от нуля/);
+  assert.match(waterfall({ ...options, zeroScale: true }), /Увеличить масштаб/);
+});
+
+test('share levels and changes have distinct units on the waterfall', () => {
+  const chart = waterfall({ start: 5, end: 9, unit: ' %', changeUnit: ' п. п.',
+    bars: [{ key: 'a', label: 'Вклад', value: 4 }] });
+  assert.match(chart, /% · вклады, п\. п\./);
+  assert.match(chart, /data-tip-value="\+4,00 п\. п\."/);
+  assert.match(chart, /data-tip-value="9,00 %"/);
+});
+
+test('absolute SHAP magnitudes do not imply a positive effect', () => {
+  const items = [{ label: 'Вклад', value: 42 }];
+  const chart = bars(items, { magnitudeOnly: true });
+  assert.match(chart, /contribution-row magnitude/);
+  assert.doesNotMatch(chart, /\+42/);
+  assert.match(bars(items), /\+42/);
 });

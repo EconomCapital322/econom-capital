@@ -6,7 +6,7 @@ import { installSelectMenus } from './select-menu.mjs';
 import { commandPalette } from './command-palette.mjs';
 import { animateContent, animatePage, captureIndicators, installPanels, motionAllowed, openPanel, requestClose, syncIndicators, transitionChart } from './motion.mjs';
 import { analysisChart, analysisPage, analysisTab, assistantConversation, assistantPanel, assistantStatus, researchStageLabel, comparisonPanel,
-  codes, dataPage, dealTable, driverReading, factorDetails, flowDialog, holdingsDateNote, holdingsOverview, instrumentResults, methodologyContent, metricName, pages, portfolioCurveNote, portfolioPage, reportChartTitles,
+  codes, dataPage, defaultPortfolio, dealTable, driverReading, factorDetails, flowDialog, holdingsDateNote, holdingsOverview, instrumentResults, methodologyContent, metricName, pages, portfolioCurveNote, portfolioPage, reportChartTitles,
   portfolioPreview, portfolioProgress, reportTabs, scenarioPage, servicesList, titleOf, uploadBox } from './views.mjs';
 
 const main = document.querySelector('#content');
@@ -32,7 +32,7 @@ const state = {
   workspace: null, route: 'analysis', tab: 'timeline', factor: null, effect: null, effectPlot: 'ale', scenarioCode: null,
   scenarioDay: null, portfolioDay: null, dealQuery: '', dealFilters: {}, dealSort: 'principal', dealPage: 0, draft: null, answer: null,
   mapping: null, preview: null, comparison: null, pair: null, pairDeal: null, health: null, generating: false,
-  chart: 'waterfall', research: false, portfolioTab: 'builder', portfolioJob: null, sourceFormat: 'csv',
+  chart: 'waterfall', view: 'overview', portfolioTab: 'builder', portfolioJob: null, sourceFormat: 'csv',
   question: '', assistantFactor: null, allowExternal: false, pending: null, assistantMessage: '',
   assistantContext: null, dialogId: null, turns: [], summary: null, aiMode: 'auto',
   curveSelection: null,
@@ -82,12 +82,14 @@ function routeName() {
 
 function readAnalysisLocation() {
   const query = new URLSearchParams(location.hash.split('?')[1]);
-  state.research = query.get('view') === 'details';
+  const view = query.get('view');
+  state.view = ['details', 'method'].includes(view) ? view : 'overview';
   const tab = query.get('tab');
-  if (state.research && Object.hasOwn(reportTabs(state.workspace), tab)) state.tab = tab;
+  if (state.view === 'details' && Object.hasOwn(reportTabs(state.workspace), tab)) state.tab = tab;
 }
 
-const analysisLocation = () => state.research ? 'analysis?view=details&tab=' + state.tab : 'analysis';
+const analysisLocation = () => state.view === 'details' ? 'analysis?view=details&tab=' + state.tab
+  : state.view === 'method' ? 'analysis?view=method' : 'analysis';
 
 function curveRoute() {
   const params = new URLSearchParams(location.hash.split('?')[1]);
@@ -181,9 +183,10 @@ function swapWorkspace(workspace) {
   state.pair = null;
   state.pairDeal = null;
   state.comparison = null;
-  state.research = false;
+  state.view = 'overview';
   state.preview = null;
   state.factor = null;
+  state.zeroScale = false;
   state.effect = null;
   state.effectPlot = 'ale';
   state.answer = null;
@@ -222,7 +225,7 @@ function render({ navigating = false } = {}) {
   restoreChartViews(studioScreen);
   syncDockContext();
   if (state.route === 'portfolio') return loadDeals();
-  if (state.route === 'analysis' && state.research && state.tab === 'instruments') return loadInstruments();
+  if (state.route === 'analysis' && state.view === 'details' && state.tab === 'instruments') return loadInstruments();
 }
 
 function closeDialogs() {
@@ -296,13 +299,13 @@ function assistantScope(factor, curve) {
     title = factor?.label ?? metricName(work);
     subtitle = day(report.before) + ' — ' + day(report.after);
     reportLabel = [metricName(work), report.mode === 'valuation' ? 'Расчётный анализ' : 'ML-анализ'].join(' · ');
-    if (!factor && state.research && state.tab === 'effects' && report.effects?.length) {
+    if (!factor && state.view === 'details' && state.tab === 'effects' && report.effects?.length) {
       const selected = report.effects.find(item => item.key === state.effect)
         ?? report.effects.find(item => item.points?.length) ?? report.effects[0];
       scope.analysisFocus = { kind: 'effect', item: selected.key };
       title = titleOf(work, selected.key);
     }
-    if (!factor && state.research && state.tab === 'interactions' && report.interactions?.length) {
+    if (!factor && state.view === 'details' && state.tab === 'interactions' && report.interactions?.length) {
       const item = state.pair ?? 0;
       const selected = report.interactions[item];
       if (selected) {
@@ -382,7 +385,7 @@ function currentCurveContext() {
 
 function syncDockContext() {
   if ((!assistant.open || !dock.isDocked()) && !dock.minimized()) return;
-  const selectedFactor = state.route === 'analysis' && (!state.research || state.tab === 'contributions')
+  const selectedFactor = state.route === 'analysis' && (state.view !== 'details' || state.tab === 'contributions')
     ? state.assistantFactor : null;
   setAssistantContext(assistantScope(selectedFactor, currentCurveContext()));
 }
@@ -489,7 +492,7 @@ function selectTab(tab, focus = false) {
   const direction = Math.sign(tabs.indexOf(tab) - tabs.indexOf(state.tab)) || 1;
   if (state.tab !== tab) state.assistantFactor = null;
   state.tab = tab;
-  if (state.research) {
+  if (state.view === 'details') {
     history.replaceState(history.state, '', '#' + analysisLocation());
     displayedPage = analysisLocation();
   }
@@ -520,8 +523,10 @@ const openCommands = commandPalette(palette, (source) => {
   if (state.workspace?.report && !state.generating) {
     commands.push({ title: 'Изменить параметры анализа', group: 'Расчёт', keywords: 'метрика период даты',
       run: () => openSettings(source) });
-    commands.push({ title: state.research ? 'К обзору' : 'Подробный анализ', group: 'Анализ',
-      run: () => { state.research = !state.research; navigate('analysis'); } });
+    commands.push({ title: state.view === 'overview' ? 'Подробный анализ' : 'К обзору', group: 'Анализ',
+      run: () => { state.view = state.view === 'overview' ? 'details' : 'overview'; navigate('analysis'); } });
+    commands.push({ title: 'Методика и выгрузки', group: 'Анализ', keywords: 'формулы экспорт',
+      run: () => { state.view = 'method'; navigate('analysis'); } });
   }
   const assistantButton = [...main.querySelectorAll('[data-action="open-assistant"]')].find((button) => !button.closest('[hidden]'));
   if (dock.minimized()) commands.push({ title: 'Восстановить AI', group: 'Помощник', run: () => { syncDockContext(); dock.open(source); } });
@@ -638,7 +643,7 @@ async function launch(path, body, message, kind = 'report') {
     mappingRequest?.abort();
   }
   const initiating = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
-  const locked = [...main.querySelectorAll('button[type="submit"], [data-action="diagnostics"], [data-action="change-mode"]'),
+  const locked = [...main.querySelectorAll('button[type="submit"], [data-action="diagnostics"], [data-action="change-mode"], [data-action="demo"]'),
     ...settings.querySelectorAll('button[type="submit"]'),
     ...drawer.querySelectorAll('[data-action="diagnostics"]')]
     .map((control) => [control, control.disabled]);
@@ -647,7 +652,7 @@ async function launch(path, body, message, kind = 'report') {
   notice(message);
   try {
     const { job } = await api(path, { body });
-    return await followJob(job, kind, path === '/api/run' ? body : null);
+    return await followJob(job, kind, kind === 'portfolio' && path === '/api/run' ? body : null);
   } catch (error) {
     notice(error.message, 'error');
     return false;
@@ -948,8 +953,12 @@ async function copyAnswer(index) {
   const answer = turn.answer;
   const model = answer.presentation;
   const text = model ? [
-    ...model.paragraphs, ...model.breakdown.map(row => row.label + ' — ' + row.value),
-    ...model.totals.map(row => row.label + ' — ' + row.value), ...model.evidence, ...model.limits,
+    ...(model.brief && model.composition !== 'tool_investigation' ? model.paragraphs.slice(0, 1) : model.paragraphs),
+    model.brief ? 'Разложение изменения ' + model.brief.title : '', ...model.breakdown.map(row => row.label + ' — ' + row.value),
+    ...model.totals.map(row => row.label + ' — ' + row.value),
+    ...(model.brief ? ['Главные факторы', ...model.brief.drivers, 'Вывод', model.brief.conclusion] : []),
+    ...model.evidence, ...model.limits,
+    ...(model.sources.length ? ['Источники данных', ...model.sources.map(ref => ref.title)] : []),
   ] : [answer.empty || '', ...(answer.facts ?? []).map(fact => fact.text)];
   try {
     await navigator.clipboard.writeText(text.filter(Boolean).join('\n\n'));
@@ -1213,8 +1222,8 @@ function openFactSource(key, detail, date) {
     return;
   }
   if (key === '#waterfall' && detail) {
-    state.research = false;
-    if (state.route !== 'analysis') {
+    if (state.route !== 'analysis' || state.view === 'method') {
+      state.view = 'overview';
       navigate('analysis', () => selectFactor(detail));
       return;
     }
@@ -1234,7 +1243,7 @@ function openFactSource(key, detail, date) {
     '#higher-order': 'interactions', '#effects': 'effects', '#cash-details': 'cash', '#valuation-detail': 'contributions',
     '#deal-attribution': 'instruments' }[key];
   if (targetTab && Object.hasOwn(reportTabs(state.workspace), targetTab)) state.tab = targetTab;
-  state.research = key !== '#waterfall';
+  state.view = key === '#waterfall' ? 'overview' : key === '#analysis-methodology' ? 'method' : 'details';
   const anchors = ['#waterfall', '#quality', '#interactions', '#higher-order', '#effects', '#cash-details',
     '#valuation-detail', '#analysis-methodology', '#deal-attribution'];
   const source = key === '#higher-order' && /^\d+$/.test(detail) ? '#triple-' + detail : key;
@@ -1253,6 +1262,14 @@ function openFactSource(key, detail, date) {
 function action(element) {
   const { action: kind, key } = element.dataset;
   if (kind === 'factor') selectFactor(key, element);
+  if (kind === 'waterfall-scale') {
+    const host = element.closest('#bridge-chart');
+    if (!host) return;
+    state.zeroScale = !state.zeroScale;
+    hideChartTooltip();
+    host.innerHTML = analysisChart(state);
+    host.querySelector('[data-action="waterfall-scale"]')?.focus({ preventScroll: true });
+  }
   if (kind === 'analysis-chart') selectChart(key, element);
   if (kind === 'edit-parameters') openSettings(element);
   if (kind === 'open-assistant') openAssistant(null, null, element);
@@ -1261,7 +1278,7 @@ function action(element) {
     else openAssistant(null, currentCurveContext(), element, true);
   }
   if (kind === 'minimize-assistant') dock.minimize();
-  if (kind === 'restore-assistant') { syncDockContext(); dock.open(element); }
+  if (kind === 'restore-assistant') { syncDockContext(); dock.open(assistantLauncher); }
   if (kind === 'deal-reset') {
     state.dealQuery = ''; state.dealFilters = {}; state.dealSort = 'principal'; state.dealPage = 0;
     document.querySelector('#deal-sort').value = state.dealSort;
@@ -1281,8 +1298,12 @@ function action(element) {
   if (kind === 'regenerate-answer') void ask(assistant.querySelector('#explain-form'), false, true);
   if (kind === 'cancel-explanation') stopWaiting('Ожидание отменено.');
   if (kind === 'prepare-summary') void ask(assistant.querySelector('#explain-form'), true);
-  if (kind === 'overview' || kind === 'research') {
-    state.research = kind === 'research';
+  if (kind === 'demo' && !state.workspace && !state.generating) {
+    void launch('/api/run', { ...defaultPortfolio, curveSource: 'fixture', demoCurves: true },
+      'Рассчитываем демонстрационный портфель на учебных кривых.', 'demo');
+  }
+  if (kind === 'overview' || kind === 'research' || kind === 'method') {
+    state.view = kind === 'research' ? 'details' : kind;
     state.assistantFactor = null;
     navigate('analysis', undefined, { top: true });
   }
@@ -1333,7 +1354,7 @@ function action(element) {
   if (kind === 'tab' && key !== state.tab) selectTab(key, true);
   if ((kind === 'scenario' || kind === 'scenario-worst') && element.getAttribute('aria-pressed') !== 'true') {
     state.scenarioCode = key;
-    refreshScenarios(kind === 'scenario-worst' ? '[data-action="scenario-worst"]' : '[data-action="scenario"][aria-pressed="true"]');
+    refreshScenarios(kind === 'scenario-worst' ? '.scenario-worst' : '[data-action="scenario"][aria-pressed="true"]');
   }
   if (kind === 'flow') void showFlows(key, element);
   if (kind === 'holding-date') {
@@ -1372,7 +1393,7 @@ function action(element) {
     const at = dates.indexOf(element.dataset.date);
     state.comparison = { mode: 'valuation', target: 'stress_delta', scenario: key,
       before: dates[Math.max(0, at - 1)], after: dates[Math.max(1, at)] };
-    state.research = false;
+    state.view = 'overview';
     navigate('analysis', () => openSettings(source));
   }
   if (kind === 'deal-page') {
@@ -1627,22 +1648,6 @@ document.fonts.ready.then(fitIndicators);
 function syncScrollEdge() {
   root.toggleAttribute('data-scroll-edge', window.scrollY > 8);
 }
-const navGlass = navigation.querySelector('.workspace-nav');
-let reflectionFrame = 0;
-navGlass.addEventListener('pointermove', event => {
-  if (reflectionFrame || event.pointerType !== 'mouse' || !motionAllowed() || root.dataset.transparency === 'reduced') return;
-  const { clientX } = event;
-  reflectionFrame = requestAnimationFrame(() => {
-    reflectionFrame = 0;
-    const bounds = navGlass.getBoundingClientRect();
-    if (bounds.width) navGlass.style.setProperty('--glass-light-x', `${Math.round(100 * (clientX - bounds.left) / bounds.width)}%`);
-  });
-}, { passive: true });
-navGlass.addEventListener('pointerleave', () => {
-  cancelAnimationFrame(reflectionFrame);
-  reflectionFrame = 0;
-  navGlass.style.removeProperty('--glass-light-x');
-});
 window.addEventListener('scroll', syncScrollEdge, { passive: true });
 syncScrollEdge();
 
