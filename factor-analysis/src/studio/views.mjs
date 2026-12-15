@@ -1424,6 +1424,7 @@ export function portfolioPage(state) {
       <section><h2><label for="portfolio-curve-source">Источник кривых</label></h2>
         <div class="field curve-source"><select id="portfolio-curve-source" name="curveSource" aria-describedby="curve-note">
           ${Object.entries(sources).map(([key, title]) => option(key, title, curve)).join('')}</select></div>
+        <p class="note">Для плавающих кредитов будущий CBKEY1M рассчитывается по исходным ставкам на дату оценки. Семь сценариев дисконтируют один и тот же поток.</p>
         <p class="note" id="curve-note">${sourceNotes[curve] ?? sourceNotes.api}</p>
         ${state.curveSelection ? `<div id="pinned-curve" class="curve-selection" ${curve !== 'api' ? 'hidden' : ''}>
           <p class="note">Закреплён выбранный запуск на ${day(state.curveSelection.reportDate)}. Остальные даты используют собственные стандартные кривые.</p>

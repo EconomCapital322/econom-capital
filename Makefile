@@ -1,5 +1,6 @@
 .PHONY: configure up down logs calculate spectrum-up spectrum-down build-spectrum-ui check check-factor-analysis
 SPECTRUM_TEST_PYTHON ?= $(if $(wildcard .venv/bin/python),$(abspath .venv/bin/python),python3)
+CALCULATOR_PYTHON ?= $(if $(wildcard calculator/.venv/bin/python),$(abspath calculator/.venv/bin/python),$(SPECTRUM_TEST_PYTHON))
 SPECTRUM_COMPOSE = docker compose -f docker-compose.yaml -f factor-analysis/compose.yaml
 SPECTRUM_MOEX_CA ?= $(wildcard factor-analysis/.local/certs/moex-ca.pem)
 ifneq ($(strip $(SPECTRUM_MOEX_CA)),)
@@ -26,10 +27,10 @@ logs:
 	docker compose logs -f --tail=100
 check:
 	$(MAKE) -C curves-module check
-	cmake -S calculator -B calculator/build -DCMAKE_BUILD_TYPE=Release
+	cmake -S calculator -B calculator/build -DCMAKE_BUILD_TYPE=Release -DCFCORE_WITH_ARROW=ON -DCFCORE_PYARROW_PYTHON="$(CALCULATOR_PYTHON)"
 	cmake --build calculator/build -j2
 	ctest --test-dir calculator/build --output-on-failure
-	CFCORE_BIN="$(CURDIR)/calculator/build/core/cfcore" python3 -m pytest calculator/cf-normalizer/tests -q
+	PYTHONPATH="$(CURDIR)/calculator/cf-normalizer/src" CFCORE_BIN="$(CURDIR)/calculator/build/core/cfcore" "$(CALCULATOR_PYTHON)" -m pytest calculator/cf-normalizer/tests -q
 	$(MAKE) check-factor-analysis
 check-factor-analysis:
 	@test -n "$$SPECTRUM_CFCORE" || test -x calculator/build/core/cfcore || test -x factor-analysis/.local/bin/cfcore || \

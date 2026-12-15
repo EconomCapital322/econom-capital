@@ -81,6 +81,7 @@ async def test_http_and_complete_fake_flow(
         )
         assert raw.status_code == 200 and raw.headers["X-Request-ID"] == "test-request"
         data = simplejson.loads(raw.content, use_decimal=True)
+        assert data["dataProvenance"] == "market"
         assert data["points"][1]["ratePercent"] == rates.points[1].rate_percent
         assert data["points"][0]["tenorYears"] == rates.points[0].tenor_years
         absent = await client.get("/api/v1/input-rates?reportDate=2026-08-01")
@@ -88,6 +89,7 @@ async def test_http_and_complete_fake_flow(
             "reportDate": "2026-08-01",
             "available": False,
             "source": "moex",
+            "dataProvenance": "market",
             "sourceAsOf": None,
             "loadedAt": None,
             "points": [],

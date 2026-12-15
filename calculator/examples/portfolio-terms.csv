@@ -1,0 +1,3 @@
+deal_id;report_dttm;deal_dttm;maturity_dttm;currency_id;discriminator;current_principal_amt;rate_type_cd;interest_rate;day_convention_cd;regular_payment_rule_period_cd;regular_payment_rule_day_num;accrued_interest;behavior_model_cd;behavior_model_params;prepayment_dates;sub_rate_type_cd;sub_interest_rate;sub_payment_rule_period_cd;sub_payment_rule_day_num
+701;2023-12-31;2023-08-15;2024-05-22;RUB;ANN;300000;FIXED;10%;ACT/365;1M;15;0;MONTHLY_PERCENT;2024-01=2% 2024-01=1% 2024-03=4%;;FIXED;0.02;1M;15
+702;2023-12-31;2023-09-10;2024-04-20;RUB;RGM;150000;FIXED;0.11;ACT/ACT ISDA;1M;10;;ANNUALIZED_PERCENT;0.12;2024-01-05 2024-01-27;;;;

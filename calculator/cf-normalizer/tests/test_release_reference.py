@@ -9,7 +9,9 @@ import subprocess
 import pytest
 
 from normalizer.__main__ import main
-from normalizer.processor import OUTPUT_COLUMNS, OUTPUT_COLUMNS_V2
+from normalizer.processor import OUTPUT_COLUMNS, OUTPUT_COLUMNS_V2, normalize_deals
+from normalizer.reader import read_csv
+from normalizer.writer import write_csv
 from test_contractual_v2 import binary  # noqa: F401
 
 
@@ -177,8 +179,10 @@ def test_contractual_v2_against_decimal_reference(binary, tmp_path, case):
 def test_wire_version_keeps_v1_and_requires_opt_in_for_v2_fields(binary, tmp_path):
     source = tmp_path / "portfolio.csv"
     write_source(source, INPUT)
-    base = run_input(binary, source, tmp_path / "base", "base")
-    v1 = base.parent / "normalized_deals.csv"
+    base = tmp_path / "base"
+    v1 = write_csv(normalize_deals(read_csv(source), contractual_v3=False).deals, tmp_path / "v1.csv")
+    subprocess.run([binary, "--input", str(v1), "--output-dir", str(base),
+                    "--policy", "base", "--threads", "1"], check=True)
     assert tuple(read_rows(v1, ";")[0]) == OUTPUT_COLUMNS
     compatible = tmp_path / "v1-in-v2"
     subprocess.run([binary, "--input", str(v1), "--output-dir", str(compatible),

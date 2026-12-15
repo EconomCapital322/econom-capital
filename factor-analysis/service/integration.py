@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import csv
 import io
+import math
+import hashlib
 import json
 import os
 import shutil
@@ -13,7 +15,7 @@ from collections import defaultdict
 from datetime import date
 from decimal import Decimal, localcontext
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from .fixtures import curve_fixture
 
@@ -23,6 +25,7 @@ NORMALIZER = ROOT.parent / "calculator" / "cf-normalizer" / "src"
 sys.path.insert(0, str(NORMALIZER))
 
 from normalizer.curves import CODES, CurvesClient, save_curves, validate_result  # noqa: E402
+from normalizer.forwards import daily_forwards  # noqa: E402
 from normalizer.discounting import LABELS as BUCKET_LABELS, discount_flows  # noqa: E402
 
 SCENARIOS = dict(zip(CODES, (
@@ -133,6 +136,49 @@ def curve_metadata(result):
     }
 
 
+def projection_for_snapshot(folder, day, contracts, snapshot, client, cache, saved, digest):
+    """Reuse the CLI forward calculation. Keep market nodes tied to the exact snapshot."""
+    maturities = [date.fromisoformat(c["maturity_dttm"]) for c in contracts
+                  if c["rate_type_cd"] == "FLOAT"]
+    if not maturities:
+        return None, None
+    if snapshot["reportDate"] != day.isoformat():
+        raise ValueError("Дата кривой не совпадает с датой прогноза.")
+    nodes = cache / f"{day}-{digest}.nodes.json"
+    if snapshot.get("dataProvenance") == "market":
+        source = "moex"
+        if saved:
+            if not nodes.is_file():
+                raise ValueError("Нет исходных точек MOEX для этого снимка. Повторите расчёт через API.")
+            points = json.loads(nodes.read_text(encoding="utf-8"))
+        else:
+            points = client.input_rates(day)
+    elif snapshot.get("source") == "synthetic_fixture":
+        source = "synthetic_fixture"
+        base = next(c for c in snapshot["curves"] if c["curveCode"] == "base")
+        points = []
+        for point in base["points"]:
+            years = float(point["tenorYears"])
+            df = float(point["discountFactor"])
+            if years <= 0 or df <= 0:
+                raise ValueError("Некорректная точка базовой кривой.")
+            points.append((years, -100 * math.log(df) / years))
+    else:
+        raise ValueError("Не подтверждён источник ставок для прогноза CBKEY1M.")
+    path = folder / "curves" / "cbkey1m.csv"
+    with path.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(("date", "value"))
+        writer.writerows((d, f"{rate:.12f}") for d, rate in daily_forwards(day, max(maturities), sorted(points)))
+    if source == "moex" and not saved:
+        cache.mkdir(parents=True, exist_ok=True)
+        temp = nodes.with_suffix(f".{uuid4()}.tmp")
+        temp.write_text(json.dumps(points), encoding="utf-8")
+        temp.replace(nodes)
+    return path, {"indicator": "CBKEY1M", "source": source, "runId": snapshot["runId"],
+                  "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
 def portfolio_history(settings, destination, progress):
     scenario = settings.get("scenario", "parallel_up")
     if scenario not in SCENARIOS or scenario == "base":
@@ -180,9 +226,7 @@ def portfolio_history(settings, destination, progress):
             except ValueError as error:
                 raise ValueError(f"{day:%d.%m.%Y}. {error}") from error
             cache.mkdir(parents=True, exist_ok=True)
-            temporary = cache / f"{day}.tmp"
-            temporary.write_bytes(raw)
-            temporary.replace(cache / f"{day}.json")
+
         link = save_curves(folder / "curves", curve_result, raw, "all")
 
         for instrument, contract in list(positions.items()):
@@ -196,16 +240,35 @@ def portfolio_history(settings, destination, progress):
                                      "current_principal_amt": str(remaining)}
 
         source = csv.DictReader(io.StringIO(batch["newDeals"]), delimiter=";")
-        fields = source.fieldnames
         for contract in source:
             positions[contract["deal_id"]] = contract
         if not positions:
             raise ValueError(f"К {day:%d.%m.%Y} все сделки погашены. Увеличьте срок или добавьте новые сделки.")
         input_path = folder / "calculator_input.csv"
-        write_rows(input_path, positions.values(), fields, delimiter=";")
+        projection, projection_info = projection_for_snapshot(
+            folder, day, positions.values(), curve_result, curves, cache, cache_mode, link["sha256"])
+        if not fixture_mode and not cache_mode and not (pinned and day == selected_day):
+            temporary = cache / f"{day}-{uuid4()}.tmp"
+            temporary.write_bytes(raw)
+            temporary.replace(cache / f"{day}.json")
+        fields = list(source.fieldnames)
+        if projection:
+            fields.extend(["v3_terms", "base_indicator"])
+            for contract in positions.values():
+                contract["v3_terms"] = "1"
+                contract["base_indicator"] = "CBKEY1M" if contract["rate_type_cd"] == "FLOAT" else ""
+        else:
+            for contract in positions.values():
+                contract.pop("v3_terms", None)
+                contract.pop("base_indicator", None)
+        write_rows(input_path, positions.values(), fields,
+                   delimiter=";")
         core_dir = folder / "core"
         progress(index - 1, len(batches), f"{day:%d.%m.%Y} · калькулятор команды 1, {len(positions)} сделок")
-        run([str(core), "--input", str(input_path), "--output-dir", str(core_dir), "--threads", "2"])
+        command = [str(core), "--input", str(input_path), "--output-dir", str(core_dir), "--threads", "2"]
+        if projection:
+            command.extend(["--projection", str(projection), "--events"])
+        run(command)
         errors = read_rows(core_dir / "errors.csv")
         summary = read_rows(core_dir / "deal_summary.csv")
         if errors or {item["instrument_id"] for item in summary} != set(positions):
@@ -214,7 +277,7 @@ def portfolio_history(settings, destination, progress):
         flow_rows = read_rows(core_dir / "cashflows.csv")
         schedule = defaultdict(list)
         for flow in flow_rows:
-            if flow["cash_flow_type"] == "PRINCIPAL":
+            if flow["cash_flow_type"] in {"PRINCIPAL", "CLOSE", "PREPAYMENT", "CAPITALIZATION"}:
                 schedule[flow["instrument_id"]].append(
                     (date.fromisoformat(flow["payment_date"]), Decimal(flow["amount"]))
                 )
@@ -227,6 +290,7 @@ def portfolio_history(settings, destination, progress):
             "runId": curve_result["runId"], "sha256": link["sha256"],
             "curveSource": "fixture" if fixture_mode else "saved" if cache_mode else
             "pinned" if pinned is not None and day == selected_day else "api",
+            "projection": projection_info,
             **curve_metadata(curve_result),
         })
         progress(index, len(batches), f"{day:%d.%m.%Y} · рассчитано {len(positions)} сделок во всех 7 сценариях")

@@ -81,7 +81,8 @@ class RunService:
                 "SELECT current_setting('irrbb.demo_instance',true) "
                 "IN ('synthetic','backend-final')"
             )
-        response = InputRatesResponse(
+        return InputRatesResponse(
+            data_provenance="synthetic" if synthetic else "market",
             report_date=report_date,
             source="moex",
             available=rates is not None,
@@ -95,9 +96,6 @@ class RunService:
             else [],
         )
 
-        if synthetic:
-            response.data_provenance = "synthetic"
-        return response
 
     def calculation_spec(self) -> CalculationSpec:
         try:

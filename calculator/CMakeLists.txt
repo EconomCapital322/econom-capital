@@ -12,5 +12,5 @@ endif()
 
 option(CFCORE_SANITIZE "Сборка с AddressSanitizer и UBSan" OFF)
 
-enable_testing()
+include(CTest)
 add_subdirectory(core)
