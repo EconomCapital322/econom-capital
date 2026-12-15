@@ -462,7 +462,28 @@ class ExplanationTest(unittest.TestCase):
         with patch.dict(os.environ, SETTINGS, clear=True), patch.object(server, 'live_ok', return_value=False):
             result = server.services()
         self.assertEqual(result['ai'], {'provider': 'deepseek', 'status': 'configured'})
+        self.assertFalse(result['researchModes'])
         self.assertNotIn(SETTINGS['DEEPSEEK_API_KEY'], json.dumps(result))
+
+    def test_workspace_access_follows_server_policy_without_changing_the_saved_revision(self):
+        bank = {'source': 'historical', 'portfolioSource': 'bank'}
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(server.workspace_view(None))
+            self.assertEqual(server.workspace_view(bank)['assistantAccess'], 'forbidden')
+            self.assertEqual(server.workspace_view({'source': 'integrated', 'portfolioSource': 'synthetic'})['assistantAccess'], 'aggregate')
+            os.environ['SPECTRUM_AI_BANK_FIELDS'] = 'factor.direction'
+            self.assertEqual(server.workspace_view(bank), {**bank, 'assistantAccess': 'restricted'})
+            self.assertNotIn('assistantAccess', bank)
+
+    def test_debug_log_omits_request_details(self):
+        handler = object.__new__(server.Handler)
+        handler.command = 'GET'
+        handler.requestline = 'GET /api/deals/workspace?q=private-id HTTP/1.1'
+        with self.assertLogs('spectrum', level='DEBUG') as messages:
+            handler.log_request(200)
+            handler.log_message('Bad request %s', handler.requestline)
+        self.assertIn('GET 200', messages.output[0])
+        self.assertNotIn('private-id', str(messages.output))
 
     def test_csv_rejects_interpretation_as_formulas(self):
         csv = csv_bytes([['=SUM(1,2)', '@title', '-82.61', 20, '-SUM(1,2)', '\tref']]).decode('utf-8-sig')

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
-import { bars, displayNumber, gapAmount, lineChart, numberMarkup, waterfall } from '../src/studio/charts.mjs';
-import { dateCountLabel } from '../src/studio/views.mjs';
+import { bars, displayNumber, gapAmount, lineChart, numberMarkup, signedDecimal, waterfall } from '../src/studio/charts.mjs';
+import { dateCountLabel, driverReading } from '../src/studio/views.mjs';
 
 const read = (file) => readFileSync(new URL('../' + file, import.meta.url), 'utf8');
 const source = ['portfolio', 'csv', 'calculator', 'cashflows', 'scenarios'].map((name) => read('src/' + name + '.js'));
@@ -136,4 +136,28 @@ test('absolute SHAP magnitudes do not imply a positive effect', () => {
   assert.match(chart, /contribution-row magnitude/);
   assert.doesNotMatch(chart, /\+42/);
   assert.match(bars(items), /\+42/);
+});
+
+test('narrow ranges preserve distinct axis labels, units and missing values', () => {
+  for (const [level, delta, unit] of [[30_000_000, 80, ' ₽'], [14, .001, ' %'], [-.000009, .000001, '']]) {
+    const points = [{ x: 1, value: level }, { x: 2, value: level + delta }];
+    const plot = lineChart([{ name: 'Ряд', points, color: 'blue' }], { yLabel: 'Оценка' + unit, unit });
+    const labels = [...plot.matchAll(/class="line-y-tick"[^>]*>([^<]+)<\/text>/g)].map(match => match[1]);
+    assert.ok(labels.length > 2);
+    assert.equal(new Set(labels).size, labels.length);
+    if (unit === ' ₽') assert.match(plot, /млн ₽/);
+    const chart = waterfall({ start: level, end: level + delta, unit, bars: [{ key: 'a', label: 'Эффект', value: delta }] });
+    const ticks = [...chart.matchAll(/class="waterfall-axis-label"[^>]*>([^<]+)<\/text>/g)].map(match => match[1]);
+    assert.equal(new Set(ticks).size, ticks.length);
+  }
+  for (const value of [null, undefined, '']) assert.equal(signedDecimal(value, ' ₽'), '—');
+});
+
+test('overview distinguishes offsets, uploaded observations and unexplained ML changes', () => {
+  const report = { mode: 'valuation', additions: 120, exclusions: 0, change: 80, reconciliation: 0,
+    factors: [{ key: 'cash_effect', value: -40 }] };
+  assert.match(driverReading({ report, periods: [] }), /Новые сделки .* в рост\. Изменения платежей .* сдержали рост/);
+  const ml = { ...report, mode: 'ml', residual: 0, factors: [{ key: '<rate>', value: -40 }] };
+  assert.match(driverReading({ report: ml }), /Новые наблюдения .*Фактор «&lt;rate&gt;»/);
+  assert.match(driverReading({ report: { ...ml, change: 280, residual: 200 } }), /Необъяснённый остаток/);
 });

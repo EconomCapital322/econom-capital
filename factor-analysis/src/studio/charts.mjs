@@ -4,6 +4,9 @@ const scaleFormat = new Intl.NumberFormat('ru-RU', { notation: 'compact', maximu
 const headlineFormat = new Intl.NumberFormat('ru-RU', { notation: 'compact', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const preciseScale = new Intl.NumberFormat('ru-RU', { maximumSignificantDigits: 2 });
 const smallFormat = new Intl.NumberFormat('ru-RU', { notation: 'scientific', maximumFractionDigits: 2 });
+const axisFormat = new Intl.NumberFormat('ru-RU', { maximumSignificantDigits: 12, useGrouping: false });
+const pointFormat = new Intl.NumberFormat('ru-RU', { maximumSignificantDigits: 5 });
+const scaleUnits = [[1e12, 'трлн'], [1e9, 'млрд'], [1e6, 'млн'], [1e3, 'тыс.']];
 const unsignedZero = (value) => value === 0 ? 0 : value;
 let nextPlot = 0;
 
@@ -18,6 +21,7 @@ export const short = (value, unit = '') => Number.isFinite(value)
   ? (Math.abs(value) > 0 && Math.abs(value) < .05 ? smallFormat : scaleFormat).format(unsignedZero(value)) + unit : '—';
 export const signed = (value, unit = '') => (value > 0 ? '+' : '') + exact(value, unit);
 export function signedDecimal(value, unit = '') {
+  if (value == null || String(value).trim() === '') return '—';
   const approximate = Number(value);
   if (!Number.isFinite(approximate)) return '—';
   const formatter = approximate !== 0 && Math.abs(approximate) < .005 ? smallFormat : exactFormat;
@@ -69,6 +73,12 @@ function nice(value, floor = 0.01) {
   return ([1, 2, 2.5, 5, 10].find((t) => t * magnitude >= value) ?? 10) * magnitude;
 }
 
+// Axis precision follows the grid, including narrow windows around a large level.
+function axisLabel(value, step) {
+  if (Math.abs(value) < step * 1e-8) return '0';
+  return axisFormat.format(value).replace(/^-/, '−');
+}
+
 export function waterfall({ start, end, bars, active, unit = '', changeUnit = unit, zeroScale = false, dates = [], metric = '' }) {
   if (![start, end, ...bars.map(item => item.value)].every(Number.isFinite)) {
     return '<p class="note">Для разложения нужны значения обеих дат и всех вкладов.</p>';
@@ -92,17 +102,17 @@ export function waterfall({ start, end, bars, active, unit = '', changeUnit = un
   const zoom = canZoom && !zeroScale;
   // Only abbreviate when the common scale keeps adjacent ticks distinguishable.
   const scale = ['₽', 'RUB'].includes(unit.trim()) && changeUnit === unit
-    ? [[1e12, 'трлн'], [1e9, 'млрд'], [1e6, 'млн'], [1e3, 'тыс.']].find(([d]) =>
+    ? scaleUnits.find(([d]) =>
       magnitude >= d && (!zoom || observedSpan >= .06 * d)) : null;
   const divisor = scale?.[0] ?? 1;
   const levelUnit = [scale?.[1], unit.trim()].filter(Boolean).join(' ');
   const units = changeUnit === unit ? levelUnit : `${levelUnit} · вклады, ${changeUnit.trim()}`;
   const axisUnit = [metric, units].filter(Boolean).join(', ');
-  const tickLabel = value => scale ? n(value / divisor) : short(value);
   const low = zoom ? observedLow : Math.min(0, observedLow);
   const high = zoom ? observedHigh : Math.max(0, observedHigh);
   const span = high - low || Math.max(1, Math.abs(high) * 0.03);
   const step = nice(span / 5, 1e-12);
+  const tickLabel = value => axisLabel(value / divisor, step / divisor);
   const min = low === 0 ? 0 : Math.floor((low - 0.07 * span) / step) * step;
   const max = high === 0 ? (min === 0 ? step : 0) : Math.ceil((high + 0.06 * span) / step) * step;
   const baseline = zoom ? (observedLow > 0 ? min : max) : 0;
@@ -118,6 +128,7 @@ export function waterfall({ start, end, bars, active, unit = '', changeUnit = un
   const figureText = entry => {
     if (entry.gap?.belowCent) return '< 0,01' + unit;
     const value = entry.value / divisor;
+    if (!scale && zoom && entry.total) return axisLabel(value, step);
     if (!scale) return displayNumber(entry.value, '', entry.total ? 'level' : 'headline').replace(/^-/, '−');
     const small = value && Math.abs(value) < .005;
     const format = !small ? exactFormat : Math.abs(value) < .0001 ? smallFormat : preciseScale;
@@ -240,7 +251,12 @@ export function lineChart(series, { unit = '', title = '', axes = [], connect = 
   const xMin = Math.min(...points.map((p) => p.x)), xMax = Math.max(...points.map((p) => p.x));
   const yMin = Math.min(...domain, ...points.map((p) => p.value)), yMax = Math.max(...domain, ...points.map((p) => p.value));
   const span = yMax - yMin || Math.max(1, Math.abs(yMax) * 0.08);
-  const step = nice(span / 4, 0.00001);
+  const step = nice(span / 4, 1e-12);
+  const magnitude = Math.max(Math.abs(yMin), Math.abs(yMax));
+  const scale = yLabel && ['₽', 'RUB'].includes(unit.trim()) && yLabel.endsWith(unit.trim())
+    ? scaleUnits.find(([divisor]) => magnitude >= divisor) : null;
+  const divisor = scale?.[0] ?? 1;
+  const caption = scale ? yLabel.slice(0, -unit.trim().length) + scale[1] + ' ' + unit.trim() : yLabel;
   const padded = Math.floor((yMin - 0.08 * span) / step) * step;
   const low = yMin >= 0 ? Math.max(0, padded) : padded;
   const high = Math.ceil((yMax + 0.08 * span) / step) * step;
@@ -248,8 +264,9 @@ export function lineChart(series, { unit = '', title = '', axes = [], connect = 
   const y = (value) => b - (value - low) / (high - low) * (b - t);
   const grid = Array.from({ length: Math.round((high - low) / step) + 1 }, (_, i) => {
     const value = low + step * i;
+    const label = axisLabel(value / divisor, step / divisor) + (yLabel ? '' : unit);
     return `<line class="${Math.abs(value) < step / 10 ? 'zero' : 'grid'}" x1="${l}" x2="${w - r}" y1="${y(value)}" y2="${y(value)}"/>
-      <text class="line-y-tick" x="${l - 8}" y="${y(value) + 4}" text-anchor="end">${esc(short(value, yLabel ? '' : unit))}</text>`;
+      <text class="line-y-tick" x="${l - 8}" y="${y(value) + 4}" text-anchor="end">${esc(label)}</text>`;
   }).join('');
   const explicitAxis = axes.filter((point) => Number.isFinite(point.x));
   const axis = (explicitAxis.length ? explicitAxis : [...new Map(points.map((point) => [point.x, point])).values()]).sort((a, b) => a.x - b.x);
@@ -260,7 +277,7 @@ export function lineChart(series, { unit = '', title = '', axes = [], connect = 
   }
   if (end !== axis[0]) marks.push(end);
   const ticks = (inspect ? axis : marks).map((p) => {
-    const name = String(p.label ?? n(p.x));
+    const name = String(p.label ?? pointFormat.format(unsignedZero(p.x)));
     const text = name.length > 13 ? name.slice(0, 12) + '…' : name;
     return `<text x="${x(p.x)}" y="${b + 21}" text-anchor="${p === axis[0] ? 'start' : p === end ? 'end' : 'middle'}"
       ${inspect ? `data-axis-x="${x(p.x)}"${marks.includes(p) ? '' : ' visibility="hidden"'}` : ''}><title>${esc(name)}</title>${esc(text)}</text>`;
@@ -278,7 +295,7 @@ export function lineChart(series, { unit = '', title = '', axes = [], connect = 
       ${area}
       ${connect ? runs.filter((run) => run.length > 1).map((run) => `<polyline fill="none" stroke-width="${entry.dash ? 2 : 2.6}" stroke-linejoin="round" stroke-dasharray="${entry.dash ?? 'none'}" points="${run.join(' ')}"/>`).join('') : ''}
       ${entry.points.filter(valid).map((p) => `<circle cx="${x(p.x)}" cy="${y(p.value)}" r="${p.selected ? 5 : pointRadius}" fill="${p.selected || !connect ? entry.color : 'var(--surface)'}" stroke-width="${connect ? 1.5 : 0}"
-        data-point="${p.x}" data-label="${esc(p.date ? day(p.date) : p.label ?? n(p.x))}"${p.date ? ` data-date="${esc(p.date)}"` : ''} data-value="${esc(exact(p.value, unit) + (p.support ? ' · ' + n(p.support) + ' строк' : ''))}"/>`).join('')}</g>`;
+        data-point="${p.x}" data-label="${esc(p.date ? day(p.date) : p.label ?? axisFormat.format(unsignedZero(p.x)))}"${p.date ? ` data-date="${esc(p.date)}"` : ''} data-value="${esc(exact(p.value, unit) + (p.support ? ' · ' + n(p.support) + ' строк' : ''))}"/>`).join('')}</g>`;
   }).join('');
   const svg = `<svg class="chart line-chart" role="img" aria-label="${esc(title)}" data-crosshair${motionKey ? ` data-chart-scope="${esc(motionKey)}"` : ''} viewBox="0 0 ${w} ${h}">
     ${grid}<g class="line-x-axis">${ticks}</g>${inspect ? `<defs><clipPath id="${clipId}"><rect x="${l - 6}" y="${t - 6}" width="${w - l - r + 12}" height="${b - t + 12}"/></clipPath></defs>
@@ -302,6 +319,6 @@ export function lineChart(series, { unit = '', title = '', axes = [], connect = 
       <button type="button" class="button small" data-chart-command="apply-period">К параметрам расчёта</button>
       <p class="note" data-chart-range-note role="status" hidden></p></div>` : '';
   return `<figure class="line-figure"${inspect ? ' data-chart-figure' : ''}><div class="line-heading">
-    ${yLabel ? `<p class="line-caption">${esc(yLabel)}</p>` : '<span></span>'}${tools}</div>${range}
+    ${caption ? `<p class="line-caption">${esc(caption)}</p>` : '<span></span>'}${tools}</div>${range}
     <div class="chart-scroll" role="region" tabindex="0" aria-label="${esc(title)}. Стрелки влево и вправо показывают значения${inspect ? ', Enter выбирает точку' : ''}">${svg}<span class="sr-only" data-chart-announcement aria-live="polite"></span></div>${xLabel ? `<p class="axis-caption">${esc(xLabel)}</p>` : ''}</figure>`;
 }

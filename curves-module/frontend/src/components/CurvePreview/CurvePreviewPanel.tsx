@@ -7,6 +7,10 @@ import { downloadCurveXlsx } from '../../utils/curveXlsx'
 import { Button } from '../ui/Button'
 
 const tenor = new Intl.NumberFormat('ru-RU', { style: 'unit', unit: 'year', unitDisplay: 'long', maximumFractionDigits: 4 })
+const years = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 4 })
+const rateTicks = new Intl.NumberFormat('ru-RU', { maximumSignificantDigits: 10 })
+const reportDay = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+const legendOrder = ['base', 'parallel-up', 'parallel-down', 'short-up', 'short-down', 'steepener', 'flattener']
 const exportIcon = new URL('../../assets/images/export.svg', import.meta.url).href
 const chevronIcon = new URL('../../assets/images/curves-chevron.svg', import.meta.url).href
 
@@ -123,7 +127,7 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
   const [plotSize, setPlotSize] = useState({ width: 1319, height: 263 })
   const panelId = useId()
   useEffect(() => {
-    const plot = plotRef.current
+    const plot = plotRef.current?.querySelector('svg')
     if (!plot) return
     const observer = new ResizeObserver(([entry]) => {
       const width = Math.max(compact ? 250 : 1000, Math.round(entry.contentRect.width))
@@ -132,7 +136,7 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
     })
     observer.observe(plot)
     return () => observer.disconnect()
-  }, [view, preview, error, selectedCurves.length, compact])
+  }, [view, preview, error, message, showSource, selectedCurves.length, compact])
   const tooltipId = `${panelId}-tooltip`
   const result = calculation?.reportDate === preview?.reportDate ? calculation : null
   const activeScenario = selectedCurves.findLast(code => code !== 'base' && result?.stressCurves.some(curve => curve.code === code)) ?? 'base'
@@ -147,8 +151,9 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
   }, [view, pinnedLabel])
 
   useEffect(() => {
-    onContext?.(result && !showSource && !error && !message ? scenarioCode : null)
-  }, [onContext, result, scenarioCode, error, message, showSource])
+    onContext?.(result && !showSource && !error && !message && (view === 'table' || selectedCurves.length)
+      ? scenarioCode : null)
+  }, [onContext, result, scenarioCode, error, message, showSource, view, selectedCurves.length])
 
   function toggleScenario(code: string) {
     setSelectedCurves(current => current.includes(code)
@@ -192,7 +197,6 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
     }))),
   ]
   const visibleCurves = showSource ? curves : curves.filter(curve => selectedCurves.includes(curve.code))
-  const legendOrder = ['base', 'parallel-up', 'parallel-down', 'short-up', 'short-down', 'steepener', 'flattener']
   const legendCurves = [...curves].sort((a, b) => legendOrder.indexOf(a.code) - legendOrder.indexOf(b.code))
   const emphasizedCurve = visibleCurves.find(curve => curve.code === highlightedCurve)
   const pinned = pinnedLabel ? basePoints.findIndex(point => point.label === pinnedLabel) : -1
@@ -209,9 +213,9 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
     setFocusedPoint(null)
   }
   const selectedPoint = activePoint !== null ? basePoints[activePoint] : null
-  const dateLabel = new Date(`${preview.reportDate}T00:00:00`).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', }).replace(' г.', '')
+  const dateLabel = reportDay.format(new Date(preview.reportDate)).replace(/\s*г\.$/, '')
   const heading = showSource ? 'Исходные ставки' : result ? 'Базовая и стрессовые кривые' : 'Базовая кривая'
-  const W = plotSize.width, H = plotSize.height, left = 31, right = 25, top = 9, bottom = 42
+  const W = plotSize.width, H = plotSize.height, right = 25, top = 9, bottom = 42
   const rates = curves.flatMap(curve => curve.points.map(point => point.rate))
   const lowest = Math.min(...rates), highest = Math.max(...rates)
   const magnitude = Math.max(1, Math.abs(lowest), Math.abs(highest))
@@ -226,16 +230,18 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
   // the chart span. Tick count is bounded independently of the rate range.
   const scale = Math.max(1, Math.abs(min), Math.abs(max))
   const normalizedSpan = max / scale - min / scale
-  const spacing = (W - left - right) / Math.max(1, windowSize - 1)
-  const x = (i: number) => left + (i - first) * spacing
   const y = (rate: number) => normalizedSpan === 0
     ? (H - bottom + top) / 2
     : top + (max / scale - rate / scale) * (H - top - bottom) / normalizedSpan
   const tickCount = Math.max(2, Math.min(9, Math.round((max / magnitude - min / magnitude) / (step / magnitude)) + 1))
-  const ticks = Array.from({ length: tickCount }, (_, i) => min * (1 - i / (tickCount - 1)) + max * (i / (tickCount - 1)))
-  const formatTick = (tick: number) => Math.abs(tick) >= 1e6
-    ? tick.toExponential(1)
-    : new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 }).format(tick)
+  const ticks = min === max ? [min] : Array.from({ length: tickCount }, (_, i) => {
+    const tick = min * (1 - i / (tickCount - 1)) + max * (i / (tickCount - 1))
+    return Math.abs(tick) < step * 1e-8 ? 0 : tick
+  })
+  const tickLabels = ticks.map(tick => Math.abs(tick) >= 1e6 ? tick.toExponential(2).replace('.', ',') : rateTicks.format(tick))
+  const left = Math.max(31, 12 + Math.max(...tickLabels.map(label => label.length)) * 8)
+  const spacing = (W - left - right) / Math.max(1, windowSize - 1)
+  const x = (i: number) => left + (i - first) * spacing
   const tickStride = compact ? Math.max(1, Math.ceil(windowSize * 37 / (W - left - right))) : 1
 
   function togglePin(i: number) {
@@ -270,7 +276,7 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
           ))}
         </div>
         <div className="result-export">
-          {onExplain && result && !showSource && <Button variant="outline" onClick={() => onExplain(scenarioCode)}>Спросить AI</Button>}
+          {onExplain && result && !showSource && <Button variant="outline" disabled={view === 'graph' && !visibleCurves.length} onClick={() => onExplain(scenarioCode)}>Спросить AI</Button>}
           <Button variant="outline" disabled={!exportAvailable} onClick={() => { if (canExportCurveCalculation(result)) downloadCurveXlsx(result) }} title="Книга Excel: ставки, дисконт-факторы и параметры расчёта">
             <img src={exportIcon} alt="" width="18" height="20" />Скачать Excel
           </Button>
@@ -298,7 +304,7 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
             {visibleCurves.length === 0 ? <div className="curve-chart__empty" role="status">Выберите кривую для отображения</div> : <div className="curve-chart__plot" ref={plotRef}>
             <svg viewBox={`0 0 ${W} ${H}`} role="group" aria-label={`${heading} на ${dateLabel}. Выберите срок клавишей Tab, затем используйте стрелки.`}>
               <title>{result ? 'Базовая кривая и шесть сценариев IRRBB' : 'Доходность по расчётным срокам'}</title>
-              {ticks.map((tick, i) => <g key={i}><path d={`M${left} ${y(tick)}H${W - right}`} stroke="var(--chart-grid)" /><text x={left - 12} y={y(tick) + 4} textAnchor="end">{formatTick(tick)}</text></g>)}
+              {ticks.map((tick, i) => <g key={i}><path d={`M${left} ${y(tick)}H${W - right}`} stroke="var(--chart-grid)" /><text x={left - 12} y={y(tick) + 4} textAnchor="end">{tickLabels[i]}</text></g>)}
               {basePoints.map((point, i) => inWindow(i) && (i === last || ((i - first) % tickStride === 0 && i <= last - tickStride)) &&
                 <text key={point.label} x={x(i)} y={H - 15} textAnchor="middle">{point.label}</text>)}
               {visibleCurves.map(curve => (
@@ -336,16 +342,17 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
               {inWindow(pinned) && <small>Закреплено · Esc для сброса</small>}
             </div>}
             </div>}
-            <p className="curve-chart__x">Срок бакета</p>
+            <p className="curve-chart__x">Срок · интервалы на оси условные</p>
           </div>
         ) : (
           <div ref={tableRef} className={`table-responsive curve-table ${showSource ? 'curve-table--source' : ''}`} tabIndex={0} role="region" aria-label={compact ? 'Таблица ставок с прокруткой' : 'Таблица ставок с горизонтальной прокруткой'}>
             <table className="table mb-0">
-              <thead><tr><th scope="col">Бакет</th><th scope="col">Тенор (лет)</th>{curves.map(curve => <th key={curve.code} scope="col">{curve.name}{!result ? ', % годовых' : ''}</th>)}</tr></thead>
+              {result && <caption>Доходность, % годовых</caption>}
+              <thead><tr><th scope="col">Бакет</th><th scope="col">Тенор (лет)</th>{curves.map(curve => <th key={curve.code} scope="col">{curve.name}{result ? ', %' : ', % годовых'}</th>)}</tr></thead>
               <tbody tabIndex={compact ? undefined : 0} aria-label={compact ? undefined : 'Строки ставок с вертикальной прокруткой'}>{basePoints.map((point, i) => (
                 <tr key={point.label} data-curve-pinned={i === pinned ? true : undefined}>
                   <th scope="row">{point.label}</th>
-                  <td>{new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 4 }).format(point.tenorYears)}</td>
+                  <td>{years.format(point.tenorYears)}</td>
                   {curves.map(curve => <td key={curve.code}>{formatRate(curve.points[i].rate)}</td>)}
                 </tr>
               ))}</tbody>

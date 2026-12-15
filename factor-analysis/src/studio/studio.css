@@ -361,7 +361,7 @@ p.note + p.note { margin-top: 6px; }
 .chart-scroll .line-chart { min-width: 490px; }
 .line-figure { margin: 10px 0; }
 .axis-caption { color: var(--muted-strong); font-size: 12px; font-weight: 555; }
-.axis-caption { text-align: right; margin-top: 2px; }
+.axis-caption { text-align: right; margin-top: 2px; overflow-wrap: anywhere; }
 .legend { display: flex; flex-wrap: wrap; gap: 5px 13px; list-style: none; margin: 7px 0; padding: 0; color: var(--muted-strong); font-size: 12px; }
 .legend li { display: inline-flex; align-items: center; gap: 5px; }
 .swatch { display: inline-block; width: 9px; height: 7px; border-radius: 2px; background: var(--accent); }
@@ -418,6 +418,13 @@ p.note + p.note { margin-top: 6px; }
 .datagrid tbody tr:is(.is-selected, .is-linked, [data-inspected-deal]) > * { background: var(--accent-soft); }
 .datagrid td:not(.num), .datagrid th:not(.num) { min-width: 58px; }
 .datagrid tbody :is(a, button):focus-visible { outline-offset: 0; }
+:is(#deal-table, #deal-attribution-results, #quality) .datagrid tr > th:first-child {
+  position: sticky; inset-inline-start: 0; z-index: 1; box-shadow: 1px 0 var(--rule);
+}
+:is(#deal-table, #deal-attribution-results, #quality) .datagrid thead tr > th:first-child { z-index: 3; }
+:is(#deal-table, #deal-attribution-results) .datagrid tbody th:first-child {
+  max-width: 130px; overflow-wrap: anywhere;
+}
 .table-links a { display: inline-block; margin-right: 8px; white-space: nowrap; }
 .table-hint { display: none; }
 .sources .datagrid th[scope="row"] { white-space: nowrap; }
@@ -669,7 +676,6 @@ dialog::backdrop { background: var(--glass-veil); }
   .scenario-toolbar [data-action="compare-scenario"] { margin-inline-start: 0; }
   .scope-meta { font-size: 12px; }
   .quality-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #quality .datagrid :is(th[scope="row"], th:first-child) { position: sticky; inset-inline-start: 0; background: var(--surface-subtle); z-index: 1; }
   .triple-result > summary { grid-template-columns: minmax(0, 1fr) auto; padding-block: 5px; }
   .triple-result > summary .status { grid-column: 1; justify-self: start; }
   .triple-result .datagrid { table-layout: fixed; min-width: 700px; }

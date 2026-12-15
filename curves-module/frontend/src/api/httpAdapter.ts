@@ -25,6 +25,8 @@ export class ApiRequestError extends Error {
 }
 function httpMessage(status: number, code?: unknown): string {
   if (typeof code === 'string' && ['INVALID_MARKET_DATA', 'SOURCE_UNAVAILABLE', 'PREPARATION_FAILED'].includes(code)) return preparationError(code)
+  if (code === 'AUTOMATION_UNAVAILABLE') return 'На сервере не настроена подготовка ставок по дате. Проверьте конфигурацию сервиса кривых.'
+  if (code === 'CURVES_UNAVAILABLE') return 'Нет связи с сервисом кривых. Проверьте его доступность и повторите загрузку.'
   if (code === 'INPUT_DATA_NOT_READY') return 'Исходные ставки за эту дату ещё не готовы. Проверьте наличие данных.'
   if (code === 'RESULT_NOT_READY') return 'Расчёт ещё не завершён. Повторите получение результата.'
   if (code === 'RUN_STATE_CONFLICT') return 'Этот запуск нельзя пересчитать. Проверьте его состояние.'

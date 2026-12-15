@@ -11,7 +11,7 @@ from pathlib import Path
 from shutil import copytree
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from examples.serve_demo import BUNDLE, restore_market
@@ -31,6 +31,16 @@ SETTINGS = {'valuationDate': '2026-10-30', 'periods': 4, 'count': 24, 'monthly':
 
 
 class RequestTest(unittest.TestCase):
+    def test_disconnect_while_sending_a_response(self):
+        for stage in ('end_headers', 'wfile.write'):
+            with self.subTest(stage=stage):
+                handler = MagicMock()
+                handler.close_connection = False
+                target = handler.end_headers if stage == 'end_headers' else handler.wfile.write
+                target.side_effect = ConnectionAbortedError()
+                server.Handler.send_data(handler, 200, b'{}', 'application/json')
+                self.assertTrue(handler.close_connection)
+
     def test_payload_rejects_nonstandard_json_constants(self):
         handler = object.__new__(server.Handler)
         for raw in (b'{"count":NaN}', b'{"count":Infinity}', b'{"count":-Infinity}'):

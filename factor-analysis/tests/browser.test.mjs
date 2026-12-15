@@ -1126,6 +1126,10 @@ test('share report, higher order results, and weighted revision', { timeout: 95_
     await page.locator('.report-scope').getByText('Доля, %', { exact: true }).waitFor();
     assert.match(await page.locator('.report-hero').innerText(), /п\. п\./);
     await page.getByRole('button', { name: 'Подробный анализ', exact: true }).click();
+    await page.locator('[data-action="tab"][data-key="contributions"]').click();
+    const contributions = await page.locator('#tab-body').innerText();
+    assert.match(contributions, /п\. п\./);
+    assert.doesNotMatch(contributions, /Изменение за период/);
     await page.getByRole('button', { name: 'Взаимодействия', exact: true }).click();
     await page.getByRole('button', { name: 'Рассчитать детализацию' }).click();
     const higherOrder = page.locator('#higher-order');
@@ -1515,6 +1519,11 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     await page.getByRole('link', { name: 'Кривые', exact: true }).click();
     await page.getByRole('alert').filter({ hasText: /MOEX временно недоступен|Сервер временно недоступен/ }).waitFor();
     assert.equal((await workspace()).id, updated.id);
+    await page.route('**/api/v1/**', route => route.fulfill({ status: 503,
+      json: { error: { code: 'AUTOMATION_UNAVAILABLE', message: 'internal configuration detail' } } }));
+    await page.goto(origin + '/#curves?reportDate=2026-07-30');
+    await curveFailure.getByRole('alert').filter({ hasText: 'не настроена подготовка ставок по дате' }).waitFor({ timeout: 15_000 });
+    assert.doesNotMatch(await curveFailure.innerText(), /internal configuration detail/);
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();
@@ -1566,6 +1575,10 @@ test('offline demo opens a traceable report, restores the assistant and zooms on
     await page.locator('#waterfall').waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
     await action('open-global-assistant').click();
+    await page.locator('#assistant-offline summary').click();
+    await page.locator('#assistant-offline').getByText(/Автоматический режим/).waitFor();
+    assert.equal(await page.locator('[name=allowExternal]').isDisabled(), true);
+    await page.locator('#assistant-offline summary').click();
     await page.getByRole('button', { name: 'Почему изменился NPV?' }).click();
     const answer = page.locator('#answer');
     await answer.locator('.assistant-source-list').waitFor();
@@ -1579,9 +1592,13 @@ test('offline demo opens a traceable report, restores the assistant and zooms on
     assert.equal(await draft.inputValue(), 'Поясни этот вклад');
     await action('minimize-assistant').click();
     await page.locator('[data-route="scenarios"]').click();
+    await page.locator('#scenario-select').selectOption('short_rate_up');
     await page.locator('.rate-panel > a').click();
     const points = page.locator('.curve-chart__hit');
     await points.first().waitFor();
+    assert.match(page.url(), /scenario=short_rate_up/);
+    assert.equal(await page.locator('.scenario-option[aria-pressed=true]').count(), 2);
+    assert.match(await points.first().getAttribute('aria-label'), /Рост краткосрочных ставок/);
     const total = await points.count();
     await page.getByRole('button', { name: 'Увеличить масштаб кривых' }).press('Enter');
     assert.ok(await points.count() < total);
@@ -1612,6 +1629,160 @@ test('offline demo opens a traceable report, restores the assistant and zooms on
     assert.ok(Math.abs(rendered - r2) < 0.000006);
     await page.locator('.validation-history summary').click();
     await page.getByRole('img', { name: 'Динамика ошибки на контрольных датах' }).waitFor();
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser?.close();
+    if (server.exitCode === null && server.signalCode === null) {
+      server.kill();
+      await once(server, 'close');
+    }
+    await rm(data, { recursive: true, force: true });
+  }
+});
+
+test('recovers the current revision, clears stale holdings, and scopes external consent', { timeout: 65_000 }, async () => {
+  const data = await mkdtemp(join(tmpdir(), 'spectrum-recovery-'));
+  const server = spawn(python, ['-m', 'examples.serve_demo', '--port', '0', '--data-dir', data], {
+    env: { ...process.env, DEEPSEEK_API_KEY: '', SPECTRUM_AI_BANK_FIELDS: '' }, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let browser;
+  try {
+    const origin = await waitForServer(server);
+    browser = await browserType.launch({ headless: true, executablePath: process.env.SPECTRUM_CHROME || undefined });
+    const page = await browser.newPage({ reducedMotion: 'reduce', viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(7500);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const badGateway = route => route.fulfill({ status: 502, contentType: 'text/html', body: '<html>gateway</html>' });
+    await page.route('**/api/workspace', badGateway, { times: 1 });
+    await page.goto(origin);
+    await page.getByRole('alert').getByText(/HTTP 502/).waitFor();
+    assert.equal(await page.locator('[data-action=demo]').count(), 0);
+    await record(page, '14-workspace-retry', undefined, false);
+    await page.getByRole('button', { name: 'Повторить загрузку' }).click();
+    await page.locator('#waterfall').waitFor();
+    await page.locator('[data-action=edit-parameters]').click();
+    const comparison = page.locator('#compare-form');
+    await comparison.locator('#from').selectOption(await comparison.locator('#to').inputValue());
+    await comparison.locator('button[type=submit]').click();
+    assert.match(await comparison.locator('#to').evaluate(field => field.validationMessage), /позже/);
+    await comparison.locator('#from').selectOption({ index: 0 });
+    assert.equal(await comparison.evaluate(form => form.checkValidity()), true);
+    await page.keyboard.press('Escape');
+
+    // A failed job must unlock the page currently displayed, even if its form was mounted later.
+    let release;
+    const waiting = new Promise(resolve => { release = resolve; });
+    await page.route('**/api/analyze', async route => { await waiting; await badGateway(route); }, { times: 1 });
+    await page.locator('[data-action=change-mode][data-key=ml]').click();
+    await page.locator('[data-route=portfolio]').click();
+    const builder = page.locator('#generate-form');
+    const submit = builder.locator('button[type=submit]');
+    assert.ok(await submit.isDisabled());
+    release();
+    await builder.locator('button[type=submit]:enabled').waitFor();
+    await builder.locator('[name=count]').fill('1500');
+    await submit.click();
+    assert.match(await builder.locator('[name=count]').evaluate(field => field.validationMessage), /1 500/);
+    await builder.locator('[name=count]').fill('120');
+    const extras = builder.locator('.builder-advanced');
+    await extras.locator('summary').click();
+    await extras.locator('[name=fixed]').fill('0');
+    await extras.locator('summary').click();
+    await submit.click();
+    await extras.locator('[name=fixed]').waitFor();
+    assert.match(await extras.locator('[name=fixed]').evaluate(field => field.validationMessage), /100%/);
+    assert.equal(await page.locator('#portfolio-curve-source').inputValue(), 'saved');
+    await page.locator('[data-action=portfolio-tab][data-key=holdings]').click();
+    await page.locator('#holding-overview dl').first().waitFor();
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.waitForFunction(() => {
+      const strip = document.querySelector('.holdings-periods');
+      const bounds = strip.getBoundingClientRect();
+      const selected = strip.querySelector('[aria-pressed=true]').getBoundingClientRect();
+      return selected.left >= bounds.left - 1 && selected.right <= bounds.right + 1;
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const day = page.locator('[data-action=holding-date]').first();
+    const date = await day.getAttribute('data-key');
+    await page.route('**/api/deals/**', badGateway, { times: 1 });
+    await day.click();
+    await page.locator('#deal-table [role=alert]').waitFor();
+    assert.equal(await page.locator('#holding-overview').innerText(), '');
+    assert.equal(await page.locator('#deal-table tbody').count(), 0);
+    for (const href of await page.locator('#portfolio-holdings a[download], #portfolio-holdings a[href^="/api/export/"]').evaluateAll(links => links.map(link => link.href))) {
+      assert.ok(href.includes('/' + date + '/'), href);
+    }
+    await page.locator('[data-action=retry-deals]').click();
+    await page.locator('#holding-overview dl').first().waitFor();
+    await page.locator('#deal-table tbody').waitFor();
+    await page.locator('[data-route=data]').click();
+    await page.locator('#history').setInputFiles({ name: 'empty.zip', mimeType: 'application/zip', buffer: Buffer.alloc(0) });
+    await page.locator('#history-form [role=alert]').getByText(/пуст/).waitFor();
+    await page.locator('#history').setInputFiles({ name: 'invalid.zip', mimeType: 'application/zip', buffer: Buffer.from('not a zip') });
+    await page.locator('#history-form button').click();
+    await page.locator('#history-form [role=alert]').waitFor();
+    assert.equal(await page.locator('#history').getAttribute('aria-invalid'), 'true');
+
+    // The test server always runs offline. Simulate capability changes only in the browser.
+    let configured = true;
+    await page.route('**/api/services', route => configured
+      ? route.fulfill({ json: { ai: { provider: 'deepseek', status: 'configured' }, llm: true } }) : route.continue());
+    await page.goto(origin + '/#analysis');
+    await page.reload();
+    await page.locator('#waterfall').waitFor();
+    await page.locator('[data-action=open-global-assistant]').click();
+    const consent = page.locator('[name=allowExternal]');
+    const modes = page.locator('#assistant-modes');
+    await modes.waitFor();
+    assert.equal(await modes.locator('button:disabled').count(), 3);
+    await page.setViewportSize({ width: 320, height: 750 });
+    await record(page, '14-simulated-modes-mobile', undefined, false);
+    assert.equal(await modes.evaluate(group => group.scrollWidth <= group.clientWidth + 1), true);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await consent.check();
+    for (const key of ['fast', 'auto', 'deep']) {
+      await modes.locator('[data-key=' + key + ']').click();
+      assert.equal(await modes.locator('[aria-pressed=true]').getAttribute('data-key'), key);
+    }
+    await record(page, '14-simulated-modes', undefined, false);
+    const ask = async () => {
+      const request = page.waitForRequest('**/api/explain');
+      await page.locator('[data-action=question]').first().click();
+      await page.locator('.assistant-pending').waitFor({ state: 'hidden' });
+      return (await request).postDataJSON();
+    };
+    const sent = await ask();
+    assert.equal(sent.allowExternal, true);
+    assert.equal(sent.aiMode, 'deep');
+    await page.locator('[data-action=new-dialogue]').click();
+    assert.equal(await consent.isChecked(), false);
+    await consent.check();
+    configured = false;
+    await page.evaluate(() => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    });
+    await modes.waitFor({ state: 'hidden' });
+    assert.equal(await consent.isChecked(), false);
+    assert.equal((await ask()).allowExternal, false);
+
+    // The local server retains its real default upload policy despite the configured UI fixture.
+    configured = true;
+    await page.goto(origin + '/#data');
+    await page.reload();
+    await page.getByRole('button', { name: 'Таблица CSV', exact: true }).click();
+    const example = await page.request.get(origin + '/api/example.csv');
+    await page.locator('#csvfile').setInputFiles({ name: 'sample.csv', mimeType: 'text/csv', buffer: await example.body() });
+    const imported = page.waitForResponse('**/api/import');
+    await page.locator('#import-form button').click();
+    assert.equal((await (await imported).json()).assistantAccess, 'forbidden');
+    await page.locator('#mapping-form [name=idColumn]').waitFor();
+    await page.locator('[data-action=open-global-assistant]').click();
+    await page.locator('#assistant-offline summary').getByText('Только локально').waitFor();
+    assert.equal(await consent.isEnabled(), false);
+    assert.equal(await modes.isVisible(), false);
+    assert.equal((await ask()).allowExternal, false);
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();

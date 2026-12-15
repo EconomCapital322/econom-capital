@@ -5,6 +5,7 @@ const plotCache = new WeakMap();
 const curveSettlers = new WeakMap();
 const chartViews = new WeakMap();
 const scopedViews = new Map();
+const axisWidths = new WeakMap();
 
 function barsIn(scope, matchShapes) {
   return [...scope.querySelectorAll('[data-morph-key]')].map((element) => {
@@ -243,10 +244,51 @@ function showPeriod(svg, open) {
   paintPeriod(svg, viewport(svg));
 }
 
+// Measure once per layout, then reuse widths while the user pans or zooms.
+function fitAxes(svg) {
+  const area = viewport(svg);
+  if (!area || !svg.clientWidth) return;
+  const labels = [...svg.querySelectorAll('[data-axis-x]')];
+  axisWidths.set(svg, labels.map(node => ({ node, x: Number(node.dataset.axisX), width: node.getComputedTextLength() })));
+  const ticks = [...svg.querySelectorAll('.line-y-tick')];
+  for (const tick of ticks) tick.removeAttribute('textLength');
+  const widths = ticks.map(node => node.getComputedTextLength());
+  const widest = Math.max(0, ...widths);
+  const available = area.left - 10;
+  if (widest > available) ticks.forEach((tick, i) => {
+    tick.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+    tick.setAttribute('textLength', available * widths[i] / widest);
+  });
+  positionLabels(svg, area);
+}
+
+function positionLabels(svg, area) {
+  const { left, right } = area;
+  const labels = axisWidths.get(svg);
+  if (!labels) return;
+  const last = labels.findLast(item => toView(item.x, area) <= right + .01);
+  const end = last ? toView(last.x, area) - last.width : Infinity;
+  let previous = -Infinity;
+  for (const item of labels) {
+    const { node, width } = item;
+    const x = toView(item.x, area);
+    const anchor = item === last ? 'end' : x - width / 2 < left ? 'start' : 'middle';
+    const start = x - (anchor === 'end' ? width : anchor === 'middle' ? width / 2 : 0);
+    const show = x >= left - .01 && x <= right + .01
+      && (item === last || start >= previous + 16 && start + width + 16 <= end);
+    const visibility = show ? 'visible' : 'hidden';
+    if (node.getAttribute('visibility') !== visibility) node.setAttribute('visibility', visibility);
+    if (!show) continue;
+    node.setAttribute('x', x);
+    node.setAttribute('text-anchor', anchor);
+    previous = start + width;
+  }
+}
+
 function updateViewport(svg) {
   const area = viewport(svg);
   if (!area) return;
-  const { view, figure, plot, left, right } = area;
+  const { view, figure, plot, left } = area;
   const { zoom, offset } = view;
   plot.setAttribute('transform', 'translate(' + (left - (left + offset) * zoom) + ',0) scale(' + zoom + ',1)');
   plot.style.setProperty('--chart-inverse-scale', 1 / zoom);
@@ -256,17 +298,7 @@ function updateViewport(svg) {
     if (control.dataset.chartCommand === 'in') control.disabled = zoom >= 8;
     if (control.dataset.chartCommand === 'reset') control.disabled = zoom === 1 && view.pinned === null;
   }
-  const candidates = [...svg.querySelectorAll('[data-axis-x]')].map(node => ({ node, x: toView(Number(node.dataset.axisX), area) }));
-  const last = candidates.findLast(item => item.x <= right + .01 && item.x >= left - .01);
-  let previous = -Infinity;
-  for (const { node, x } of candidates) {
-    const show = x >= left - .01 && x <= right + .01 && (node === last?.node || x - previous >= 67 && last.x - x >= 67);
-    node.setAttribute('visibility', show ? 'visible' : 'hidden');
-    if (!show) continue;
-    node.setAttribute('x', x);
-    node.setAttribute('text-anchor', x - left < 16 ? 'start' : right - x < 16 ? 'end' : 'middle');
-    previous = x;
-  }
+  positionLabels(svg, area);
   paintPeriod(svg, area);
 }
 
@@ -473,7 +505,12 @@ export function installChartInteraction(scope) {
     selectPoint(svg, current);
   }
 
+  const plotResize = new ResizeObserver(entries => {
+    for (const { target } of entries) if (target.isConnected) fitAxes(target);
+  });
   function restore(container) {
+    plotResize.disconnect();
+    for (const svg of scope.querySelectorAll('[data-chart-figure] svg[data-crosshair]')) plotResize.observe(svg);
     for (const svg of container.querySelectorAll('[data-crosshair][data-chart-scope]')) {
       if (!scopedViews.has(svg.dataset.chartScope)) continue;
       const { view } = viewport(svg);

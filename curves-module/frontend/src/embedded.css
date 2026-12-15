@@ -283,6 +283,19 @@
   to { opacity: 1; transform: none; }
 }
 
+@container curve-ui (max-width: 700px) {
+  .curve-chart__plot { height: auto; }
+  .curve-chart__plot > svg { height: clamp(190px, 52cqi, 258px); }
+  .curve-chart__tooltip {
+    position: static;
+    transform: none;
+    max-width: none;
+    width: 100%;
+    margin: 0;
+    box-shadow: none;
+    line-height: 1.4;
+  }
+}
 @container curve-ui (max-width: 550px) {
   .calculation-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; }
   .calculation-toolbar .calculation-controls { display: contents; }
@@ -290,10 +303,8 @@
   .run-history { grid-column: 2; grid-row: 1; }
   .parameters-control, .calculation-toolbar .run-calculation { grid-column: 1 / -1; justify-self: start; }
   .parameters-control__value { justify-content: flex-start; }
-  .curve-chart__plot { height: clamp(178px, 52cqi, 218px); }
   .curve-chart { padding-inline: 8px; }
   .curve-chart text { font-size: 11px; }
-  .curve-chart__tooltip { top: 4px; inset-inline: 0 !important; margin: 0 auto; transform: none; }
   .results-panel__header { padding: 12px; }
   .results-panel__header > div:first-child { flex-basis: 100%; }
   .results-panel h2 { font-size: clamp(18px, 5.2cqi, var(--type-heading)); }
