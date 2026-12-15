@@ -122,7 +122,20 @@ test('workspace keeps report context and adapts panels to motion and display pre
     await page.locator('#waterfall').waitFor();
     assert.equal(await page.locator('html').getAttribute('data-motion'), 'reduced');
 
-    const launchCommands = page.getByRole('button', { name: 'Быстрые действия' });
+    const navigation = page.getByRole('navigation', { name: 'Разделы' });
+    for (const [width, height, names] of [
+      [390, 844, ['Анализ', 'Сценарии', 'Портфель', 'Данные', 'Кривые']],
+      [1440, 900, ['Факторный анализ', 'Стресс-сценарии', 'Портфель', 'Данные и источники', 'Кривые']],
+    ]) {
+      await page.setViewportSize({ width, height });
+      for (const name of names) {
+        const link = navigation.getByRole('link', { name, exact: true });
+        assert.equal(await link.count(), 1, name);
+        assert.equal((await link.innerText()).trim(), name);
+      }
+    }
+    assert.equal(await page.getByRole('link', { name: 'Т1 Спектр Econom Capital · К обзору', exact: true }).count(), 1);
+    const launchCommands = page.getByRole('button', { name: 'Поиск Ctrl K · Быстрые действия', exact: true });
     await launchCommands.click();
     const commands = page.getByRole('combobox', { name: 'Поиск действий' });
     await commands.fill('Непрозрачные панели');
@@ -209,13 +222,12 @@ test('workspace keeps report context and adapts panels to motion and display pre
     });
     assert.ok(position > 0);
     await page.waitForFunction(() => document.documentElement.hasAttribute('data-scroll-edge'));
-    const navigation = page.getByRole('navigation', { name: 'Разделы' });
-    const scenarioLink = navigation.getByRole('link', { name: 'Сценарии', exact: true });
+    const scenarioLink = navigation.getByRole('link', { name: 'Стресс-сценарии', exact: true });
     const bounds = await scenarioLink.boundingBox();
     assert.ok(bounds && bounds.y >= 0);
     // Click at the visible sticky position without a scroll-to-element action.
     await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
-    await navigation.getByRole('link', { name: 'Анализ', exact: true }).click();
+    await navigation.getByRole('link', { name: 'Факторный анализ', exact: true }).click();
     assert.match(page.url(), /#analysis\?view=details&tab=instruments$/);
     assert.ok(await methodology.evaluate(element => element.open));
     await page.waitForFunction(top => Math.abs(window.scrollY - top) <= 2, position, { timeout: 5000 });
@@ -757,7 +769,7 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     await assistant.getByRole('button', { name: 'Есть ли пропуски и выбросы?' }).click();
     await assistant.locator('#answer').getByText(/Пропуски:/).waitFor();
     await page.keyboard.press('Escape');
-    await page.getByRole('link', { name: 'Сценарии', exact: true }).click();
+    await page.getByRole('link', { name: 'Стресс-сценарии', exact: true }).click();
     const curve = page.getByRole('img', { name: 'Базовая и выбранная стрессовая кривые' });
     await curve.waitFor();
     assert.equal(await page.getByRole('group', { name: 'Выбор сценария' }).getByRole('button').count(), 6);
@@ -861,7 +873,7 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     await page.getByRole('dialog').waitFor();
     await page.keyboard.press('Escape');
     await page.getByRole('dialog').waitFor({ state: 'hidden' });
-    await page.getByRole('link', { name: 'Данные', exact: true }).click();
+    await page.getByRole('link', { name: 'Данные и источники', exact: true }).click();
     await recordThemes(page, '04-data');
     await page.locator('#data-sources > summary').click();
     await page.getByText('Идентификаторы расчётов и контрольные суммы', { exact: true }).click();
@@ -1061,7 +1073,7 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     assert.equal(await assistant.getByText('Показаны проверенные факты расчёта.', { exact: true }).count(), 0);
     assert.equal(await assistant.getByText('Устаревший ответ', { exact: true }).count(), 0);
     await page.keyboard.press('Escape');
-    await page.getByRole('link', { name: 'Данные', exact: true }).click();
+    await page.getByRole('link', { name: 'Данные и источники', exact: true }).click();
     await page.getByRole('button', { name: 'Снимки ZIP', exact: true }).click();
     await page.getByLabel('Архив снимков').setInputFiles({ name: 'history.zip', mimeType: 'application/zip', buffer: await readFile(history) });
     const importStarted = page.waitForResponse(response => response.url().endsWith('/api/import-history') && response.request().method() === 'POST');
@@ -1415,7 +1427,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       await page.keyboard.press('Escape');
     }
     await page.locator('#curve-screen').evaluate(host => { host.shadowRoot.querySelector('.curve-app').dataset.mountCheck = 'retained'; });
-    await page.getByRole('link', { name: 'Данные', exact: true }).click();
+    await page.getByRole('link', { name: 'Данные и источники', exact: true }).click();
     await page.goBack();
     await use.waitFor();
     assert.equal(await page.locator('.curve-app').getAttribute('data-mount-check'), 'retained');
@@ -1453,7 +1465,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     await deal.getByText('PV по стрессовым сценариям', { exact: true }).click();
     assert.equal(await deal.getByRole('table', { name: 'PV по стрессовым сценариям' }).getByRole('row').count(), 7);
     await page.keyboard.press('Escape');
-    await page.getByRole('link', { name: 'Сценарии', exact: true }).click();
+    await page.getByRole('link', { name: 'Стресс-сценарии', exact: true }).click();
     await page.getByRole('link', { name: 'Открыть использованные кривые' }).click();
     await page.getByRole('heading', { name: 'Кривые из оценки портфеля' }).waitFor();
     await graph.waitFor();
@@ -1502,8 +1514,18 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     await page.getByRole('button', { name: /Стандартные · Автоматический/ }).click();
     await use.waitFor();
     assert.ok(page.url().endsWith(upstream.original));
+    // A cited stress curve must remain selected when another run for the same day opens.
+    await page.goto(page.url() + '&scenario=short_rate_up');
+    const citedPoint = page.locator('.curve-chart__hit').first();
+    await page.locator('.curve-chart__hit[aria-label*="Рост краткосрочных ставок"]').first().waitFor();
     await recalc.click();
-    await page.waitForFunction(id => !location.hash.endsWith(id), upstream.original);
+    await page.waitForFunction(id => {
+      const current = new URLSearchParams(location.hash.split('?')[1]).get('runId');
+      return current && current !== id;
+    }, upstream.original);
+    assert.match(page.url(), /scenario=short_rate_up/);
+    await use.waitFor();
+    assert.match(await citedPoint.getAttribute('aria-label'), /Рост краткосрочных ставок/);
     await use.click();
     await page.getByText('Выбран новый запуск кривых', { exact: false }).waitFor();
     assert.equal((await workspace()).id, old.id);

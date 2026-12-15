@@ -47,6 +47,10 @@ async function start(context) {
 async function theme(page, colorScheme) {
   await page.emulateMedia({ colorScheme });
   await page.waitForFunction(value => document.documentElement.dataset.theme === value, colorScheme);
+  // WebKit can paint the new text over the preceding theme's background.
+  // Measure the settled palette, leaving the motion samples below independent.
+  await page.waitForFunction(() => !document.getAnimations().some(animation =>
+    animation.playState === 'running' && /color|fill|stroke/.test(animation.transitionProperty)));
 }
 
 async function axeCheck(page) {

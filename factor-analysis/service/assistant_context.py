@@ -7,6 +7,7 @@ from hashlib import sha256
 from math import fsum, isfinite
 
 from .integration import BUCKET_LABELS, CODES, DIRECTIONS, LABELS, RATE_TYPES, SCENARIOS
+from .reporting import format_number
 
 METRICS = {
     'npv': 'Приведённая стоимость договорных платежей по базовой кривой.',
@@ -41,7 +42,7 @@ SCENARIO_MEANINGS = {
 
 
 def amount(value, unit=''):
-    return f'{value:z,.2f}'.replace(',', '\xa0').replace('.', ',') + (' ' + unit if unit else '')
+    return format_number(value) + (' ' + unit if unit else '')
 
 
 def number(value):

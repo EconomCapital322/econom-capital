@@ -18,6 +18,7 @@ from .assistant_privacy import policy, provider_fact, screen_question, select_pe
 from .assistant_protocol import SYSTEM, claims, operation, parse_object, rendered_fact
 from .integration import LABELS
 from .llm import ProviderError, flag, provider, timeout
+from .reporting import format_number
 
 CACHE = OrderedDict()
 CACHE_LOCK = Lock()
@@ -48,7 +49,7 @@ def fact_library(report, labels, unit):
     def amount(value, key=None, suffix=unit):
         if key in decimals:
             value = Decimal(decimals[key])
-        return f"{value:z,.2f}".replace(",", "\xa0").replace(".", ",") + suffix
+        return format_number(value) + suffix
 
     def change(value, key=None):
         return amount(value, key, delta_unit)
@@ -179,7 +180,7 @@ def focus_scope(report, facts, key, unit):
         label = {'added': 'Новые сделки', 'removed': 'Выбывшие сделки', 'other': 'Остальные факторы'}[key]
         value = (fsum(item['value'] for item in report['factors'][4:]) if key == 'other'
                  else report['additions' if key == 'added' else 'exclusions'])
-        amount = f'{value:z,.2f}'.replace(',', '\xa0').replace('.', ',') + (' ' + report['changeUnit'] if report.get('changeUnit') else unit)
+        amount = format_number(value) + (' ' + report['changeUnit'] if report.get('changeUnit') else unit)
         facts[key] = {'title': label, 'source': '#waterfall', 'detail': key,
                       'text': f'Вклад компонента «{label}» за выбранный период составил {amount}.'}
         target = key
@@ -488,14 +489,17 @@ def question_facts(facts, old, report, question, focus_key, history, page, selec
             if report['mode'] == 'valuation' and direction < 0 and set(counter) == {'composition.added', 'composition.removed'}:
                 text = f'Новые и выбывшие сделки смягчили снижение. Вместе они дали положительный вклад {value}.'
             else:
-                text = f'Вклады {labels} действовали в обратную сторону. Их суммарный вклад составил {value}.'
+                text = f'Вклады действовали в разные стороны. Суммарный вклад компонентов {labels} составил {value}.'
             text += (f' Самый большой вклад в сторону {motion} дал компонент «{lead}».')
-            refs = [*listed, strongest_same]
+            # Only shorten the visible list. All terms must remain traceable.
+            refs = [*counter, strongest_same]
+            ordered = [*listed, strongest_same]
         else:
             text = 'В текущем разложении нет ненулевых вкладов противоположного знака.'
-            refs = [*counter[:2], *same[:2]]
+            refs = contributors
+            ordered = [*counter[:2], *same[:2]]
         facts['comparison.offset'] = evidence('Компенсация вкладов', text, '#waterfall', meta={'inputs': refs})
-        main, ordered = ['comparison.offset'], refs
+        main = ['comparison.offset']
     if any(word in lowered for word in ('сумма вкладов', 'невязк', 'остаток', 'отличается от наблюдаем')):
         if 'выч' not in lowered:
             main = first_keys(facts, 'validation.reconciliation', 'model.residual')[:1]

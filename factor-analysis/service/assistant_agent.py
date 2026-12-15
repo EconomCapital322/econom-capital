@@ -191,7 +191,16 @@ TOOLS = [
 SLOT = re.compile(r'\{\{([^{}\n]{1,180})\}\}')
 SPACE = r'[ \u00a0\u202f]'
 SCALE_WORDS = r'(?:тыс\.?|тысяч[а-я]*|млн\.?|миллион[а-я]*|млрд\.?|миллиард[а-я]*)(?![a-zа-яё])'
-UNITS = r'(?:₽|%|п\.\s*п\.|\$|€|¥|£|(?:руб(?:лей|ля|ль|\.)?|RUB|USD|EUR|CNY|GBP)(?![a-zа-яё]))'
+RATE_UNITS = (r'(?:[пб]\.\s*п\.|(?:базисн|процентн)[а-я]*\s+пункт[а-я]*\b|'
+              r'процент(?:ов|а)?\b|bps?\b)')
+UNITS = rf'(?:₽|%|{RATE_UNITS}|\$|€|¥|£|(?:руб(?:лей|ля|ль|\.)?|RUB|USD|EUR|CNY|GBP)(?![a-zа-яё]))'
+# The semantic reviewer can also be wrong. Reject explicit positive claims
+# of causation in model explanations before saving even a partial answer.
+CAUSAL_CLAIM = re.compile(
+    r'\b(?<!не )(?:вызвал[аио]?|привел[аио]? к|привёл к|стал[аио]? причиной|'
+    r'является причиной|доказал[аио]?,? что|доказывает причинность|причинность доказана|'
+    r'caused|proves? causation)\b', re.IGNORECASE,
+)
 QUANTITY = re.compile(
     rf'(?P<prefix>[$€¥£]{SPACE}*)?'
     r'(?P<value>[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{2}\.[0-9]{2}\.[0-9]{4}|'
@@ -382,6 +391,10 @@ def literal(match):
     unit = ''.join(((match['prefix'] or '') + (match['unit'] or '')).casefold().split())
     if unit.startswith('руб') or unit == 'rub':
         unit = '₽'
+    elif unit.startswith('процент'):
+        unit = 'п.п.' if 'пункт' in unit else '%'
+    elif unit.startswith('базисн') or unit in ('bp', 'bps'):
+        unit = 'б.п.'
     unit = {'usd': '$', 'eur': '€', 'cny': '¥', 'gbp': '£'}.get(unit, unit)
     if len(raw) == 10 and raw[4] == '-':
         return date.fromisoformat(raw), unit
@@ -513,6 +526,12 @@ def reviewed(provider, context, paragraphs, reader, budget, history, until):
                     bucket_context=uses_buckets):
                 reader.distribution_rejected.append(index + 1)
                 supported[index] = False
+    for index, row in enumerate(paragraphs):
+        if not row['fact_ids']:
+            # Only the server can phrase an absence of evidence without a citation.
+            row['text'] = 'В доступных источниках недостаточно данных для подтверждённого ответа.'
+        elif context.get('reportMethod') == 'ml' and CAUSAL_CLAIM.search(' '.join(row['text'].split())):
+            supported[index] = False
     partial = [row for row, valid, useful in zip(paragraphs, supported, relevant) if valid and useful and row['fact_ids']]
     if len(partial) >= len(reader.partial) and partial:
         reader.partial = partial

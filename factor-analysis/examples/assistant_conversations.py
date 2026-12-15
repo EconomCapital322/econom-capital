@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+from threading import Lock
 from time import monotonic
 
 from examples.assistant_audit import workspace as ml_workspace
@@ -108,6 +109,7 @@ def run(args):
     valuation = server.current()
     if not valuation or valuation.get('source') != 'integrated' or valuation.get('portfolioSource') != 'synthetic':
         raise ValueError('Укажите чистый автономный демонстрационный набор с синтетическими сделками.')
+    folder = server.run_folder(valuation['id'])
     cases, curve_request = conversation_cases(valuation)
     if args.case is not None and not 1 <= args.case <= len(cases):
         raise ValueError('Нет вопроса с таким номером.')
@@ -115,6 +117,8 @@ def run(args):
     for i, (name, *case) in enumerate(cases, 1):
         if args.case is None or i == args.case:
             threads.setdefault(name, []).append((i, *case))
+
+    output_lock = Lock()
 
     def replay(name, turns):
         history = None
@@ -136,8 +140,10 @@ def run(args):
                 history = answer['dialogId']
             except ValueError as error:
                 answer = {'mode': 'rejected', 'status': str(error), 'facts': []}
-            print(json.dumps({'index': i, 'case': name, 'question': question, 'answer': answer,
-                              'seconds': round(monotonic() - started, 2)}, ensure_ascii=False), flush=True)
+            row = json.dumps({'index': i, 'case': name, 'question': question, 'answer': answer,
+                              'seconds': round(monotonic() - started, 2)}, ensure_ascii=False)
+            with output_lock:
+                print(row, flush=True)
 
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         futures = [pool.submit(replay, name, turns) for name, turns in threads.items()]

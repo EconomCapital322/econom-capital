@@ -9,12 +9,11 @@ from hashlib import file_digest, sha256
 import json
 from pathlib import Path
 
-from .integration import CODES, SCENARIOS, curve_metadata, read_rows, validated_snapshot_curves
+from .integration import CODES, SCENARIOS, VALUATION_PRECISION, curve_metadata, read_rows, validated_snapshot_curves
 from normalizer.discounting import LABELS as BUCKETS, bucket_for
 
 ZERO = Decimal(0)
 TOLERANCE = Decimal('0.000001')
-VALUATION_PRECISION = 44
 METHOD = 'calendar-bucket-v1'
 FILES = (
     'calculator_input.csv', 'core/cashflows.csv', 'core/deal_summary.csv',

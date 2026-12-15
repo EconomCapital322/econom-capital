@@ -99,6 +99,24 @@ class AssistantAgentTest(unittest.TestCase):
         self.assertIn('не смог сформировать проверенное объяснение', result['empty'])
         self.assertNotIn('оценку потянуло вниз', json.dumps(result, ensure_ascii=False))
 
+    def test_uncited_prose_cannot_publish_an_unverified_conclusion(self):
+        invented = 'Просроченная задолженность резко выросла.'
+        with patch.object(DeepSeekProvider, 'turn', side_effect=[
+                section('a', 'factors'), draft(invented), verified()]):
+            result = explain(workspace(), 'Что с просрочкой?', allow_external=True)
+        self.assertNotIn(invented, json.dumps(result, ensure_ascii=False))
+        self.assertIn('недостаточно', result['presentation']['paragraphs'][0].casefold())
+
+    def test_model_causality_is_rejected_even_when_review_approves(self):
+        unsafe = draft('Модель доказала, что изменение ставки вызвало падение NPV.', 'metric.change')
+        qualified = draft('Показатель снизился. Модель не доказывает причинность.', 'metric.change')
+        with patch.object(DeepSeekProvider, 'turn', side_effect=[
+                section('a', 'factors'), unsafe, verified(), qualified, verified()]):
+            result = explain(model_workspace(), 'Как изменился показатель?', allow_external=True)
+        self.assertEqual(result['presentation']['paragraphs'],
+                         ['Показатель снизился. Модель не доказывает причинность.'])
+        self.assertTrue(result['presentation']['paragraphSources'][0])
+
     def test_history_has_real_turns_and_never_resends_reasoning_or_protected_turns(self):
         question = 'Давай поговорим о конечном NPV.\nКак выглядит итог?'
         final = draft('К концу периода вышли на {{metric.end}}.', 'metric.end')
@@ -249,6 +267,13 @@ class AssistantAgentTest(unittest.TestCase):
                 candidate(draft(text, 'metric.end'), reader)
         row = candidate(draft('Итог — 0,135 тыс. рублей.', 'metric.end'), reader)
         self.assertEqual(row[0]['text'], 'Итог — 0,135 тыс. рублей.')
+
+    def test_rate_units_cannot_relabel_currency_in_prose(self):
+        reader = Reader(analysis_sources(workspace()), lambda _: {})
+        reader.execute('read_section', {'section': 'factors'})
+        for text in ('135 б. п.', '135 базисных пунктов', '135 процентов', '135 п.п.', '135 bps'):
+            with self.subTest(text=text), self.assertRaises(DraftError):
+                candidate(draft(text, 'metric.end'), reader)
 
     def test_without_preserves_exact_operand_when_ml_factor_is_float(self):
         evidence_rows = {
