@@ -1353,6 +1353,96 @@ export function holdingsDateNote(date) {
   return `${n(date.deals)} действующих сделок на ${day(date.date)}. Откройте ID, чтобы посмотреть платежи.`;
 }
 
+const bankFiles = [
+    ['deal_summary', 'Итоги сделок'], ['cashflows', 'Денежные потоки'],
+    ['discounted_deal_summary', 'PV по сценариям'], ['discounted_cashflows', 'Дисконтированные потоки'],
+  ];
+
+const scenarioName = code => code === 'base' ? 'Базовый' : codes[code] || code;
+const bankMoney = value => Number(value).toLocaleString('ru-RU', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' ₽';
+
+export function bucketView(data) {
+  const pv = !data.flowsOnly;
+  const types = { PRINCIPAL: 'Основной долг', INTEREST: 'Проценты', SUBSIDY: 'Субсидия' };
+  return `<p class="note">${data.calendarMonths ? 'По месяцам · дата отчёта не сохранена' : 'По бакетам срока до платежа'} · раскройте для просмотра платежей</p>` +
+    data.buckets.map(([label, amount, value, rows]) => `<details class="bank-bucket">
+      <summary>${esc(label)} · ${rows.length} плат. · CF ${bankMoney(amount)}${pv ? ' · PV ' + bankMoney(value) : ''}</summary>
+      ${table([['Дата'],['Платёж'],['CF'],...(pv ? [['PV']] : [])], rows.map(([date,type,cf,v]) =>
+        `<tr><td>${day(date)}</td><td>${esc(types[type] || type)}</td><td>${bankMoney(cf)}</td>${pv ? `<td>${bankMoney(v)}</td>` : ''}</tr>`), 'Платежи ' + label)}
+    </details>`).join('') || '<p>Нет платежей</p>';
+}
+
+function bankDeals(data) {
+  return `<section class="bank-deals"><h3>Сделки · ${data.ids.length}</h3>
+    <label class="field">Поиск по ID<input type="search" data-deal-search placeholder="Введите ID сделки"></label>
+    <div class="bank-list">${data.deals.map(([key,principal,interest,count,pv]) => `<details class="bank-deal" data-key="${esc(key)}">
+      <summary><strong>№ ${esc(key)}</strong><span>Долг ${bankMoney(principal)}</span><span>Проценты ${bankMoney(interest)}</span>
+      ${pv == null ? '' : `<span>PV ${bankMoney(pv)}</span>`}<span>Платежей: ${esc(count)}</span></summary>
+      <div class="bank-detail" role="status"></div></details>`).join('')}</div>
+    <p hidden data-no-deals>Сделок с таким ID нет.</p></section>`;
+}
+
+export function bankPlot(data, width, height) {
+  const items = data.comparison;
+  const points = index => data.months.map(([month, cf, pv]) => ({
+    x: Date.parse(month + '-01'), label: month, value: Number(index === 1 ? cf : pv),
+  }));
+  const series = [{name: 'CF', color: 'var(--chart-total)', points: points(1)}];
+  if (!data.flowsOnly) series.push({name: 'PV', color: 'var(--chart-positive)', points: points(2)});
+  return data.months.length > 1 ? lineChart(series, { title: 'Потоки по месяцам', unit: ' ₽', xLabel: 'Месяц', yLabel: 'Сумма, ₽', plotHeight: height, domain: [0], plotWidth: Math.max(280, Math.round(width)) }) :
+      data.months.map(([month,cf,pv]) => `<p>${esc(month)} · CF ${bankMoney(cf)}${items.length ? ' · PV ' + bankMoney(pv) : ''}</p>`).join('');
+}
+
+export function bankView(data, query, id) {
+  const { deal, scenario } = query;
+  const files = bankFiles.slice(0, data.flowsOnly ? 2 : 4);
+  const items = data.comparison;
+  const select = (name, label, options) => `<label class="field">${label}<select data-bank="${name}">${options}</select></label>`;
+  const months = data.months.map(row => row[0]);
+  return `<div class="bank-filters" data-native-select>
+    ${select('deal', 'Сделка', option('', 'Весь портфель', deal) + data.ids.map(key => option(key, key, deal)).join(''))}
+    ${items.length ? select('scenario', 'Сценарий PV', items.map(([key]) => option(key, scenarioName(key), scenario)).join('')) : ''}
+
+    </div>
+    <section class="flow-panel" data-native-select><h3>Потоки по месяцам · ₽</h3>
+    <div class="flow-period">
+      <label class="field">С месяца<select data-start>${months.map(m => option(m,m,months[0])).join('')}</select></label>
+      <label class="field">По месяц<select data-end>${months.map(m => option(m,m,months.at(-1))).join('')}</select></label>
+      <button type="button" class="button" data-reset>Весь период</button>
+      <button type="button" class="button" data-enlarge aria-pressed="false">Развернуть</button>
+    </div>
+    <p class="note">CF · договорные платежи${items.length ? ' с учётом стороны сделки · PV · приведённая стоимость' : ''}</p>
+    <div class="bank-plot"></div><p class="note">Потяните нижний край графика, чтобы изменить высоту.</p></section>
+    ${items.length ? `<section><h3>Сценарии · изменение PV к базе</h3>
+      ${bars(items.map(([key,,delta]) => ({label: scenarioName(key), value: Number(delta)})), {unit:' ₽',label:'Изменение PV'})}
+    </section>` : ''}
+    ${items.length ? `<details class="bank-comparison"><summary>Сравнение сценариев в рублях</summary>
+      ${table([['Сценарий'],['PV'],['Изменение к базе']], items.map(([key,pv,delta]) =>
+        `<tr><td>${esc(scenarioName(key))}</td><td>${bankMoney(pv)}</td><td>${bankMoney(delta)}</td></tr>`), 'Сравнение сценариев')}</details>` : ''}
+    ${bankDeals(data)}
+    <details><summary>Скачать полные таблицы CSV</summary><div class="bank-downloads">${files.map(([key,label]) =>
+      `<a class="button" download href="/api/portfolio/${id}/${key}.csv">${label} ↓ CSV</a>`).join('')}</div></details>`;
+}
+
+function bankCalculator(state) {
+  const work = state.workspace;
+
+  const disabled = state.bankBusy || state.generating ? 'disabled' : '';
+  return `<section class="panel bank-calculator">
+    <h2>Расчёт по CSV</h2>
+    <p class="note">Сделки в рублях на одну отчётную дату · CSV в UTF-8 до 6 МБ. Кривые и стресс-сценарии подбираются автоматически.</p>
+    <label class="check"><input type="checkbox" id="flows-only"> Только денежные потоки без кривых и PV</label>
+    ${work?.source === 'imported' ? `<form id="bank-current"><button type="submit" class="button primary" ${disabled}>Рассчитать ${esc(work.filename)}</button></form>` : ''}
+    <form class="upload-form" id="bank-upload">
+      ${filePicker('bankfile', work?.source === 'imported' ? 'Другой файл сделок' : 'Файл сделок', '.csv,text/csv')}
+      <button type="submit" class="button ${work?.source === 'imported' ? '' : 'primary'}" disabled>Рассчитать CSV</button>
+    </form>
+    <div role="status">${state.bankBusy ? 'Получаем кривые и рассчитываем потоки…' : esc(state.bankError || '')}</div>
+
+    <div id="bank-results"></div>
+  </section>`;
+}
+
 export function portfolioPage(state) {
   const work = state.workspace;
   const last = work?.periods?.at(-1);
@@ -1360,10 +1450,10 @@ export function portfolioPage(state) {
   const selected = last && state.portfolioTab === 'holdings' ? 'holdings' : 'builder';
   const subtitle = selected === 'holdings'
     ? portfolioSources[work.portfolioSource] ?? 'Загруженные сделки'
-    : 'Тестовые сделки и договорные платежи';
+    : 'Банковский CSV или тестовые сделки';
   const navigation = last ? segments('portfolio-tab', selected, [['builder', 'Конструктор'], ['holdings', 'Состав портфеля']], 'Портфель') : '';
   const title = heading('Портфель', esc(subtitle), last ? `<div class="page-actions">${navigation}${selected === 'holdings' ? assistantButton : ''}</div>` : '');
-  const progress = `<div id="portfolio-progress" aria-live="polite">${portfolioProgress(state.portfolioJob)}</div>`;
+  const progress = bankCalculator(state) + `<div id="portfolio-progress" aria-live="polite">${portfolioProgress(state.portfolioJob)}</div>`;
   if (selected === 'holdings') {
     const date = work.periods.find((period) => period.date === state.portfolioDay) ?? last;
     const pin = state.curveSelection;
@@ -1414,7 +1504,9 @@ export function portfolioPage(state) {
   const previous = last?.curveSource;
   const uniform = ['fixture', 'saved'].includes(previous) && work.periods.every(period => period.curveSource === previous);
   const curve = settings.curveSource ?? (uniform ? previous : 'api');
-  return title + progress + `<div class="portfolio-layout">
+  return title + progress + `<details id="demo-builder"><summary>Создать тестовый портфель</summary>
+    <p class="note">Генератор создаёт вымышленные сделки на несколько дат для сравнения. Настройки не влияют на расчёт вашего CSV.</p>
+    <div class="portfolio-layout">
     <form class="panel builder" id="generate-form">
       <section><h2>Размер и период</h2>
         <div class="form-grid">
@@ -1455,7 +1547,7 @@ export function portfolioPage(state) {
         ${uploadHistoryLink('Загрузить снимки ZIP', 'text-button')}</div>
     </form>
     <aside class="panel portfolio-preview" aria-label="Параметры будущего портфеля"><div id="portfolio-preview">${portfolioPreview(settings)}</div></aside>
-  </div>`;
+  </div></details>`;
 }
 
 export function portfolioCurveNote(source) {
@@ -1554,7 +1646,7 @@ export function servicesList(health) {
 
 export function uploadBox(format) {
   return format === 'csv' ? `<div class="upload-box">
-      <p class="note">CSV для анализа зависимостей. Одна строка на ID и дату, до 6 МБ и 20 000 строк.</p>
+      <p class="note">Для одной даты откройте <a href="#portfolio">Портфель → Расчёт по CSV</a>. Для анализа зависимостей нужны две даты. Одна строка на ID и дату, до 6 МБ и 20 000 строк.</p>
       <form id="import-form" class="upload-form">${filePicker('csvfile', 'Файл истории', '.csv,.tsv,text/csv')}
       <button class="button primary" type="submit" disabled>Загрузить CSV</button></form>
       <a class="text-button" href="/api/example.csv">Скачать учебный CSV</a></div>`

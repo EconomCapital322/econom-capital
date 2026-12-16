@@ -25,6 +25,7 @@ COPY factor-analysis/requirements.txt .
 RUN python -m pip install --no-cache-dir -r requirements.txt
 COPY --from=curves-ui /app/curves-ui/dist-spectrum /app/curve-ui
 COPY calculator/cf-normalizer/src /app/calculator/cf-normalizer/src
+COPY calculator/data/input/key_rate.csv /app/calculator/data/input/key_rate.csv
 COPY factor-analysis/service ./service
 COPY factor-analysis/src ./src
 COPY factor-analysis/examples ./examples

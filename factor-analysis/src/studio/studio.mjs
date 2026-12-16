@@ -6,7 +6,7 @@ import { installSelectMenus } from './select-menu.mjs';
 import { commandPalette } from './command-palette.mjs';
 import { animateContent, animatePage, captureIndicators, installPanels, motionAllowed, openPanel, requestClose, syncIndicators, transitionChart } from './motion.mjs';
 import { analysisChart, analysisPage, analysisTab, assistantConversation, assistantPanel, assistantStatus, researchStageLabel, comparisonPanel,
-  codes, dataPage, defaultPortfolio, dealTable, driverReading, factorDetails, flowDialog, holdingsDateNote, holdingsOverview, instrumentResults, methodologyContent, metricName, pages, portfolioCurveNote, portfolioPage, reportChartTitles,
+  bankView, bucketView, bankPlot, codes, dataPage, defaultPortfolio, dealTable, driverReading, factorDetails, flowDialog, holdingsDateNote, holdingsOverview, instrumentResults, methodologyContent, metricName, pages, portfolioCurveNote, portfolioPage, reportChartTitles,
   portfolioPreview, portfolioProgress, reportTabs, scenarioPage, servicesList, titleOf, uploadBox, deepSeekState } from './views.mjs';
 
 const main = document.querySelector('#content');
@@ -261,6 +261,7 @@ function render({ navigating = false } = {}) {
   }
   const previousIndicators = navigating ? new Map() : captureIndicators(studioScreen);
   const previousCharts = !navigating && motionAllowed() ? captureCharts(studioScreen) : null;
+  plotObserver?.disconnect();
   studioScreen.innerHTML = { analysis: analysisPage, scenarios: scenarioPage, portfolio: portfolioPage, data: dataPage }[state.route](state);
   syncBusy();
   const strip = studioScreen.querySelector('.holdings-periods');
@@ -269,7 +270,7 @@ function render({ navigating = false } = {}) {
   if (previousCharts) animateCharts(studioScreen, previousCharts);
   restoreChartViews(studioScreen);
   syncDockContext();
-  if (state.route === 'portfolio') return loadDeals();
+  if (state.route === 'portfolio') { void showBank(); return loadDeals(); }
   if (state.route === 'analysis' && state.view === 'details' && state.tab === 'instruments') return loadInstruments();
 }
 
@@ -858,6 +859,109 @@ async function checkMapping(form) {
     refreshMapping();
   } catch (error) {
     if (!request.signal.aborted) notice(error.message, 'error');
+  }
+}
+
+let bankRevision = 0;
+let plotObserver;
+const bankDefaults = () => ({ deal: '', scenario: 'base' });
+
+async function showBank() {
+  const box = document.getElementById('bank-results');
+  const id = new URLSearchParams(location.hash.split('?')[1]).get('result') || state.bankResult?.id;
+  if (!box || state.bankBusy || !/^[a-f0-9]{32}$/.test(id)) return;
+  const revision = ++bankRevision;
+  if (state.bankId !== id) {
+    state.bankId = id;
+    state.bankQuery = bankDefaults();
+  }
+  const query = { ...state.bankQuery };
+  box.setAttribute('aria-busy', 'true');
+  try {
+    const data = await api('/api/portfolio/' + id + '/preview', {body: query});
+    if (revision !== bankRevision) return;
+    const name = state.bankResult?.id === id ? state.bankResult.name : 'Результаты расчёта';
+    box.innerHTML = `<h3>${esc(name)} · сделок: ${data.ids.length}</h3>` + bankView(data, query, id);
+    plotObserver?.disconnect();
+    const plot = box.querySelector('.bank-plot');
+    const start = box.querySelector('[data-start]');
+    const end = box.querySelector('[data-end]');
+    const draw = () => {
+      const months = data.months.filter(([m]) => m >= start.value && m <= end.value);
+      plot.innerHTML = bankPlot({ ...data, months }, plot.clientWidth, Math.max(150, plot.clientHeight - 78));
+    };
+    start.onchange = () => { if (start.value > end.value) end.value = start.value; draw(); };
+    end.onchange = () => { if (end.value < start.value) start.value = end.value; draw(); };
+    box.querySelector('[data-reset]').onclick = () => {
+      start.selectedIndex = 0;
+      end.selectedIndex = end.options.length - 1;
+      draw();
+    };
+    box.querySelector('[data-enlarge]').onclick = ({currentTarget}) => {
+      const expanded = plot.classList.toggle('expanded');
+      plot.style.removeProperty('height');
+      currentTarget.textContent = expanded ? 'Свернуть' : 'Развернуть';
+      currentTarget.setAttribute('aria-pressed', String(expanded));
+    };
+    plotObserver = new ResizeObserver(draw);
+    plotObserver.observe(plot);
+    const deals = [...box.querySelectorAll('.bank-deal')];
+    box.querySelector('[data-deal-search]').oninput = ({target}) => {
+      for (const row of deals) row.hidden = !row.dataset.key.toLowerCase().includes(target.value.trim().toLowerCase());
+      box.querySelector('[data-no-deals]').hidden = deals.some(row => !row.hidden);
+    };
+    for (const row of deals) row.ontoggle = async () => {
+      if (!row.open || row.dataset.loaded) return;
+      row.dataset.loaded = 'true';
+      const detail = row.querySelector('.bank-detail');
+      detail.textContent = 'Загружаем платежи…';
+      try {
+        const body = { deal: row.dataset.key, scenario: query.scenario };
+        const response = await api('/api/portfolio/' + id + '/preview', {body});
+        detail.innerHTML = bucketView(response);
+      } catch (error) {
+        delete row.dataset.loaded;
+        detail.textContent = error.message;
+      }
+    };
+  } catch (error) {
+    if (revision === bankRevision) box.textContent = error.message;
+  } finally {
+    if (revision === bankRevision) box.removeAttribute('aria-busy');
+  }
+}
+
+studioScreen.addEventListener('change', async ({target}) => {
+  if (target.dataset.bank) {
+    state.bankQuery[target.dataset.bank] = target.value;
+
+    await showBank();
+  }
+  if (target.id === 'bankfile') document.getElementById('bank-results').hidden = Boolean(target.files.length);
+});
+
+async function calculateBank(form) {
+  if (state.bankBusy || state.generating) return;
+  const file = form.elements.bankfile?.files[0];
+  const work = state.workspace;
+  const flowsOnly = document.getElementById('flows-only').checked;
+  state.bankBusy = true;
+  state.bankError = '';
+  state.bankResult = null;
+  if (state.route === 'portfolio') history.replaceState(null, '', '#portfolio');
+  try {
+    if (form.id === 'bank-upload' && !file?.size) throw new Error('Выберите CSV со сделками.');
+    if (file?.size > 6000000) throw new Error('Выберите CSV до 6 МБ.');
+    render();
+    const body = file ? { text: await file.text() } : { workspaceId: work.id };
+    const result = await api('/api/portfolio', { body: { ...body, flowsOnly } });
+    state.bankResult = { ...result, name: file?.name || work.filename };
+    if (state.route === 'portfolio') history.replaceState(null, '', '#portfolio?result=' + result.id);
+  } catch (error) {
+    state.bankError = error.message;
+  } finally {
+    state.bankBusy = false;
+    if (state.route === 'portfolio') render();
   }
 }
 
@@ -1597,6 +1701,8 @@ document.addEventListener('submit', (event) => {
     'generate-form': generate,
     'compare-form': analyze,
     'mapping-form': (form) => analyze(form, true),
+    'bank-current': calculateBank,
+    'bank-upload': calculateBank,
     'import-form': importCsv,
     'history-form': importHistory,
     'explain-form': ask,

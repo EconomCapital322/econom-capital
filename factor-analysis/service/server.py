@@ -40,7 +40,7 @@ from .integration import (CODES, FEATURES, LABELS, ROOT, SCENARIOS, TARGETS, Cur
                           curves_url, market_curve_run, portfolio_history, read_rows, selected_curve_ref, validated_snapshot_curves)
 from .panel import discover, extract_csv, iso_date, number, profile_column, resolve_rows
 from .valuation import actual_pv, analyze_valuation, load_snapshot, report_instruments, verify_snapshot_source
-from . import curve_ui
+from . import curve_ui, single_date
 
 load_env(ROOT)
 DATA = Path(os.environ.get("SPECTRUM_DATA_DIR", ROOT / ".local" / "runs")).resolve()
@@ -585,7 +585,7 @@ def preview_config(request):
     rows, dates = resolve_rows(panel, request)
     aggregation.prepare(rows, request['target'])
     if len(dates) < 2:
-        raise ValueError('Нужны наблюдения на двух разных датах.')
+        raise ValueError('Для сравнения нужны две отчётные даты. Для расчёта одной даты откройте «Портфель» → «Расчёт по CSV».')
     before, after = request.get('before') or dates[-2], request.get('after') or dates[-1]
     if before not in dates or after not in dates or before >= after:
         raise ValueError('Выберите даты в хронологическом порядке.')
@@ -718,6 +718,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.curve_request("GET", url)
             if path == "/favicon.ico":
                 return self.send_data(204, b"", "image/x-icon")
+            if match := re.fullmatch(r"/api/portfolio/([0-9a-f]{32})/([a-z_]+[.]csv)", path):
+                if match[2] in single_date.EXPORTS:
+                    return self.download(DATA / ("portfolio-" + match[1]) / match[2], match[2])
             if path == "/api/workspace":
                 return self.reply(workspace_view(current()))
             if path == "/api/services":
@@ -794,6 +797,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self.curve_request("POST", url, json_bytes(self.payload(curve_ui.MAX_CURVE_REQUEST)))
             max_body = {'/api/import-history': ARCHIVE_BODY, '/api/explain': 32_768}.get(path, MAX_BODY)
             request = self.payload(max_body)
+            if match := re.fullmatch(r"/api/portfolio/([0-9a-f]{32})/preview", path):
+                return self.reply(single_date.preview(DATA / ("portfolio-" + match[1]), request))
+            if path == "/api/portfolio":
+                if not WORKSPACE_WRITE.acquire(blocking=False):
+                    return self.reply({"error": "Дождитесь окончания текущего расчёта."}, 409)
+                try:
+                    text = request.get("text")
+                    if request.get("workspaceId"):
+                        folder = run_folder(request["workspaceId"])
+                        if load(folder)["source"] != "imported":
+                            raise ValueError("Выберите банковский CSV.")
+                        text = text_of(folder)
+                    return self.reply(single_date.calculate(text, DATA, flows_only=request.get("flowsOnly") is True))
+                finally:
+                    WORKSPACE_WRITE.release()
             if path == "/api/run":
                 return self.reply({"job": start_job(lambda update: save_integration(request, update))}, 202)
             if path == "/api/revalue":
