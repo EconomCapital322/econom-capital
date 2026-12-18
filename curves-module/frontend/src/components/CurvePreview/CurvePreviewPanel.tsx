@@ -364,6 +364,7 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
         {compact && 'Выбор кривых'}
         <img src={chevronIcon} width="18" height="10" alt="" />
       </button>
+      {legendExpanded && <p className="curve-legend-hint">Нажмите на сценарий, чтобы добавить или убрать его на графике</p>}
       <div id={`${panelId}-legend`} className="curve-legend" role="group" aria-label="Выбор кривых" hidden={!legendExpanded}>
         {legendCurves.map(curve => (
           <button key={curve.code} type="button" className={`scenario-option ${curve.code === 'base' ? 'scenario-option--base' : ''}`} aria-pressed={selectedCurves.includes(curve.code)} onClick={() => toggleScenario(curve.code)}

@@ -58,11 +58,11 @@
      white cards on a cool canvas. Text colours keep WCAG AA on white. */
   --brand: #1eaff7;
   --brand-strong: #0c9de8;
-  --accent: #0077b6;
+  --accent: #0a7fc0;
   --accent-focus: #1eaff7;
-  --accent-dark: #0072ae;
-  --accent-solid: #0284c7;
-  --accent-hover: #036ea8;
+  --accent-dark: #0a7abb;
+  --accent-solid: #16a6ef;
+  --accent-hover: #0b94dc;
   --accent-soft: #e6f6fe;
   --accent-line: #a9def9;
   --canvas: #f3f8fc;
@@ -129,8 +129,8 @@
   --accent: #6fcdfc;
   --accent-focus: #6fcdfc;
   --accent-dark: #7fd3fd;
-  --accent-solid: #0b84c4;
-  --accent-hover: #0a74ad;
+  --accent-solid: #1aa3e8;
+  --accent-hover: #1593d4;
   --accent-soft: #10324a;
   --accent-line: #1f5b80;
   --canvas: #0b131c;
@@ -300,7 +300,7 @@ p.note + p.note { margin-top: 6px; }
 .research-sheet { padding-block: var(--sheet-inset); }
 .research-sheet .tabs { border-block: 1px solid var(--rule); }
 .research-view .report-header { margin-bottom: var(--s4); align-items: center; flex-wrap: wrap; }
-.research-view h1 { font-size: clamp(18px, 2cqi, 23px); }
+.research-view .report-title { font-size: clamp(18px, 2cqi, 23px); }
 .research-view .report-scope { margin-top: var(--s1); }
 
 .scenario-layout, .portfolio-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(245px, .48fr); align-items: start; gap: var(--s6); }

@@ -312,3 +312,4 @@
 .curve-table caption { caption-side: top; font-size: 13px; font-weight: 550; color: var(--page-muted); }
 .curve-table--source tr > :first-child, .curve-table--source tr > :nth-child(2) { width: 25%; }
 .curve-table--source tr > :nth-child(3) { width: 50%; }
+.curve-legend-hint { display: inline-block; margin: 0 0 0 8px; color: var(--color-text-secondary); font-size: 14px; }

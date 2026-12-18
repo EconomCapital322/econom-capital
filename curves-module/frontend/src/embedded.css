@@ -341,3 +341,6 @@
 @container curve-ui (max-width: 550px) {
   .curve-app .results-panel--table .curve-table { margin-inline: 8px; }
 }
+.curve-legend-hint { display: inline-block; margin: 0 0 0 4px; color: var(--muted); font-size: 12.5px; }
+.result-export .app-button { min-width: 0; min-height: var(--control-height); padding-inline: 16px; }
+.curve-integration__title { margin: 0; font: 650 17px/1.3 var(--font-heading); letter-spacing: -.01em; }

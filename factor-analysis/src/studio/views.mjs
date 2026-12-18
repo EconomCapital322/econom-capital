@@ -280,6 +280,7 @@ function contributionRows(work) {
   const rows = bridge(work);
   return [...rows.slice(0, 2 + (work.report.structuralEffects?.length ?? 0)), ...work.report.factors.map((factor) => ({
     ...factor, key: 'factor:' + factor.key, label: titleOf(work, factor.key),
+    chartLabel: factor.key === 'discount_effect' && work.report.mode === 'valuation' ? 'Эффект кривой' : undefined,
   }))];
 }
 
@@ -362,12 +363,12 @@ function driverOverview(work, active) {
     </div>
     <div class="driver-links">
       <div class="driver-key"><b>№</b><span>Фактор</span><strong>Вклад${unit ? ', ' + esc(unit.trim()) : ''}</strong>
-        <em tabindex="0" title="Вклад со знаком в процентах от абсолютного изменения показателя. При нулевом изменении доля не определяется.">% от |Δ|</em></div>
-      ${rows.map(({ key, value, label }, index) => {
+        <em tabindex="0" title="Вклад со знаком в процентах от абсолютного изменения показателя. При нулевом изменении доля не определяется.">Доля изменения</em></div>
+      ${rows.map(({ key, value, label, chartLabel }, index) => {
         const part = change ? 100 * value / change : null;
         return `<button class="driver-row ${tone(value)}" type="button" data-action="factor" data-key="${esc(key)}"
           aria-pressed="${active === key}" aria-haspopup="dialog">
-          <b aria-hidden="true">${index + 1}</b><span>${esc(label)}</span>
+          <b aria-hidden="true">${index + 1}</b><span>${esc(label)}${chartLabel && chartLabel !== label ? `<small>На графике: ${esc(chartLabel)}</small>` : ''}</span>
           <strong>${delta(value, unit)}</strong><em>${delta(part, ' %')}</em>
           <i aria-hidden="true" style="--share:${50 * Math.abs(value) / max}%"></i>${icon('chevron')}
         </button>`;
@@ -477,7 +478,7 @@ function analysisHeader(state) {
     [['valuation', 'Расчётный'], ['ml', 'ML-анализ']], 'Сменить режим отчёта', generating) : '';
   return `<header class="overview-header">
     <div class="analysis-levels" role="group" aria-label="Факторный анализ">${levels}</div>
-    <div class="overview-tools">${originLabel(work)}${modes}
+    <div class="overview-tools">${originLabel(work)}${modes ? `<span class="mode-caption" aria-hidden="true">Метод</span>${modes}` : ''}
       <button class="button small" type="button" data-action="edit-parameters" aria-label="Изменить параметры" title="Изменить параметры">
         ${icon('sliders')}<span>Параметры</span></button>
     </div></header>`;
@@ -490,14 +491,14 @@ function reportSummary(work) {
   const numberKey = `${r.mode}:${r.target}:${r.scenario ?? 'base'}:${unit}`;
   const difference = resultDifference(r, changeUnit);
   const relative = relativeChange(r);
-  const period = (key, date) => `<div><dt><time datetime="${esc(date)}">${periodLabel(date)}</time></dt>
+  const period = (key, date) => `<div><dt><span class="period-role">${key === 'start' ? 'Начало' : 'Конец'}</span><time datetime="${esc(date)}">${periodLabel(date)}</time></dt>
     <dd tabindex="0" title="${fmt(r[key], unit)}">${numberMarkup(numberKey + ':' + key, r[key], unit, 'level')}</dd></div>`;
   const check = r.mode === 'ml'
     ? `<button type="button" class="quality-link" data-action="fact-source" data-key="#quality" title="Открыть проверку качества модели">${statusBadge(r.status)}${icon('chevron')}</button>`
     : statusBadge(r.status);
   return `<section class="report-summary" aria-label="Итог сравнения">
     <div class="report-hero">
-      <h1 aria-label="${esc(metricName(work))}">Изменение ${esc(metricName(work))}</h1>
+      <h2 class="hero-title" aria-label="${esc(metricName(work))}">Изменение ${esc(metricName(work))}</h2>
       <div class="hero-line"><strong class="hero-value" tabindex="0" title="${delta(r.change, changeUnit)}">${numberMarkup(numberKey + ':change', r.change, changeUnit, 'headline')}</strong>
       ${relative === null ? '' : `<span class="relative-change ${tone(relative)}" title="К началу периода">${delta(relative, ' %')}${relative ? icon('trend') : ''}</span>`}</div>
     </div>
@@ -535,9 +536,11 @@ export function analysisPage(state) {
     const menu = Object.entries(reportTabs(work)).map(([key, label]) =>
       `<button type="button" data-action="tab" data-key="${key}" aria-pressed="${tab === key}">${label}</button>`).join('');
     const content = `<div id="methodology-body">${methodologyContent(work)}</div>`;
-    return `<div class="report-layout research-view">${header}
+    return `<div class="report-layout research-view">${heading('Факторный анализ', method
+      ? 'Формулы, контрольные оценки и выгрузки текущего расчёта.'
+      : 'Сделки, вклады и денежные потоки в деталях. Выберите вкладку ниже.')}${header}
       <section class="report-sheet research-sheet">
-        <header class="report-header"><div><h1>${method ? 'Методика расчёта' : 'Подробный анализ'} · ${esc(metricName(work))}</h1>
+        <header class="report-header"><div><h2 class="report-title">${method ? 'Методика расчёта' : 'Подробный анализ'} · ${esc(metricName(work))}</h2>
           ${scope}</div>${assistantButton}</header>
         ${method ? `<section id="analysis-methodology">${content}</section>` : `
           <section id="analysis-tabs" aria-label="Детали факторного анализа">
@@ -547,11 +550,15 @@ export function analysisPage(state) {
           <details class="details technical" id="analysis-methodology"><summary>Методология и выгрузки</summary>${content}</details>`}
       </section></div>`;
   }
-  return `<div class="report-layout">${header}
+  const question = work.periods
+    ? `Что изменило ${esc(metricName(work))} с ${periodLabel(r.before)} по ${periodLabel(r.after)}. Нажмите на фактор, чтобы увидеть расчёт и пояснение.`
+    : `Какие факторы объясняют изменение показателя «${esc(metricName(work))}» между двумя датами.`;
+  return `<div class="report-layout">${heading('Факторный анализ', question)}${header}
     <div class="report-sheet overview-sheet">
       ${reportSummary(work)}
       <section class="attribution" id="waterfall">
-        <header class="chart-head"><h2 id="overview-chart-title">${reportChartTitles[chart]}</h2>
+        <header class="chart-head"><div class="chart-title"><h2 id="overview-chart-title">${reportChartTitles[chart]}</h2>
+          ${chart === 'timeline' ? '' : `<ul class="chart-key" aria-label="Обозначения"><li><i class="key-total"></i>Значение на дату</li><li><i class="key-up"></i>Увеличили показатель</li><li><i class="key-down"></i>Уменьшили показатель</li></ul>`}</div>
           <div class="chart-tools">
           ${segments('analysis-chart', chart, [['waterfall', 'Водопад'], ['contributions', 'Вклады'], ['timeline', 'Динамика']], 'Вид графика', false, 'bridge-chart')}
           ${expandChart('#bridge-chart')}</div></header>
@@ -1174,7 +1181,7 @@ function termLabel(label) {
 export function scenarioPage(state) {
   const { workspace: work } = state;
   const title = 'Стресс-сценарии';
-  if (!work?.periods?.length) return heading(title, '')
+  if (!work?.periods?.length) return heading(title, 'Как шесть шоков ставок меняют PV портфеля на выбранную дату.')
     + empty('Нужен портфель с рассчитанными потоками', 'Создайте тестовый портфель или загрузите архив со снимками калькулятора.',
       `<a href="#portfolio" data-action="new-run" class="button primary">Создать тестовый портфель</a>${uploadHistoryLink('Загрузить снимки')}`);
   const dates = work.periods.map((item) => item.date);
@@ -1189,7 +1196,7 @@ export function scenarioPage(state) {
   const scenarioNumber = (name, value, format) => numberMarkup(`${work.id}:${item.date}:${name}`, value, ' ₽', format);
   const buckets = (item.bucketDeltas?.[active.code] ?? []).filter((entry) => Math.abs(entry.value) >= 0.01)
     .map((entry) => ({ ...entry, label: termLabel(entry.label) }));
-  return heading(title, '', `<div class="page-actions">${originLabel(work)}${assistantButton}</div>`) + `
+  return heading(title, 'Как шесть шоков ставок меняют PV портфеля на выбранную дату. Выберите сценарий справа.', `<div class="page-actions">${originLabel(work)}${assistantButton}</div>`) + `
     <section class="report-sheet stress-sheet" aria-label="Чувствительность к ставкам">
     <div class="scenario-toolbar toolbar"><label class="field">Отчётная дата<select id="scenario-date">${dateOpts(dates, item.date)}</select></label>
       <span class="scope-meta">${n(item.deals)} сделок · ${esc(curveSources[item.curveSource] ?? 'Сохранённый снимок')}</span>

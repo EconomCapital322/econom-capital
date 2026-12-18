@@ -147,7 +147,7 @@ body {
 }
 .result-check .difference { width: fit-content; }
 .report-hero { padding-inline-end: var(--s3); }
-.report-hero h1 { font-size: 17px; font-weight: 560; letter-spacing: -.012em; }
+.report-hero .hero-title { font-size: 17px; font-weight: 560; letter-spacing: -.012em; }
 .hero-line { flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; }
 .hero-value { font-size: var(--type-metric); font-weight: 680; letter-spacing: -.045em; line-height: 1.13; overflow-wrap: anywhere; }
 .hero-value .metric-unit, .period-figures .metric-unit { font-size: 1em; letter-spacing: inherit; }
@@ -236,7 +236,7 @@ body {
   .report-sheet { margin-top: 0; padding-inline: 14px; }
   .report-summary { grid-template-columns: 1fr; gap: 13px; padding-block: var(--s4); }
   .report-hero { padding-right: 0; }
-  .report-hero h1 { font-size: 15px; }
+  .report-hero .hero-title { font-size: 15px; }
   .hero-line { gap: 4px 10px; }
   .hero-value { font-size: clamp(24px, 7.6cqi, 34px); }
   .relative-change { font-size: 13px; padding: 3px 5px; }

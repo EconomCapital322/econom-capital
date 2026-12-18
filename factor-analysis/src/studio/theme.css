@@ -10,7 +10,7 @@ body { background: var(--canvas-glow), var(--canvas); background-attachment: fix
 :root[data-transparency="reduced"] body { background: var(--canvas); }
 
 /* Typography: Geologica for interface text, tabular figures for numbers. */
-h1, .page-heading h1, .report-hero h1 + .hero-line .hero-value { font-family: var(--font-heading); }
+h1, .page-heading h1, .hero-title, .hero-value { font-family: var(--font-heading); }
 h1 { font-weight: 700; letter-spacing: -.025em; line-height: 1.12; }
 h2 { font-family: var(--font-heading); font-weight: 650; letter-spacing: -.015em; }
 h3 { font-family: var(--font-heading); font-weight: 620; }
@@ -120,3 +120,38 @@ dialog[data-glass], #assistant-drawer, #factor-drawer { border-radius: var(--rad
 .workflow-steps span { color: var(--muted); font-size: 13px; line-height: 1.4; }
 @container workspace (max-width: 900px) { .workflow-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @container workspace (max-width: 520px) { .workflow-steps { grid-template-columns: 1fr; } }
+
+/* Filled controls: bright Figma sky with heavier white text for legibility. */
+.button.primary, .segmented button[aria-pressed="true"] { text-shadow: 0 1px 1px #0a5f8a40; }
+.button.primary { font-weight: 650; }
+
+/* Factor analysis: page question, method caption, period roles, chart key. */
+.report-layout > .page-heading { margin-bottom: var(--s3); }
+.report-layout > .page-heading .sub { max-width: 80ch; }
+.overview-header { border-bottom-color: var(--rule); }
+.mode-caption { color: var(--muted); font-size: 13px; font-weight: 550; margin-inline-end: -4px; }
+.period-figures dt { display: grid; gap: 1px; }
+.period-role { color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.report-hero .hero-title { color: var(--muted-strong); font-weight: 600; }
+.chart-title { min-width: 0; }
+.chart-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 6px 0 0; padding: 0; list-style: none; color: var(--muted-strong); font-size: 12.5px; }
+.chart-key li { display: inline-flex; align-items: center; gap: 7px; }
+.chart-key i { width: 12px; height: 12px; border-radius: 4px; }
+.key-total { background: var(--chart-total); }
+.key-up { background: var(--chart-positive); }
+.key-down { background: var(--chart-negative); }
+.driver-row span small { display: block; margin-top: 1px; color: var(--muted); font-size: 12px; font-weight: 450; }
+.driver-row { border-radius: 12px; transition: background-color var(--fast) ease; }
+.driver-row + .driver-row, .driver-key + .driver-row { border-top-color: var(--rule); }
+.driver-row:hover .icon { color: var(--accent-dark); }
+.report-title { font-size: clamp(20px, 1.7vw, 24px); font-weight: 700; }
+.research-view pre, .formula, .research-view code:not(:is(p, li) code) { border-radius: 12px; }
+
+/* Scenario picker: rounded rows, the selected one marked by a soft fill and brand edge. */
+.stress-list { gap: 2px; }
+.stress-list button { border-radius: 12px; border-bottom-color: transparent; }
+.stress-list button + button { box-shadow: 0 -1px 0 var(--rule); }
+.stress-list button[aria-pressed="true"], .stress-list button:hover { box-shadow: none; }
+.stress-list button[aria-pressed="true"] { border-inline-start-color: transparent; box-shadow: inset 3px 0 0 var(--brand); }
+.stress-list button[aria-pressed="true"] + button, .stress-list button:hover + button { box-shadow: none; }
+@container report (max-width: 690px) { .mode-caption { display: none; } .chart-key { font-size: 12px; gap: 2px 12px; } }
