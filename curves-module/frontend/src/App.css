@@ -313,3 +313,6 @@
 .curve-table--source tr > :first-child, .curve-table--source tr > :nth-child(2) { width: 25%; }
 .curve-table--source tr > :nth-child(3) { width: 50%; }
 .curve-legend-hint { display: inline-block; margin: 0 0 0 8px; color: var(--color-text-secondary); font-size: 14px; }
+.curve-presets { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: 8px; vertical-align: middle; }
+.curve-presets button { min-height: 32px; padding: 3px 16px; border: 1.5px solid var(--color-primary); border-radius: 20px; background: var(--color-white); color: var(--color-primary); font-size: 14px; font-weight: 500; }
+.curve-presets button[aria-pressed="true"] { background: var(--color-primary); color: var(--color-white); }

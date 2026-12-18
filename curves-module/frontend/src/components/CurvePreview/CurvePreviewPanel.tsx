@@ -155,6 +155,12 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
       ? scenarioCode : null)
   }, [onContext, result, scenarioCode, error, message, showSource, view, selectedCurves.length])
 
+  function showCurves(codes: string[]) {
+    setSelectedCurves(() => codes)
+    setHoveredPoint(null)
+    setFocusedPoint(null)
+  }
+
   function toggleScenario(code: string) {
     setSelectedCurves(current => current.includes(code)
       ? current.filter(value => value !== code)
@@ -364,7 +370,11 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
         {compact && 'Выбор кривых'}
         <img src={chevronIcon} width="18" height="10" alt="" />
       </button>
-      {legendExpanded && <p className="curve-legend-hint">Нажмите на сценарий, чтобы добавить или убрать его на графике</p>}
+      {legendExpanded && <div className="curve-presets" role="group" aria-label="Быстрый выбор кривых">
+        <button type="button" aria-pressed={selectedCurves.length === 1 && selectedCurves[0] === 'base'} onClick={() => showCurves(['base'])}>Только базовая</button>
+        <button type="button" aria-pressed={legendCurves.every(curve => selectedCurves.includes(curve.code))} onClick={() => showCurves(legendCurves.map(curve => curve.code))}>Все кривые</button>
+        <p className="curve-legend-hint">или нажмите на сценарий, чтобы добавить или убрать его</p>
+      </div>}
       <div id={`${panelId}-legend`} className="curve-legend" role="group" aria-label="Выбор кривых" hidden={!legendExpanded}>
         {legendCurves.map(curve => (
           <button key={curve.code} type="button" className={`scenario-option ${curve.code === 'base' ? 'scenario-option--base' : ''}`} aria-pressed={selectedCurves.includes(curve.code)} onClick={() => toggleScenario(curve.code)}
