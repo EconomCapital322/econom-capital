@@ -1041,7 +1041,7 @@ export function assistantPanel(state) {
           `<button type="button" data-action="question" data-key="${esc(question)}">${esc(question)}${icon('arrow')}</button>`).join('')}</div>
         <details class="assistant-limits"><summary>Как формируется ответ</summary>
           <p class="note">Ассистент опирается на готовые результаты. С вашего разрешения DeepSeek читает допустимые агрегаты и учитывает недавние реплики.
-          Для загруженных данных действует политика конфиденциальности. Источники открываются из ответа.</p>
+          Запомнить разрешение можно только для демоданных и публичных кривых. Для загруженных данных действует отдельная политика конфиденциальности. Источники открываются из ответа.</p>
         </details>
       </div>
     </div>
@@ -1057,7 +1057,10 @@ ${esc(state.question)}</textarea>
           <p></p>
         </details>
         <label id="assistant-consent" class="check" hidden>
-          <input type="checkbox" name="allowExternal" disabled> Разрешить запросы к DeepSeek</label>
+          <input type="checkbox" name="allowExternal" autocomplete="off" disabled> Разрешить запросы к DeepSeek</label>
+        <label class="check" hidden title="Для демоданных и публичных кривых">
+          <input type="checkbox" name="rememberExternal" autocomplete="off" disabled> Запомнить в этом браузере</label>
+        <p id="assistant-storage-warning" class="note" role="status" hidden></p>
         <p id="assistant-limits" class="note" hidden></p>
         <div id="assistant-modes" class="assistant-modes" role="group" aria-label="Режим DeepSeek" hidden>
           <button type="button" data-action="assistant-mode" data-key="auto" aria-label="Автоматический" aria-pressed="${state.aiMode === 'auto'}">Авто<span>матический</span></button>
@@ -1082,9 +1085,10 @@ export function assistantConversation(state) {
   const waiting = pending ? `<div class="assistant-exchange">
     ${userQuestion(pending.summary ? summaryRequest : pending.question)}
     <div class="assistant-pending">
-      <div class="assistant-byline">${assistantMark}<div><p class="assistant-author">Спектр AI</p>
-        <p class="assistant-working">${pending.summary ? 'Готовлю резюме…' : 'Готовлю ответ…'}</p>
-        <p data-research-stage role="status">${researchStageLabel(pending.stage)}</p></div></div>
+      ${assistantMark}
+      <div><p class="assistant-author">Спектр AI</p>
+        <p class="assistant-working">${pending.summary ? 'Готовлю резюме…' : 'Готовлю ответ…'}</p></div>
+      <p data-research-stage role="status">${researchStageLabel(pending.stage)}</p>
       <button type="button" class="text-button" data-action="cancel-explanation">Отменить ожидание</button>
     </div>
   </div>` : '';

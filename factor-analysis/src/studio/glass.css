@@ -566,14 +566,16 @@ dialog[data-closing]::backdrop { opacity: 0; transition: opacity var(--motion-ex
   padding: 4px 0; border-radius: 0; overflow-wrap: anywhere;
 }
 .assistant-pending {
-  padding: var(--s3); border-radius: var(--glass-inner-radius); background: var(--report-tint);
+  grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0 var(--s3);
+  padding: var(--s3) var(--s3) var(--s2); border-radius: var(--glass-inner-radius); background: var(--report-tint);
 }
-.assistant-pending .assistant-mark { margin-inline: 3px; }
-.assistant-pending .assistant-mark::after {
-  content: ""; position: absolute; inset: -4px; border: 1px solid transparent;
-  border-inline-end-color: var(--accent); border-radius: 14px; pointer-events: none;
+.assistant-pending [data-research-stage] {
+  grid-column: 2; color: var(--muted-strong); font-size: var(--type-label); line-height: 1.45;
 }
-.assistant-pending button { justify-self: start; min-height: 32px; font-size: 12px; }
+.assistant-pending [data-research-stage]:not(:empty) { margin-top: var(--s1); }
+.assistant-pending button {
+  grid-column: 2; justify-self: start; margin-top: var(--s1); min-height: 32px; font-size: var(--type-caption);
+}
 .assistant-author { font-size: 13px; font-weight: 610; line-height: 1.4; }
 .assistant-working { color: var(--accent-dark); font-size: 14px; font-weight: 590; line-height: 1.45; }
 .checks-note { margin-top: 2px; color: var(--positive); font-size: 11px; line-height: 1.35; }
@@ -618,11 +620,13 @@ dialog[data-closing]::backdrop { opacity: 0; transition: opacity var(--motion-ex
   .assistant-actions button, .assistant-modes button, .assistant-turn-actions button, .question-list button, .assistant-pending button, .assistant-reply .source, .assistant-evidence summary { min-height: var(--touch-height); }
 }
 
-:root:not([data-motion="reduced"]) .assistant-pending .assistant-mark::after { animation: assistant-orbit 1.9s linear infinite; }
+:root:not([data-motion="reduced"]) .assistant-pending .assistant-mark .icon {
+  animation: assistant-pulse 1.8s ease-in-out infinite;
+}
 .assistant-exchange[data-enter="sent"] .user-question { animation: assistant-question-in var(--motion-tab) var(--ease-ui) both; }
 .assistant-exchange[data-enter="reply"] .assistant-reply { animation: assistant-reply-in var(--motion-navigation) var(--ease-ui) both; }
 .assistant-notice[data-enter="cancelled"] { animation: lift-in var(--enter) var(--ease-ui) both; }
-@keyframes assistant-orbit { to { transform: rotate(1turn); } }
+@keyframes assistant-pulse { 50% { opacity: .65; transform: scale(.85); } }
 @keyframes assistant-question-in { from { opacity: .14; transform: translate(8px, 4px) scale(.96); transform-origin: right bottom; } }
 @keyframes assistant-reply-in { from { opacity: .14; transform: translate(-6px, 4px) scale(.985); transform-origin: left top; } }
 

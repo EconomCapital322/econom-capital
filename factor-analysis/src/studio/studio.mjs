@@ -33,7 +33,7 @@ const state = {
   scenarioDay: null, portfolioDay: null, dealQuery: '', dealFilters: {}, dealSort: 'principal', dealPage: 0, draft: null, answer: null,
   mapping: null, preview: null, comparison: null, pair: null, pairDeal: null, health: null, generating: false,
   chart: 'waterfall', view: 'overview', portfolioTab: 'builder', portfolioJob: null, sourceFormat: 'csv',
-  question: '', assistantFactor: null, allowExternal: false, pending: null, assistantMessage: '',
+  question: '', assistantFactor: null, dialogConsent: false, pending: null, assistantMessage: '',
   assistantContext: null, dialogId: null, turns: [], summary: null, aiMode: 'auto',
   curveSelection: null,
 };
@@ -233,7 +233,7 @@ function swapWorkspace(workspace) {
   state.turns = [];
   state.summary = null;
   state.assistantMessage = '';
-  state.allowExternal = false;
+  state.dialogConsent = false;
   state.pending = null;
   state.sourceFormat = workspace?.periods ? 'zip' : 'csv';
 }
@@ -405,7 +405,7 @@ function setAssistantContext(context) {
   state.turns = saved?.turns ?? [];
   state.answer = saved?.answer ?? null;
   state.question = saved?.question ?? '';
-  state.allowExternal = false;
+  state.dialogConsent = false;
   state.assistantContext = context;
   if (context?.page === 'analysis' && state.summary?.analysisId !== context.analysisId) state.summary = null;
   assistant.innerHTML = assistantPanel(state);
@@ -449,12 +449,37 @@ function openAssistant(factor = null, curve = null, source, showEmpty = false) {
   if (changed || !wasOpen) animateContent(assistant.querySelector('.assistant-context'));
 }
 
+const consentKey = 'spectrum-deepseek-aggregate-consent';
+let consentWarning = '';
+
+function rememberedConsent(access) {
+  if (access !== 'aggregate' || consentWarning) return false;
+  try { return localStorage.getItem(consentKey) === '1'; }
+  catch { return false; }
+}
+
+function rememberConsent(enabled) {
+  try {
+    if (enabled) localStorage.setItem(consentKey, '1');
+    else localStorage.removeItem(consentKey);
+    consentWarning = '';
+  } catch {
+    consentWarning = enabled
+      ? 'Браузер не сохранил разрешение. Можно разрешать запросы только для текущего диалога.'
+      : 'Не удалось удалить разрешение из браузера. Очистите данные сайта.';
+  }
+}
+
+window.addEventListener('storage', event => {
+  if (event.key === consentKey || event.key === null) refreshAssistant();
+});
+
 function refreshAssistant() {
   const status = document.querySelector('#assistant-status');
   if (status) status.innerHTML = assistantStatus(state);
   const access = state.assistantContext?.access;
   const reason = deepSeekState(state.health, access);
-  if (reason) state.allowExternal = false;
+  if (reason) state.dialogConsent = false;
   const form = assistant.querySelector('#explain-form');
   if (!form) return;
   syncAssistantButtons();
@@ -466,7 +491,16 @@ function refreshAssistant() {
     : 'Автоматический режим, быстрый ответ и глубокий анализ доступны при подключении DeepSeek. Сейчас ответы формируются локально.';
   form.querySelector('#assistant-consent').hidden = Boolean(reason);
   form.elements.allowExternal.disabled = Boolean(reason);
-  form.elements.allowExternal.checked = state.allowExternal;
+  const remembered = !reason && rememberedConsent(access);
+  const allowed = state.dialogConsent || remembered;
+  form.elements.allowExternal.checked = allowed;
+  const remember = form.elements.rememberExternal;
+  remember.checked = remembered;
+  remember.disabled = !allowed || access !== 'aggregate';
+  remember.closest('label').hidden = remember.disabled;
+  const warning = form.querySelector('#assistant-storage-warning');
+  warning.hidden = Boolean(reason) || access !== 'aggregate' || !consentWarning;
+  warning.textContent = consentWarning;
   const modes = form.querySelector('#assistant-modes');
   modes.hidden = Boolean(reason) || access === 'restricted' || state.health?.researchModes === false;
   const limit = form.querySelector('#assistant-limits');
@@ -474,7 +508,7 @@ function refreshAssistant() {
   limit.textContent = access === 'restricted' ? 'Только разрешённые поля. Резюме формируется локально.'
     : 'Сервер использует единый режим ответа.';
   for (const button of modes.querySelectorAll('button')) {
-    button.disabled = !state.allowExternal || Boolean(state.pending);
+    button.disabled = !allowed || Boolean(state.pending);
     button.setAttribute('aria-pressed', String(button.dataset.key === state.aiMode));
   }
 }
@@ -901,7 +935,7 @@ function stopWaiting(message = '') {
 }
 
 function newDialogue() {
-  state.allowExternal = false;
+  state.dialogConsent = false;
   state.turns = [];
   state.dialogId = null;
   state.answer = null;
@@ -979,7 +1013,9 @@ async function ask(form, summary = false, regenerate = false) {
   const question = summary ? '' : prior?.question ?? String(values.get('question') || '').trim();
   const parentId = prior ? prior.parentId : state.dialogId;
   if (!summary && !question) return;
-  state.allowExternal = !deepSeekState(state.health, context.access) && values.has('allowExternal');
+  // Recheck stored permission at send time in case another tab revoked it.
+  const allowExternal = !deepSeekState(state.health, context.access) && values.has('allowExternal')
+    && (state.dialogConsent || rememberedConsent(context.access));
   if (!summary && !regenerate) {
     state.question = '';
     form.elements.question.value = '';
@@ -996,7 +1032,7 @@ async function ask(form, summary = false, regenerate = false) {
   try {
     const { key, title, subtitle, reportLabel, access, ...scope } = context;
     const response = await api('/api/explain', { body: { ...scope, question, summary,
-      dialogId: parentId, allowExternal: state.allowExternal && !(summary && access === 'restricted'),
+      dialogId: parentId, allowExternal: allowExternal && !(summary && access === 'restricted'),
       aiMode: form.querySelector('#assistant-modes').hidden ? 'auto' : state.aiMode, regenerate, progressId }, signal: controller.signal });
     if (controller.signal.aborted || state.assistantContext?.key !== key) return;
     if (response?.workspaceId !== scope.workspaceId || response.analysisId !== scope.analysisId || response.page !== scope.page) {
@@ -1731,7 +1767,13 @@ document.addEventListener('input', (event) => {
       state.question = element.value;
     }
     if (element.name === 'allowExternal') {
-      state.allowExternal = element.checked;
+      state.dialogConsent = element.checked;
+      if (!element.checked && element.form.elements.rememberExternal.checked) rememberConsent(false);
+      refreshAssistant();
+    }
+    if (element.name === 'rememberExternal' && !element.disabled && state.assistantContext?.access === 'aggregate') {
+      rememberConsent(element.checked);
+      state.dialogConsent = !element.checked || Boolean(consentWarning);
       refreshAssistant();
     }
   }

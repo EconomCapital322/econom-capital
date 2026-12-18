@@ -989,7 +989,16 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
       await replyGate;
       await route.continue();
     }, { times: 1 });
+    let showStage;
+    const stageGate = new Promise(resolve => { showStage = resolve; });
+    const reportStage = async route => {
+      await stageGate;
+      await route.fulfill({ json: { stage: 'factors' } });
+    };
+    // Keep interception active until the delayed answer has actually been released.
+    await page.route('**/api/explain-progress/*', reportStage);
     const exchange = assistant.locator('.assistant-exchange');
+    let initialTop, progressLayout;
     try {
       await assistant.getByRole('button', { name: 'Какие факторы главные?' }).click();
       await exchange.getByText('Готовлю ответ…', { exact: true }).waitFor();
@@ -997,10 +1006,25 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
       assert.equal(await exchange.locator('.assistant-reply').count(), 0);
       assert.equal(await exchange.locator('.assistant-pending').evaluate(element =>
         element.getAnimations({ subtree: true }).some(animation => animation.playState === 'running')), true);
+      const pending = exchange.locator('.assistant-pending');
+      initialTop = await pending.locator('.assistant-mark').evaluate(element => element.offsetTop);
+      showStage();
+      await pending.getByText('Изучаю факторный анализ', { exact: true }).waitFor();
+      progressLayout = await pending.evaluate(element => ({
+        badgeTop: element.querySelector('.assistant-mark').offsetTop,
+        starAnimated: element.querySelector('.assistant-mark .icon').getAnimations().some(a => a.playState === 'running'),
+        cancelLeft: element.querySelector('button').offsetLeft,
+        stageLeft: element.querySelector('[data-research-stage]').offsetLeft,
+      }));
     } finally {
+      showStage();
       releaseReply();
     }
     await assistant.getByText('Показаны проверенные факты расчёта.', { exact: true }).waitFor();
+    await page.unroute('**/api/explain-progress/*', reportStage);
+    assert.equal(progressLayout.badgeTop, initialTop, 'Progress must not move the AI badge');
+    assert.ok(progressLayout.starAnimated, 'The star animates inside the stationary badge');
+    assert.equal(progressLayout.cancelLeft, progressLayout.stageLeft);
     assert.equal(await exchange.getByRole('article', { name: 'Ответ «Спектра»' }).getByText('Спектр AI').count(), 1);
     assert.equal(await exchange.getAttribute('data-enter'), 'reply');
     const followup = 'А без них?\nПоясни одним абзацем.';
@@ -1789,6 +1813,61 @@ test('recovers the current revision, clears stale holdings, and scopes external 
     assert.equal(await consent.isChecked(), false);
     assert.equal((await ask()).allowExternal, false);
 
+    // Saving permission is optional and applies only to demo data and public curves.
+    configured = true;
+    const reopenAssistant = async () => {
+      await page.reload();
+      await page.locator('#waterfall').waitFor();
+      await page.locator('[data-action=open-global-assistant]').click();
+      await consent.waitFor();
+    };
+    await reopenAssistant();
+    const remember = page.getByRole('checkbox', { name: 'Запомнить в этом браузере' });
+    assert.equal(await consent.isChecked(), false);
+    await consent.check();
+    assert.equal(await remember.count(), 1);
+    assert.equal(await remember.isChecked(), false);
+    await remember.check();
+    await page.setViewportSize({ width: 320, height: 750 });
+    await record(page, '14-remember-deepseek-mobile', undefined, false);
+    assert.ok(await remember.isVisible());
+    assert.ok(await page.locator('#explain-form').evaluate(form => form.scrollWidth <= form.clientWidth + 1));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    assert.equal((await ask()).allowExternal, true);
+    await page.locator('[data-action=new-dialogue]').click();
+    assert.ok(await consent.isChecked() && await remember.isChecked());
+    await page.locator('[data-route=scenarios]').click();
+    await page.locator('.scenario-layout').waitFor();
+    assert.ok(await consent.isChecked() && await remember.isChecked());
+    await page.locator('[data-route=analysis]').click();
+    await reopenAssistant();
+    assert.ok(await consent.isChecked() && await remember.isChecked());
+    assert.equal((await ask()).allowExternal, true);
+    await remember.uncheck();
+    assert.ok(await consent.isChecked(), 'Forgetting keeps the current dialogue permission.');
+    await page.locator('[data-action=new-dialogue]').click();
+    assert.equal(await consent.isChecked(), false);
+    await consent.check();
+    await remember.check();
+    await consent.uncheck();
+    await reopenAssistant();
+    assert.equal(await consent.isChecked(), false);
+    assert.equal((await ask()).allowExternal, false);
+    await consent.check();
+    await remember.check();
+
+    // Permission saved for demo data must not opt in an allowlisted upload.
+    const work = await (await page.request.get(origin + '/api/workspace')).json();
+    await page.route('**/api/workspace', route => route.fulfill({
+      json: { ...work, assistantAccess: 'restricted' },
+    }), { times: 1 });
+    await reopenAssistant();
+    assert.equal(await consent.isChecked(), false);
+    await consent.check();
+    assert.equal(await remember.isVisible(), false);
+    await reopenAssistant();
+    assert.ok(await consent.isChecked() && await remember.isChecked());
+
     // The local server retains its real default upload policy despite the configured UI fixture.
     configured = true;
     await page.goto(origin + '/#data');
@@ -1803,6 +1882,7 @@ test('recovers the current revision, clears stale holdings, and scopes external 
     await page.locator('[data-action=open-global-assistant]').click();
     await page.locator('#assistant-offline summary').getByText('Только локально').waitFor();
     assert.equal(await consent.isEnabled(), false);
+    assert.equal(await remember.isVisible(), false);
     assert.equal(await modes.isVisible(), false);
     assert.equal((await ask()).allowExternal, false);
     assert.deepEqual(errors, []);
