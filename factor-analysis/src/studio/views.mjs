@@ -3,7 +3,7 @@ import { snapshotDates } from './portfolio-dates.mjs';
 
 const icon = (name) => `<svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-${name}"/></svg>`;
 
-export const pages = { analysis: 'Факторный анализ', scenarios: 'Стресс-сценарии', portfolio: 'Портфель', data: 'Данные и источники', curves: 'Кривые доходности' };
+export const pages = { curves: 'Кривые доходности', portfolio: 'Портфель', scenarios: 'Стресс-сценарии', analysis: 'Факторный анализ', data: 'Данные и источники' };
 const commonTabs = { timeline: 'Динамика', contributions: 'Вклады' };
 export const codes = { parallel_up: 'Общий рост ставок', parallel_down: 'Общее снижение ставок', steepener: 'Увеличение наклона кривой',
   flattener: 'Уменьшение наклона кривой', short_rate_up: 'Рост краткосрочных ставок', short_rate_down: 'Снижение краткосрочных ставок' };
@@ -518,7 +518,14 @@ export function analysisPage(state) {
           ${link('#data', 'Загрузить историю')}</div></div>
       <div><h2>Демонстрационный расчёт</h2><p class="sub">Синтетические сделки за семь дат и учебные кривые. Подключение к MOEX не требуется.</p>
         <button type="button" class="text-button" data-action="demo" ${state.generating ? 'disabled' : ''}>Рассчитать демопример${icon('arrow')}</button></div>
-      </section>`;
+      </section>
+      <section class="workflow" aria-labelledby="workflow-title"><h2 class="workflow-title" id="workflow-title">Как устроен расчёт</h2>
+        <ol class="workflow-steps">
+          <li><a href="#curves"><b>1</b><strong>Кривые доходности</strong><span>Ставки MOEX, базовая и шесть стрессовых кривых</span></a></li>
+          <li><a href="#portfolio"><b>2</b><strong>Портфель</strong><span>Сделки и договорные платежи на отчётные даты</span></a></li>
+          <li><a href="#scenarios"><b>3</b><strong>Стресс-сценарии</strong><span>PV базы и ΔPV для шести шоков ставок</span></a></li>
+          <li aria-current="step"><div><b>4</b><strong>Факторный анализ</strong><span>Что изменило NPV между двумя датами</span></div></li>
+        </ol></section>`;
   }
   const r = work.report;
   const header = analysisHeader(state);
@@ -1206,7 +1213,7 @@ export function scenarioPage(state) {
       <section class="rate-panel">
         <h2>Кривые ставок</h2>
         <ul class="legend"><li><i class="swatch"></i>Базовая</li><li><i class="swatch selected ${tone(active.delta)}"></i>${esc(codes[active.code])}</li></ul>
-        ${lineChart([{ name: 'Базовая', color: 'var(--chart-total)', points: plotted('base') },
+        ${lineChart([{ name: 'Базовая', color: 'var(--curve-base)', points: plotted('base') },
           { name: codes[active.code], color: active.delta < 0 ? 'var(--chart-negative)' : 'var(--chart-positive)', points: plotted(active.code), dash: '6 4', morph: true }],
           { title: 'Базовая и выбранная стрессовая кривые', unit: '%', xLabel: 'Срок (логарифмическая шкала)', yLabel: 'Доходность, % годовых', tall: true,
             domain: curveDomain, motionKey: `${work.id}:${item.date}:curves`, inspect: true })}
