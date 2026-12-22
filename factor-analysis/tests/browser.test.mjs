@@ -830,8 +830,8 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     await page.getByRole('heading', { name: 'ΔPV · Увеличение наклона кривой' }).waitFor();
     const periodBeforeModeSwitch = await applied.locator('li').first().textContent();
     const reportModes = page.getByRole('group', { name: 'Сменить режим отчёта', exact: true });
-    await page.getByRole('button', { name: 'ML-анализ', exact: true }).click();
-    await reportModes.getByRole('button', { name: 'ML-анализ', exact: true, pressed: true }).waitFor();
+    await page.getByRole('button', { name: 'ML сделок', exact: true }).click();
+    await reportModes.getByRole('button', { name: 'ML сделок', exact: true, pressed: true }).waitFor();
     assert.equal(await applied.locator('li').first().textContent(), periodBeforeModeSwitch);
     await page.getByRole('button', { name: 'Расчётный', exact: true }).click();
     await reportModes.getByRole('button', { name: 'Расчётный', exact: true, pressed: true }).waitFor();
@@ -840,7 +840,7 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     await settings.getByLabel('Показатель').selectOption('npv');
     assert.equal(await reportModes.getByRole('button', { name: 'Расчётный', exact: true }).getAttribute('aria-pressed'), 'true');
     await settings.getByRole('button', { name: 'Рассчитать вклады' }).click();
-    await reportModes.getByRole('button', { name: 'ML-анализ', exact: true, pressed: true }).waitFor();
+    await reportModes.getByRole('button', { name: 'ML сделок', exact: true, pressed: true }).waitFor();
     await openResearch.click();
     await page.getByRole('button', { name: 'Качество', exact: true }).click();
     await page.getByRole('heading', { name: 'Проверка качества модели' }).waitFor();
@@ -1559,7 +1559,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
   }
 });
 
-test('offline demo opens a traceable report, restores the assistant and zooms only the visible tenors', { timeout: 95_000 }, async () => {
+test('offline demo opens a traceable report, restores the assistant and zooms only the visible tenors', { timeout: 160_000 }, async () => {
   const data = await mkdtemp(join(tmpdir(), 'spectrum-offline-'));
   const server = spawn(python, ['-m', 'service.server', '--port', '0'], {
     env: { ...process.env, SPECTRUM_DATA_DIR: data, SPECTRUM_CURVES_DIR: join(data, 'curves-cache'),
@@ -1651,6 +1651,37 @@ test('offline demo opens a traceable report, restores the assistant and zooms on
     assert.ok(Math.abs(rendered - r2) < 0.000006);
     await page.locator('.validation-history summary').click();
     await page.getByRole('img', { name: 'Динамика ошибки на контрольных датах' }).waitFor();
+    await page.locator('[data-action="change-mode"][data-key="structure"]').click();
+    await action('study').click({ timeout: 15_000 });
+    await page.locator('.study-totals').waitFor({ timeout: 75_000 });
+    const current = (await (await page.request.get(origin + '/api/workspace')).json()).report;
+    assert.equal(current.mode, 'valuation');
+    assert.equal(current.scenario, 'base');
+    assert.equal(current.change, work.report.change);
+    const study = current.structureML;
+    assert.equal(study.synthetic, true);
+    assert.equal(study.trainingRows + study.controlRows, study.observations);
+    assert.equal(study.windows, 8);
+    assert.ok(study.controlThrough < current.before);
+    assert.ok(Math.abs(study.fixedChange + study.repricing - current.change) < 1e-6);
+    assert.equal(study.interactions.filter(row => row.priority).length, 4);
+    for (const kind of ['shap', 'pdp', 'ice', 'ale']) {
+      await page.locator('#effect-plot').selectOption(kind);
+      await page.locator('#effect-detail svg').first().waitFor();
+    }
+    await page.locator('button[data-action="overview"]').click();
+    await page.locator('.balance-overview').waitFor();
+    for (const side of Object.values(current.balance)) {
+      assert.ok(side.added.count > 0 && side.removed.count > 0);
+    }
+    await page.locator('.balance-overview [data-action="balance-deals"][data-key="removed"][data-side="LIABILITY"]').click();
+    await page.locator('#deal-attribution-results table').waitFor();
+    assert.equal(await page.locator('#deal-attribution-form select[name=side]').inputValue(), 'LIABILITY');
+    assert.equal(await page.locator('#deal-attribution-form select[name=group]').inputValue(), 'removed');
+    assert.equal(await page.locator('#deal-attribution-results tbody tr').count(), current.balance.LIABILITY.removed.count);
+    await page.locator('[data-action="tab"][data-key="balance"]').click();
+    await page.locator('#balance-detail').waitFor();
+    assert.equal(await page.locator('.balance-detail').count(), 2);
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();

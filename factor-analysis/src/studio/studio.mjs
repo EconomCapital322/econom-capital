@@ -85,7 +85,7 @@ function syncBusy() {
   // Resolve the current controls each time. Navigation can replace a form while a job is running.
   for (const control of document.querySelectorAll(
     '#generate-form [type="submit"], #compare-form [type="submit"], [data-action="change-mode"], [data-action="demo"], ' +
-    '[data-action="curve-revalue"], [data-action="diagnostics"], .upload-form input')) {
+    '[data-action="curve-revalue"], [data-action="diagnostics"], [data-action="study"], .upload-form input')) {
     control.disabled = state.generating;
   }
   for (const control of studioScreen.querySelectorAll('#mapping-form button')) {
@@ -215,6 +215,7 @@ function swapWorkspace(workspace) {
   state.workspace = workspace;
   state.workspaceError = '';
   state.tab = 'timeline';
+  state.balanceFilter = null;
   state.pair = null;
   state.pairDeal = null;
   state.comparison = null;
@@ -345,6 +346,10 @@ function assistantScope(factor, curve) {
     title = factor?.label ?? metricName(work);
     subtitle = day(report.before) + ' — ' + day(report.after);
     reportLabel = [metricName(work), report.mode === 'valuation' ? 'Расчётный анализ' : 'ML-анализ'].join(' · ');
+    if (!factor && state.view === 'details' && state.tab === 'structure') {
+      title = 'ML баланса';
+      reportLabel = 'Изменение NPV при фиксированной кривой';
+    }
     if (!factor && state.view === 'details' && state.tab === 'effects' && report.effects?.length) {
       const selected = report.effects.find(item => item.key === state.effect)
         ?? report.effects.find(item => item.points?.length) ?? report.effects[0];
@@ -557,6 +562,7 @@ function selectTab(tab, focus = false) {
   const direction = Math.sign(tabs.indexOf(tab) - tabs.indexOf(state.tab)) || 1;
   if (state.tab !== tab) state.assistantFactor = null;
   state.tab = tab;
+  state.balanceFilter = null;
   if (state.view === 'details') {
     history.replaceState(history.state, '', '#' + analysisLocation());
     displayedPage = analysisLocation();
@@ -571,6 +577,13 @@ function selectTab(tab, focus = false) {
     control.setAttribute('aria-pressed', String(control.dataset.key === tab));
     if (focus && control.dataset.key === tab) control.focus({ preventScroll: true });
   }
+  for (const control of studioScreen.querySelectorAll('[data-action="change-mode"]')) {
+    const current = tab === 'structure' ? 'structure' : state.workspace.report.mode;
+    control.setAttribute('aria-pressed', String(control.dataset.key === current));
+  }
+  syncIndicators(studioScreen.querySelector('.overview-header'));
+  const modeLabel = studioScreen.querySelector('[data-report-mode]');
+  if (modeLabel) modeLabel.textContent = tab === 'structure' ? 'ML баланса' : modeLabel.dataset.reportMode;
   syncIndicators(target.parentElement);
   if (tab === 'instruments') void loadInstruments();
   // Animate the heading so the interactive content keeps a stable hit area.
@@ -657,6 +670,10 @@ async function followJob(id, kind = 'report', portfolioSettings = null, onError 
         } else {
           const workspaceChanged = state.workspace?.id !== latest.id;
           swapWorkspace(latest);
+          if (kind === 'structure') {
+            state.view = 'details';
+            state.tab = 'structure';
+          }
           if (workspaceChanged && kind !== 'portfolio') state.curveSelection = null;
           if (kind === 'portfolio') {
             if (latest.periods.some((p) => p.date === state.curveSelection?.reportDate && p.runId === state.curveSelection.runId)) {
@@ -792,11 +809,31 @@ async function analyze(form, config = false) {
     applyComparison(form, false);
     settings.close();
   }
-  await launch('/api/analyze', body, body.mode === 'valuation' ? 'Проверяем выгрузки и рассчитываем вклады.' : 'Подбираем модель и проверяем её на датах сравнения.');
+  const structure = !config && state.view === 'details' && state.tab === 'structure'
+    && body.mode === 'valuation' && body.target === 'npv';
+  await launch('/api/analyze', body, body.mode === 'valuation' ? 'Проверяем выгрузки и рассчитываем вклады.'
+    : 'Подбираем модель и проверяем её на датах сравнения.', structure ? 'structure' : undefined);
 }
 
 async function changeReportMode(mode) {
   const work = state.workspace, report = work?.report;
+  if (!report || state.generating) return;
+  if (mode === 'structure') {
+    if (report.mode === 'valuation' && report.scenario === 'base' && report.balance) {
+      openFactSource('#structure-study');
+    } else {
+      await launch('/api/analyze', { workspaceId: work.id, analysisId: report.analysisId, before: report.before,
+        after: report.after, mode: 'valuation', target: 'npv', scenario: 'base', background: true },
+      'Сверяем базовый NPV для анализа структуры.', 'structure');
+    }
+    return;
+  }
+  if (mode === 'valuation' && report.mode === mode && state.tab === 'structure') {
+    state.view = 'overview';
+    state.tab = 'timeline';
+    navigate('analysis');
+    return;
+  }
   if (state.generating || !work?.periods || !report || report.mode === mode || !['valuation', 'ml'].includes(mode)) return;
   const targets = mode === 'valuation' ? ['npv', 'stress_delta'] : work.options.targets;
   const target = targets.includes(report.target) ? report.target : targets[0];
@@ -1141,6 +1178,11 @@ async function loadInstruments(page = 1) {
   if (!form || !results) return;
   const work = state.workspace;
   const serial = ++instrumentRequest;
+  if (state.balanceFilter) {
+    form.elements.group.value = state.balanceFilter.group;
+    form.elements.side.value = state.balanceFilter.side;
+    state.balanceFilter = null;
+  }
   const params = new URLSearchParams(new FormData(form));
   params.set('page', page);
   const restoreFocus = results.contains(document.activeElement);
@@ -1348,11 +1390,11 @@ function openFactSource(key, detail, date) {
   }
   const targetTab = { '#quality': 'quality', '#importance': 'importance', '#interactions': 'interactions',
     '#higher-order': 'interactions', '#effects': 'effects', '#cash-details': 'cash', '#valuation-detail': 'contributions',
-    '#deal-attribution': 'instruments' }[key];
+    '#deal-attribution': 'instruments', '#balance-detail': 'balance', '#structure-study': 'structure' }[key];
   if (targetTab && Object.hasOwn(reportTabs(state.workspace), targetTab)) state.tab = targetTab;
   state.view = key === '#waterfall' ? 'overview' : key === '#analysis-methodology' ? 'method' : 'details';
   const anchors = ['#waterfall', '#quality', '#interactions', '#higher-order', '#effects', '#cash-details',
-    '#valuation-detail', '#analysis-methodology', '#deal-attribution'];
+    '#valuation-detail', '#analysis-methodology', '#deal-attribution', '#balance-detail', '#structure-study'];
   const source = key === '#higher-order' && /^\d+$/.test(detail) ? '#triple-' + detail : key;
   navigate('analysis', () => {
     if (key === '#deal-attribution' && detail) {
@@ -1480,6 +1522,15 @@ function action(element) {
     }
   }
   if (kind === 'instrument-page') void loadInstruments(Number(key));
+  if (kind === 'balance-deals') {
+    state.balanceFilter = { side: element.dataset.side, group: key };
+    openFactSource('#deal-attribution');
+  }
+  if (kind === 'study') {
+    const work = state.workspace;
+    void launch('/api/diagnostics', { workspaceId: work.id, analysisId: work.report.analysisId, kind: 'structure' },
+      'Проверяем историю портфеля.', 'structure');
+  }
   if (kind === 'diagnostics') void diagnostics();
   if (kind === 'check-mapping') void checkMapping(element.form);
   if (kind === 'pair') {

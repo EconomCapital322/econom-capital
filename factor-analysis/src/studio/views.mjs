@@ -1,5 +1,6 @@
 import { bars, divergingBars, expandChart, gapAmount, lineChart, numberMarkup, waterfall, day, esc, exact, n, short, signed, signedDecimal, tone } from './charts.mjs';
 import { snapshotDates } from './portfolio-dates.mjs';
+import { balanceOverview, balanceDetails, structurePanel } from './balance.mjs';
 
 const icon = (name) => `<svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-${name}"/></svg>`;
 
@@ -56,7 +57,8 @@ const statuses = { verified: 'Сверено с калькулятором', sta
   caution: 'Требуется осторожность', insufficient: 'Недостаточно данных', unavailable: 'Анализ недоступен' };
 const statusBadge = (status) => `<span class="result-status ${esc(status ?? 'caution')}">${icon(['verified', 'stable'].includes(status) ? 'check' : 'info')}${statuses[status] ?? statuses.caution}</span>`;
 export const reportTabs = (work) => work?.report?.mode === 'valuation'
-  ? { ...commonTabs, instruments: 'Сделки', cash: 'Денежные потоки' }
+  ? { ...commonTabs, ...(work.report.balance ? { balance: 'Баланс' } : {}), instruments: 'Сделки', cash: 'Денежные потоки',
+      ...(work.report.balance && work.report.scenario === 'base' ? { structure: 'ML баланса' } : {}) }
   : { ...commonTabs, importance: 'Важность', effects: 'Зависимости', interactions: 'Взаимодействия', quality: 'Качество' };
 const reportUrl = (work, filename) => exportUrl(work, 'reports/' + work.report.analysisId + '/' + filename);
 const stressOptions = (value) => Object.entries(codes).map(([key, label]) => option(key, label, value)).join('');
@@ -255,7 +257,7 @@ function originLabel(work) {
     title="Открыть источники расчёта">${label}</button>`;
 }
 
-function reportScope(work, showMode) {
+function reportScope(work, showMode, structure) {
   const r = work.report;
   const curves = [...new Set(work.periods?.filter((item) => item.date === r.before || item.date === r.after)
     .map((item) => curveSources[item.curveSource] ?? 'Сохранённые кривые') ?? [])];
@@ -263,7 +265,7 @@ function reportScope(work, showMode) {
     : work.filename ?? 'Загруженный CSV';
   return `<ul class="report-scope" aria-label="Применённые параметры">
     <li>${day(r.before)} — ${day(r.after)}</li><li title="${esc(source)}">${esc(source)}</li>
-    ${showMode ? `<li>${modeLabels[r.mode] ?? modeLabels.ml}</li>` : ''}
+    ${showMode ? `<li data-report-mode="${modeLabels[r.mode] ?? modeLabels.ml}">${structure ? 'ML баланса' : modeLabels[r.mode] ?? modeLabels.ml}</li>` : ''}
     ${r.aggregationDetail ? `<li>${esc(r.aggregationDetail.label)}</li>` : ''}
   </ul>`;
 }
@@ -406,7 +408,7 @@ export function comparisonPanel(state) {
         <div class="field mode-field"><span>Режим анализа</span><input type="hidden" name="mode" value="${mode}">
           ${work.periods ? segments('analysis-mode', mode, [['valuation', modeLabels.valuation], ['ml', modeLabels.ml]], 'Режим анализа')
             : '<span class="fixed-mode">Анализ зависимостей (ML)</span>'}
-          <p class="note">${mode === 'valuation' ? 'Сравнение договорных потоков и кривых ставок.' : 'Оценка вклада признаков в изменение прогноза модели.'}</p></div>
+          <p class="note">${mode === 'valuation' ? 'Сравнение договорных потоков и кривых ставок. Для ML баланса выберите NPV базы.' : 'Оценка вклада признаков в изменение прогноза модели.'}</p></div>
         <label class="field">${['ratio', 'share'].includes(prefs.aggregation) && mode === 'ml' ? 'Числитель' : 'Показатель'}<select id="metric" name="target">${available.map((key) =>
           option(key, key === 'stress_delta' ? 'ΔPV стресса к базе' : titleOf(work, key), target)).join('')}</select></label>
         ${mode === 'ml' ? aggregationFields(work, prefs, target) : ''}
@@ -455,6 +457,12 @@ export function methodologyContent(work) {
   const metricTotals = r.aggregationDetail;
   return `<div class="methodology-intro"><h3>Формулы разложения</h3><p class="note">${description}</p>
     <pre class="formula">${esc(equations.join('\n'))}</pre>
+    ${r.balance ? `<h3>Структура баланса</h3>
+      <p class="note">По каждой стороне среднее равно сумме произведений значений на модули остатков, делённой на сумму этих модулей.
+      Срок — дни от даты снимка до погашения. Сначала из начального состава исключаем выбывшие сделки, затем учитываем
+      изменения весов и условий общих договоров и добавляем новые. Изменения средних выражены в процентных пунктах и днях.</p>
+      <p class="note">В ML баланса потоки на обе даты оцениваются по начальным дисконт-факторам в относительных бакетах.
+      Переоценка конечных потоков дополняет эту величину до изменения NPV. Это второе разложение той же суммы.</p>` : ''}
     ${metricTotals ? `<div id="aggregation-detail">${table([['Снимок'], ['Числитель', 'num'], ['Знаменатель', 'num']],
       [['before', r.before], ['after', r.after]].map(([key, date]) => `<tr><th scope="row">${day(date)}</th>
         <td class="num">${n(Number(metricTotals[key].numerator))}</td><td class="num">${n(Number(metricTotals[key].denominator))}</td></tr>`),
@@ -474,8 +482,9 @@ function analysisHeader(state) {
     const back = action === 'overview' && !current ? ' aria-label="К обзору"' : '';
     return `<button type="button" data-action="${action}" aria-pressed="${current}"${back}>${label}</button>`;
   }).join('');
-  const modes = work.periods ? segments('change-mode', work.report.mode,
-    [['valuation', 'Расчётный'], ['ml', 'ML-анализ']], 'Сменить режим отчёта', generating) : '';
+  const structural = view === 'details' && state.tab === 'structure';
+  const modes = work.periods ? segments('change-mode', structural ? 'structure' : work.report.mode,
+    [['valuation', 'Расчётный'], ['structure', 'ML баланса'], ['ml', 'ML сделок']], 'Сменить режим отчёта', generating) : '';
   return `<header class="overview-header">
     <div class="analysis-levels" role="group" aria-label="Факторный анализ">${levels}</div>
     <div class="overview-tools">${originLabel(work)}${modes ? `<span class="mode-caption" aria-hidden="true">Метод</span>${modes}` : ''}
@@ -530,7 +539,7 @@ export function analysisPage(state) {
   }
   const r = work.report;
   const header = analysisHeader(state);
-  const scope = reportScope(work, view !== 'overview' || !work.periods);
+  const scope = reportScope(work, view !== 'overview' || !work.periods, view === 'details' && tab === 'structure');
   if (view === 'method' || view === 'details') {
     const method = view === 'method';
     const menu = Object.entries(reportTabs(work)).map(([key, label]) =>
@@ -556,6 +565,7 @@ export function analysisPage(state) {
   return `<div class="report-layout">${heading('Факторный анализ', question)}${header}
     <div class="report-sheet overview-sheet">
       ${reportSummary(work)}
+      ${r.balance ? balanceOverview(r) : ''}
       <section class="attribution" id="waterfall">
         <header class="chart-head"><div class="chart-title"><h2 id="overview-chart-title">${reportChartTitles[chart]}</h2>
           ${chart === 'timeline' ? '' : `<ul class="chart-key" aria-label="Обозначения"><li><i class="key-total"></i>Значение на дату</li><li><i class="key-up"></i>Увеличили показатель</li><li><i class="key-down"></i>Уменьшили показатель</li></ul>`}</div>
@@ -607,6 +617,8 @@ function instrumentPanel(work) {
       <label class="field">ID сделки<input name="q" type="search" maxlength="120" placeholder="Например, 120"></label>
       <label class="field">Состав<select name="group"><option value="">Все сделки</option><option value="common">Общие</option>
         <option value="added">Новые</option><option value="removed">Выбывшие</option></select></label>
+      <label class="field">Сторона<select name="side"><option value="">Обе стороны</option>
+        <option value="ASSET">Активы</option><option value="LIABILITY">Пассивы</option></select></label>
       <label class="field">Сортировка<select name="sort"><option value="change">По модулю изменения</option>
         <option value="cash">По модулю вклада потоков</option><option value="discount">По модулю вклада весов</option>
         <option value="id">По ID</option></select></label>
@@ -624,12 +636,18 @@ export function instrumentResults(work, data) {
   const sides = { ASSET: 'Актив', LIABILITY: 'Обязательство' };
   const rows = data.rows.map((row) => {
     const date = row.group === 'removed' ? work.report.before : work.report.after;
+    const pair = (key, suffix) => ['Before', 'After'].map(end => {
+      const value = row[key + end];
+      return value == null ? '—' : fmt(Number(value), suffix);
+    }).join(' → ');
     return `<tr><th scope="row"><button class="text-button" type="button" data-action="flow" data-key="${esc(row.id)}"
       data-date="${date}" aria-label="Платежи по сделке ${esc(row.id)}">${esc(row.id)}</button></th>
       <td>${sides[row.side]} · ${labels[row.group]}</td>
+      <td class="num">${pair('balance', ' ₽')}</td><td class="num">${pair('rate', ' %')}</td><td class="num">${pair('days', ' дн.')}</td>
       ${fields.map((key) => `<td class="num ${key === 'change' ? tone(row[key]) : ''}" title="${esc(row[key])}">${esc(signedDecimal(row[key], unit))}</td>`).join('')}</tr>`;
   });
-  return table([['ID сделки'], ['Состав'], [`${metric} в начале`, 'num'], [`${metric} в конце`, 'num'], ['Изменение', 'num'],
+  return table([['ID сделки'], ['Состав'], ['Остаток, начало → конец', 'num'], ['Ставка', 'num'], ['До погашения', 'num'],
+    [`${metric} в начале`, 'num'], [`${metric} в конце`, 'num'], ['Изменение', 'num'],
     ['Потоки', 'num'], ['Веса', 'num'], ['Вход / выход', 'num'], ['Невязка', 'num']],
   rows, 'Разложение изменения по сделкам') + `<div class="instrument-pagination">
     <span class="note" role="status">${n(data.total)} сделок · страница ${data.page} из ${data.pages}</span>
@@ -896,6 +914,12 @@ export function analysisTab(state) {
   const { workspace: work, tab } = state;
   const r = work.report;
   const unit = modelUnitOf(work);
+  if (tab === 'balance' && r.balance) return balanceDetails(r, table);
+  if (tab === 'structure' && r.balance) {
+    const model = r.structureML;
+    const study = model?.effects ? { ...work, options: { labels: model.labels }, report: model } : null;
+    return structurePanel(work, table, state.generating, study ? effectPanel(state, study, ' ₽ / млн') : '');
+  }
   if (tab === 'cash') return cashFlowDetail(work, unit, state.generating);
   if (tab === 'instruments') return instrumentPanel(work);
   if (tab === 'contributions') return `<div class="research-contributions">${divergingBars(bridge(work), { unit: changeUnitOf(work), active: state.factor })}</div>` + contributionTable(work);
@@ -1010,6 +1034,10 @@ export function assistantPanel(state) {
     ? [metricQuestion(work), 'Как повлияла кривая ставок?', 'Как повлияли погашения?']
     : ['Какие факторы главные?', context?.analysisFocus?.kind === 'effect'
         ? 'Какая форма зависимости у выбранного признака?' : 'Какие факторы взаимодействуют?', 'Насколько надёжен результат?'];
+  if (work?.report?.balance) {
+    analysisQuestions.push('Как изменились средневзвешенные ставки и сроки?', 'Какие активы и пассивы появились и выбыли?');
+    if (work.report.structureML) analysisQuestions.push('Что показала модель баланса?');
+  }
   const questions = context?.page === 'analysis' ? analysisQuestions : pageQuestions[context?.page];
   const header = `<div class="assistant-resize" role="separator" tabindex="0" aria-label="Ширина помощника" aria-orientation="vertical" data-assistant-resize></div>
     <div class="assistant-top">
@@ -1258,7 +1286,7 @@ function input(name, label, value, limits) {
 
 export const defaultPortfolio = {
   count: 120, monthly: 16, periods: 7, valuationDate: '2026-10-30', seed: '4317', amountMin: 200000, amountMax: 1100000,
-  termMin: 12, termMax: 84, rateMin: 10, rateMax: 19, liabilityShare: 0, annuity: 60, linear: 30, bullet: 10,
+  termMin: 1, termMax: 36, rateMin: 10, rateMax: 19, liabilityShare: 40, annuity: 60, linear: 30, bullet: 10,
   fixed: 70, floating: 30, benchmark: 14, termProfile: 'uniform',
 };
 const termProfiles = { uniform: 'Равномерно', short: 'Больше коротких', long: 'Больше длинных' };
@@ -1477,7 +1505,7 @@ export function holdingsOverview(overview, periods) {
   const names = [['Активы', 'ASSET'], ['Обязательства', 'LIABILITY']];
   const groups = [['Тип ставок', 'rate_type'], ['Схема платежей', 'payment_type'], ['Срок до погашения', 'terms']];
   return `<dl class="holdings-metrics">${names.map(([name, type]) => `<div><dt>${name} · ${n(sides[name] ?? 0)} сделок</dt>
-    <dd title="${fmt(Number(principal[type]), ' ₽')}">${compact(Number(principal[type]), ' ₽')}</dd></div>`).join('')}
+    <dd title="${fmt(Number(principal[type] ?? NaN), ' ₽')}">${compact(Number(principal[type] ?? NaN), ' ₽')}</dd></div>`).join('')}
     <div><dt>История</dt><dd>${dateCountLabel(periods.length)}</dd></div></dl>
     <p class="note">Остаток основного долга по действующим сделкам на выбранную дату.</p>
     <details class="details"><summary>Структура по ставкам, платежам и срокам</summary><div class="holding-distributions">
@@ -1489,7 +1517,7 @@ export function dealTable(data) {
   if (!data.rows.length) return '<p class="note">Сделок с такими параметрами нет. Измените поиск или сбросьте фильтры.</p>';
   const cols = [['ID'], ['Остаток', 'num'], ['Ставка, %', 'num'], ['Срок, лет', 'num'], ['График'], ['Сторона'], ['PV базы', 'num']];
   const lines = data.rows.map((row) => `<tr><th scope="row"><button class="ghost" type="button" aria-haspopup="dialog" data-action="flow" data-key="${esc(row.deal_id)}">${esc(row.deal_id)}</button></th>
-    <td class="num">${exact(+row.principal, ' ₽')}</td><td class="num">${n(+row.contract_rate)}</td><td class="num">${n(+row.term_years)}</td>
+    <td class="num">${exact(Number(row.principal || NaN), ' ₽')}</td><td class="num">${n(Number(row.contract_rate || NaN))}</td><td class="num">${n(Number(row.term_years || NaN))}</td>
     <td>${esc(row.payment_type)}</td><td>${row.side === 'LIABILITY' ? 'Обязательство' : 'Актив'}</td><td class="num">${exact(+row.npv, ' ₽')}</td></tr>`);
   const count = Math.ceil(data.size / data.pageSize);
   return table(cols, lines, 'Найденные сделки') + `<div class="pagination">

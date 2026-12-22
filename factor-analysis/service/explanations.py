@@ -359,6 +359,43 @@ def summary_facts(facts):
     return [key for key in main if key in facts], details, limits
 
 
+def balance_filters(text):
+    asset = bool(re.search(r'\bактив(?:ы|а|ов|у|ам|ами|е|ах)?\b', text))
+    liability = 'пассив' in text or 'обязательств' in text
+    added = any(word in text for word in ('новы', 'попол', 'откры', 'появ'))
+    removed = any(word in text for word in ('выбы', 'ушли', 'закры'))
+    side = '' if asset == liability else ('ASSET' if asset else 'LIABILITY')
+    group = '' if added == removed else ('added' if added else 'removed')
+    return side, group, asset or liability, added or removed
+
+
+def balance_question(facts, text, report):
+    if 'balance.method' not in facts:
+        return None
+    if (('модел' in text or 'ml' in text or 'взаимодейств' in text) and ('баланс' in text or 'структур' in text)
+            or 'фиксированн' in text and 'крив' in text):
+        if 'model.balance.result' in facts:
+            pairs = any(word in text for word in ('взаимодейств', 'парн', 'совместн'))
+            details = first_keys(facts, 'model.balance.pair_') if pairs else first_keys(facts, 'model.balance.factor_')[:3]
+            return first_keys(facts, 'model.balance.result', 'model.balance.quality'), details, ['model.balance.limits']
+        facts['balance.pending'] = evidence('ML баланса', 'Для оценки при фиксированной кривой откройте ML баланса '
+            'и запустите исследование по базовому NPV.', '#structure-study' if report.get('scenario') == 'base' else '#balance-detail')
+        return ['balance.pending'], [], []
+    side, group, named, movement = balance_filters(text)
+    if not (named or 'средневзвеш' in text or 'структур' in text and 'баланс' in text):
+        return None
+    sides = [side.lower()] if side else ['asset', 'liability']
+    fields = [field for field, words in (('rate', ('ставк', 'ставок')), ('days', ('срок', 'погашения в днях')),
+              ('change', ('npv', 'вклад', 'оценк')))
+              if any(word in text for word in words)]
+    if movement:
+        fields.extend([group] if group else ['added', 'removed'])
+    fields = fields or ['change', 'added', 'removed', 'rate', 'days']
+    keys = [f'balance.{side}.{field}' for field in fields for side in sides]
+    parts = [key + '_parts' for key in keys if key + '_parts' in facts]
+    return keys[:4], [*keys[4:], *parts], ['balance.method']
+
+
 def question_facts(facts, old, report, question, focus_key, history, page, selected=None):
     if page != 'analysis':
         priorities = {
@@ -382,6 +419,8 @@ def question_facts(facts, old, report, question, focus_key, history, page, selec
             return first_keys(facts, 'data.origin') or list(facts)[:1], [], []
         related = [key for word, prefix in priorities[page] if word in lowered for key in first_keys(facts, prefix)[:2]]
         return (related or list(facts))[:1], list(dict.fromkeys([*related[1:], *facts]))[:5], []
+    if selection := balance_question(facts, question.casefold(), report):
+        return selection
     reverse = {fact['legacy']: key for key, fact in facts.items() if fact['legacy']}
     catalog, mandatory, intent, _ = scope(old, question)
     if focus_key and intent not in ('quality', 'methodology', 'model_dependence', 'interaction', 'residual'):
@@ -691,7 +730,9 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
             if exact:
                 facts['deal.list'] = evidence('Вклады по сделкам',
                     'Вклады отдельных сделок рассчитаны для того же периода. '
-                    + ('Ниже сделки с наибольшим изменением по модулю.' if rows else 'Откройте расчёт по сделкам, чтобы посмотреть отдельные вклады.'),
+                    + ('Ниже сделки с наибольшим изменением по модулю.' if rows else
+                       'В этой группе нет сделок.' if 'dealRows' in context else
+                       'Откройте расчёт по сделкам, чтобы посмотреть отдельные вклады.'),
                     '#deal-attribution')
                 for i, row in enumerate(rows):
                     value = Decimal(row['change'])

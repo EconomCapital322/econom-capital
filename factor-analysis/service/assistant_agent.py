@@ -15,7 +15,7 @@ from .integration import CODES
 
 
 SECTION_PREFIXES = {
-    'factors': ('metric.', 'factor.', 'composition.', 'structure.', 'cash.', 'counterfactual.', 'interpretation.',
+    'factors': ('metric.', 'factor.', 'composition.', 'structure.', 'balance.', 'cash.', 'counterfactual.', 'interpretation.',
                 'interaction.cashflows_discounting'),
     'portfolio': ('portfolio.',),
     'scenarios': ('scenario.',),
@@ -26,9 +26,10 @@ SECTION_PREFIXES = {
 }
 
 FACETS = {
-    'factors': {'levels': ('metric.',), 'contributions': ('factor.', 'composition.', 'structure.', 'interpretation.'),
+    'factors': {'levels': ('metric.',), 'balance': ('balance.',),
+                'contributions': ('factor.', 'composition.', 'structure.', 'interpretation.'),
                 'cashflows': ('cash.', 'counterfactual.', 'interaction.cashflows_discounting')},
-    'ml': {'validation': ('model.', 'validation.holdout_'), 'importance': ('importance.',),
+    'ml': {'validation': ('model.', 'validation.holdout_'), 'balance_model': ('model.balance.',), 'importance': ('importance.',),
            'effects': ('effect.', 'model.diagnostics'), 'interactions': ('interaction.', 'higher_order.')},
     'scenarios': {'stress_buckets': ('scenario.bucket_', 'scenario.bucket.')},
 }
@@ -40,7 +41,13 @@ SYSTEM = """Ты аналитик «Спектра». Ответь по-русс
 в curves — форма кривых и ставки; в ml — диагностика модели, нелинейности и взаимодействия; в quality — качество
 данных и сверки; в methodology — метод и ограничения. Связывай разделы только по совместимым датам и показателям.
 Можно читать несколько разделов и уточнять выборку. Для большой ML-диагностики сразу выбирай нужный facet:
-validation, importance, effects или interactions. Для сроков используй scenarios с facet stress_buckets.
+validation, importance, effects или interactions. Для структуры баланса, новых и выбывших договоров, средних
+ставок и оставшихся сроков читай factors с facet balance. Выводи активы и пассивы отдельно. Ставки меняются
+в процентных пунктах, сроки в днях. Вес равен модулю остатка долга на соответствующую дату. Движение состава
+уже вошло в средние. Изменения средних отдельно в рублях не оцениваются. В ml с facet balance_model приведена
+модель изменения NPV при фиксированной начальной кривой. Учитывай остаток и ограничения, разделяй денежные
+вклады и оценки модели. Взаимодействия дерева исследовательские, причинность не доказана.
+Для сроков стрессовых платежей используй scenarios с facet stress_buckets.
 Сравнивай бакеты в рамках названного сценария. Можно указать scenario; по умолчанию выдаётся один выбранный стресс.
 Первые строки показывают крупнейшие вклады, а coverage описывает полный набор, в том числе знаки и нули.
 Из ΔPV по срокам не выводи концентрацию базовой PV, размер или распределение договорных или фактических платежей.
@@ -209,6 +216,10 @@ QUANTITY = re.compile(
     rf'(?:{SPACE}+(?P<post_scale>{SCALE_WORDS}))?', re.IGNORECASE
 )
 NUMERIC_FIELDS = {
+    'principal': '₽', 'opened': '', 'matured': '', 'beforeMaturity': '', 'commonChange': '₽',
+    'repricing': '₽', 'prediction': '₽', 'residual': '₽',
+    'mae1': '₽ на млн ₽ начальных остатков', 'mae2': '₽ на млн ₽ начальных остатков',
+    **{'part_' + key: 'partUnit' for key in ('removed', 'weights', 'terms', 'added', 'calendar')},
     'start': 'levelUnit', 'end': 'levelUnit', 'short': '%', 'long': '%', 'count': '', 'covered': '', 'common': '',
     'p': 'п. п.', 'k': 'п. п.', 'd': 'п. п.', 'rows': '', 'columns': '', 'dates': '', 'checkedColumns': '',
     'affectedColumns': '', 'excluded': '', 'pv': '₽', 'base': '₽', 'added': '', 'removed': '',
@@ -229,12 +240,13 @@ def wire(value):
 
 def slots(key, item):
     values = {}
+    precision = 4 if item['group'] == 'weighted_rate' else 2
     if item['value'] is not None:
         value = fact_value(item)
         if value < 0:
-            values[f'{key}:abs'] = amount(abs(value), item['unit'])
+            values[f'{key}:abs'] = amount(abs(value), item['unit'], precision)
         values[key] = str(value) + (' ' + item['unit'] if item['unit'] else '') if item['group'] in (
-            'count', 'date_count') else amount(value, item['unit'])
+            'count', 'date_count') else amount(value, item['unit'], precision)
     meta = item['meta']
     for field, unit in NUMERIC_FIELDS.items():
         value = meta.get(field)
@@ -244,7 +256,7 @@ def slots(key, item):
         elif type(value) in (float, int) and unit is not None:
             if field in ('start', 'end') and meta.get(field + 'Decimal') is not None:
                 value = Decimal(meta[field + 'Decimal'])
-            values[token] = str(value) if unit == '' else amount(value, meta.get(unit, unit))
+            values[token] = str(value) if unit == '' else amount(value, meta.get(unit, unit), precision)
     for n, (label, count) in enumerate((meta.get('counts') or {}).items(), 1):
         values[f'{key}:count{n}'] = f'{label} — {count}'
     return {'{{' + token + '}}': value for token, value in values.items()}

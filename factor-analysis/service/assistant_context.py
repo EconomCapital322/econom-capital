@@ -6,6 +6,7 @@ from decimal import Decimal
 from hashlib import sha256
 from math import fsum, isfinite
 
+from .balance import SIDES, optional_date
 from .integration import BUCKET_LABELS, CODES, DIRECTIONS, LABELS, RATE_TYPES, SCENARIOS
 from .reporting import format_number
 
@@ -41,8 +42,8 @@ SCENARIO_MEANINGS = {
 }
 
 
-def amount(value, unit=''):
-    return format_number(value) + (' ' + unit if unit else '')
+def amount(value, unit='', precision=2):
+    return format_number(value, precision) + (' ' + unit if unit else '')
 
 
 def number(value):
@@ -130,6 +131,7 @@ def analysis_evidence(report, legacy, labels, unit):
         factor = legacy['other']
         facts['factor.other'] = evidence(factor['title'], factor['text'], factor['source'], detail='other', legacy='other')
     if exact:
+        facts.update(balance_evidence(report))
         from_fact('validation.reconciliation', 'residual', value=report['reconciliation'], unit=unit, group='reconciliation',
                   meta=precise('reconciliation', status=report.get('status', 'verified'), tolerance=report.get('tolerance')))
         from_fact('interaction.cashflows_discounting', 'cash_discount_joint', value=report['joint'], unit=unit,
@@ -185,6 +187,100 @@ def analysis_evidence(report, legacy, labels, unit):
          'датах. Разница между наблюдаемым и объяснённым изменением остаётся в остатке.'),
         '#analysis-methodology', legacy='method')
     return facts
+
+
+def balance_evidence(report):
+    facts = {}
+    metric = 'NPV' if report.get('scenario') == 'base' else 'ΔPV'
+    for side, data in report.get('balance', {}).items():
+        prefix = 'balance.' + side.lower() + '.'
+        name = SIDES[side]
+        for field, label, unit, delta_unit in (('rate', 'средневзвешенная ставка', '%', 'п. п.'),
+                                              ('days', 'средневзвешенный срок до погашения', 'дн.', 'дн.')):
+            item = data['metrics'][field]
+            title = f'{name} · {label}'
+            digits = 4 if field == 'rate' else 2
+            if item['change'] is None:
+                text = f'{title}. Сравнение недоступно. Проверьте остатки, заполненность полей и наличие сделок на обе даты.'
+            else:
+                text = (f'{title} изменилась' if field == 'rate' else f'{title} изменился')
+                text += (f' с {amount(item["start"], unit, digits)} до {amount(item["end"], unit, digits)}. '
+                         f'Изменение составило {amount(item["change"], delta_unit, digits)}.')
+            facts[prefix + field] = evidence(title, text, '#balance-detail', value=item['change'], unit=delta_unit,
+                group='weighted_' + field, meta={'start': item['start'], 'end': item['end'], 'levelUnit': unit},
+                meaning='Вес равен модулю остатка долга на дату. Изменение включает смену состава.')
+            parts = data['decomposition'][field]
+            if parts:
+                details = [('выбытие', 'removed'), ('изменение весов', 'weights'), ('условия сделок', 'terms'),
+                           ('пополнение', 'added')]
+                if field == 'days':
+                    details.append(('течение времени', 'calendar'))
+                text = '. '.join(f'{part.capitalize()} — {amount(parts[key], delta_unit, digits)}' for part, key in details)
+                facts[prefix + field + '_parts'] = evidence(title + ' · составляющие', f'{title}. {text}.', '#balance-detail',
+                    group='weighted_' + field, meta={'partUnit': delta_unit,
+                    **{'part_' + key: parts[key] for _, key in details}})
+        for event, label, key in (('added', 'новые сделки', 'additions'), ('removed', 'выбывшие сделки', 'exclusions')):
+            cohort = data[event]
+            title = f'{name} · {label}'
+            balance = amount(cohort['balance'], '₽') if cohort['balance'] is not None else 'нет данных'
+            value = data['valuation'][key]
+            exact = data['decimal'][key]
+            text = (f'{title}. Количество — {cohort["count"]}, остаток — {balance}, '
+                    f'вклад в изменение {metric} — {amount(Decimal(exact), "₽")}.')
+            if event == 'added':
+                text += f' По дате договора в периоде открыто {cohort["opened"]}.'
+            else:
+                text += f' До срока погашения из снимка выбыло {cohort["beforeMaturity"]}. Причину нужно сверить с операциями.'
+            facts[prefix + event] = evidence(title, text, '#balance-detail', value=value, unit='₽',
+                group='balance_event', meta={'count': cohort['count'], 'decimal': exact, 'principal': cohort['balance'],
+                    **{k: cohort[k] for k in ('opened', 'matured', 'beforeMaturity') if k in cohort}},
+                meaning='Часть уже учтённого вклада состава. Новизна и выбытие определены по ID в двух снимках.')
+        change = data['valuation']['change']
+        facts[prefix + 'change'] = evidence(f'{name} · изменение {metric}',
+            f'{name}. Изменение {metric} — {amount(change, "₽")}. По общим сделкам — '
+            f'{amount(data["valuation"]["commonChange"], "₽")}.', '#balance-detail', value=change, unit='₽',
+            group='balance_change', meta={'commonChange': data['valuation']['commonChange']})
+    if facts:
+        facts['balance.method'] = evidence('Как читать средние', 'Вес каждой сделки равен модулю остатка долга. '
+            'Срок отсчитывается от отчётной даты. Средние уже включают смену состава и отдельно к денежным вкладам не прибавляются.',
+            '#balance-detail')
+    if study := report.get('structureML'):
+        title = 'ML баланса'
+        label = 'Синтетические портфели' if study['synthetic'] else 'Интервалы загруженной истории'
+        text = (f'{label}. Изменение NPV при начальной кривой — {amount(study["fixedChange"], "₽")}. '
+                f'Переоценка конечных потоков — {amount(study["repricing"], "₽")}.')
+        meta = {'repricing': study['repricing']}
+        if local := study.get('local'):
+            text += (f' По {study["trainingRows"]} интервалам обучения выбрана модель {study["model"]}. '
+                     f'Модельная оценка — {amount(local["prediction"], "₽")}, остаток — {amount(local["residual"], "₽")}.')
+            meta.update(rows=study['trainingRows'], prediction=local['prediction'], residual=local['residual'])
+            normalized = '₽ на млн ₽ начальных остатков'
+            score = next(row for row in study['scores'] if row['name'] == study['model'])
+            mae1, mae2 = (row['mae'] for row in score['tests'])
+            facts['model.balance.quality'] = evidence('Проверка модели баланса',
+                f'Контрольные блоки для {study["model"]}. MAE — {amount(mae1, normalized)} и {amount(mae2, normalized)}.',
+                '#structure-study', meta={'mae1': mae1, 'mae2': mae2})
+            for i, pair in enumerate(p for p in study['interactions'] if p['priority']):
+                pair_label = study['labels'][pair['a']] + ' × ' + study['labels'][pair['b']]
+                facts[f'model.balance.pair_{i}'] = evidence(pair_label,
+                    f'{study["tree"]}. {pair_label}. При вычитании парного эффекта из прогноза '
+                    f'изменение MAE на контроле — {amount(pair["holdoutGain"], normalized)}.',
+                    '#structure-study', value=pair['holdoutGain'], unit=normalized, group='balance_pair',
+                    meaning='Исследовательская диагностика. Отрицательный знак означает улучшение без пары.')
+            for i, factor in enumerate(local['factors']):
+                label = study['labels'][factor['key']]
+                facts[f'model.balance.factor_{i}'] = evidence(label,
+                    f'{label}. Вклад в отклонение от базового прогноза — {amount(factor["value"], "₽")}.',
+                    '#structure-study', value=factor['value'], unit='₽', group='balance_model')
+        facts['model.balance.result'] = evidence(title, text, '#structure-study', value=study['fixedChange'],
+            unit='₽', group='balance_target', meta=meta)
+        facts['model.balance.limits'] = evidence('Ограничения модели баланса', ' '.join([
+            *study['warnings'], 'Модель описывает связи в данных. Причинность требует отдельной проверки.']), '#structure-study')
+    # The first page of each assistant facet contains at most eight facts.
+    leading = [f'balance.{side}.{key}' for key in ('rate', 'days', 'added', 'removed')
+               for side in ('asset', 'liability')]
+    leading.extend(['model.balance.result', 'model.balance.limits', 'model.balance.quality'])
+    return {**{key: facts[key] for key in leading if key in facts}, **facts}
 
 
 def add_model_evidence(facts, report, legacy, labels, unit):
@@ -515,9 +611,9 @@ def portfolio_distributions(report_date, contracts):
     stamp = date.fromisoformat(report_date)
     return {
         'payment_type': Counter(DIRECTIONS.get(row['discriminator'], 'Другой тип') for row in contracts),
-        'rate_type': Counter(RATE_TYPES.get(row['rate_type_cd'], 'Другой тип') for row in contracts),
+        'rate_type': Counter(RATE_TYPES.get(row.get('rate_type_cd'), 'Другой тип') for row in contracts),
         'side': Counter('Активы' if row['side'] == 'ASSET' else 'Обязательства' for row in contracts),
-        'terms': Counter(term_band(stamp, row['maturity_dttm']) for row in contracts),
+        'terms': Counter(term_band(stamp, row.get('maturity_dttm')) for row in contracts),
     }
 
 
@@ -551,7 +647,10 @@ def portfolio_evidence(workspace, period, contracts):
 
 
 def term_band(stamp, maturity):
-    days = (date.fromisoformat(maturity) - stamp).days
+    end = optional_date(maturity)
+    if end is None or end < stamp:
+        return 'Срок неизвестен'
+    days = (end - stamp).days
     if days <= 365:
         return 'До 1 года'
     if days <= 3 * 365:

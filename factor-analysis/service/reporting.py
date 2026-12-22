@@ -6,6 +6,7 @@ from html import escape
 from io import StringIO
 import json
 
+from .balance import SIDES
 from .panel import number
 
 
@@ -140,6 +141,41 @@ def html_report(report, ai):
         blocks.extend(['<h2>Числитель и знаменатель</h2>', html_table(['Дата', 'Числитель', 'Знаменатель'],
             [(report[stamp], aggregation[stamp]['numerator'], aggregation[stamp]['denominator'])
              for stamp in ('before', 'after')])])
+    if balance := report.get('balance'):
+        blocks.extend(['<h2>Структура баланса</h2>',
+                       '<p>Вес равен модулю остатка. Изменения средних включают движение состава. '
+                       'Денежные вклады ниже детализируют общее разложение.</p>'])
+        for key, side in balance.items():
+            fields = [('count', 'Сделки', 0), ('balance', 'Остаток, ₽', 2),
+                      ('rate', 'Ставка, % (изменение в п. п.)', 4), ('days', 'До погашения, дни', 2)]
+            blocks.extend([f'<h3>{SIDES[key]}</h3>',
+                html_table(['Показатель', report['before'], report['after'], 'Изменение', 'К началу, %'],
+                    [(title, *(fmt(side['metrics'][field][k], digits) for k in ('start', 'end', 'change')),
+                      fmt(side['metrics'][field]['relative'], 4)) for field, title, digits in fields]),
+                html_table(['Состав', 'Количество', 'Остаток, ₽', 'Вклад в изменение оценки, ₽'],
+                    [(title, side[event]['count'], fmt(side[event]['balance']), fmt(side['decimal'][component]))
+                     for event, title, component in [('added', 'Новые на конец', 'additions'),
+                                                     ('removed', 'Выбывшие на начало', 'exclusions')]] +
+                    [('Общие на конец', side['common']['count']['end'], fmt(side['common']['balance']['end']),
+                      fmt(side['decimal']['commonChange']))])])
+    if study := report.get('structureML'):
+        blocks.extend(['<h2>ML баланса</h2>',
+            '<p>Синтетические портфели</p>' if study['synthetic'] else '<p>Загруженная история</p>',
+            html_table(['Последовательное разложение NPV', 'Изменение, ₽'],
+                       [('Фиксированная начальная кривая', fmt(study['fixedChange'])),
+                        ('Переоценка конечных потоков', fmt(study['repricing']))])])
+        if local := study.get('local'):
+            blocks.extend([f'<p>{escape(study["model"])}. Прогноз {fmt(local["prediction"])} ₽. '
+                           f'Остаток {fmt(local["residual"])} ₽. Связь в модели требует проверки причинности.</p>',
+                html_table(['MAE, ₽ на млн ₽', 'Подбор', 'Контроль 1', 'Контроль 2'],
+                           [(row['name'], fmt(row['selectionMae']), *(fmt(test['mae']) for test in row['tests']))
+                            for row in study['scores']]),
+                html_table(['Признак', 'Вклад в прогноз, ₽'],
+                           [('Базовый прогноз', fmt(local['baseline']))] +
+                           [(study['labels'][item['key']], fmt(item['value'])) for item in local['factors']])])
+        else:
+            blocks.append('<p>Недостаточно данных для обучения.</p>')
+        blocks.extend(f'<p>{escape(message)}</p>' for message in study['warnings'])
     if detail := report.get('cashDetails'):
         blocks.extend(['<h2>Детализация денежных потоков</h2>',
                        f'<p>Проверено договорных изменений для {detail["covered"]} из {detail["common"]} общих сделок.</p>',

@@ -6,8 +6,10 @@ from pathlib import Path
 from subprocess import TimeoutExpired
 from tempfile import TemporaryDirectory
 
-from .integration import core_path, read_rows, run, write_rows
-from .valuation import BUCKETS, FILES, TOLERANCE, ZERO, load_snapshot, money, pv, report_date, weights
+from .balance import SIDES, compare, public_numbers
+from .integration import VALUATION_PRECISION, core_path, read_rows, run, write_rows
+from .valuation import (BUCKETS, FILES, TOLERANCE, ZERO, instrument_bridge, load_snapshot, money, pv,
+                        report_date, verify_snapshot_source, weights)
 from normalizer.discounting import bucket_for
 
 GROUPS = {
@@ -81,6 +83,45 @@ def old_forecast(rows, before, after, sides, avg):
             remaining[key][bucket_end[payment], kind] += sign * amount
             totals['calendar_shift'] += sign * amount * (avg[bucket_end[payment]] - avg[bucket_start[payment]])
     return remaining, principal_paid, totals
+
+
+def balance_report(folder, report):
+    first, last = (load_snapshot(folder, report[key]) for key in ('before', 'after'))
+    for snapshot, source in zip((first, last), report['sources'], strict=True):
+        verify_snapshot_source(snapshot, source)
+    before, after = report_date(first.day), report_date(last.day)
+    result = compare(first.positions, last.positions, before, after)
+    instruments = instrument_bridge(first, last, report['scenario'])
+    flows = read_rows(folder / first.day / FILES[1])
+    with localcontext(prec=VALUATION_PRECISION):
+        w0, w1 = weights(first, report['scenario']), weights(last, report['scenario'])
+        avg = {bucket: (w0[bucket] + w1[bucket]) / 2 for bucket in BUCKETS}
+        for side in SIDES:
+            rows = [row for row in instruments if row['side'] == side]
+            common = {row['id']: side for row in rows if row['group'] == 'common'}
+            totals = {key: sum((row[key] for row in rows), ZERO) for key in
+                      ('start', 'end', 'change', 'cash', 'discount', 'reconciliation')}
+            for group, key in (('added', 'additions'), ('removed', 'exclusions')):
+                totals[key] = sum((row['composition'] for row in rows if row['group'] == group), ZERO)
+            if abs(totals['reconciliation']) > TOLERANCE:
+                raise ValueError('Вклады по стороне баланса расходятся с выгрузкой калькулятора.')
+            _, planned, parts = old_forecast(flows, before, after, common, avg)
+            # Only the surviving contracts enter this schedule. Exits already carry their entire opening PV.
+            due = sum(planned.values(), ZERO)
+            principal_change = result[side]['common']['balance']['change']
+            result[side]['principal'] = {'scheduled': due,
+                                         'deviation': principal_change + due if principal_change is not None else None}
+            totals['scheduled'] = parts['paid_principal'] + parts['paid_interest'] + parts['elapsed_other']
+            totals['calendar'] = parts['calendar_shift']
+            totals['revision'] = totals['cash'] - totals['scheduled'] - totals['calendar']
+            totals['commonChange'] = totals['cash'] + totals['discount']
+            result[side]['valuation'] = totals
+            result[side]['decimal'] = {key: str(value) for key, value in totals.items()}
+        for key in ('start', 'end', 'change', 'cash', 'discount', 'additions', 'exclusions'):
+            combined = sum((side['valuation'][key] for side in result.values()), ZERO)
+            if abs(combined - Decimal(report['decimal'][key])) > TOLERANCE:
+                raise ValueError('Сумма активов и пассивов расходится с разложением по портфелю.')
+    return public_numbers(result)
 
 
 def rolled_contract(first, last, principal_paid, day):

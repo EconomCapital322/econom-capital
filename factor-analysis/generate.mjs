@@ -8,8 +8,34 @@ const { Portfolio, Calculator } = vm.runInNewContext(
   modules.join('\n') + '\n({ Portfolio, Calculator })',
 );
 
-try {
-  const settings = JSON.parse(readFileSync(0, 'utf8'));
+// Batch independent books for two C++ calls per historical window. No PV or target enters generation.
+function studyBooks({ before, after, seed, books }) {
+  const opening = [], arrivals = [];
+  let ordinal = 0;
+  for (let i = 0; i < books; i += 1) {
+    const draw = Portfolio.seededRandom(seed + '-' + i);
+    const share = .2 + .6 * draw();
+    const count = 28 + Math.floor(25 * draw());
+    const growth = .02 + .20 * draw();
+    for (const date of [before, after]) {
+      const initial = date === before;
+      const rateMin = 4 + Math.floor(12 * draw());
+      const settings = { ...Portfolio.defaults, valuationDate: date, seed: seed + '-' + i + '-' + date,
+        count: initial ? count : Math.round(count * growth), rateMin, rateMax: rateMin + 8,
+        termMin: 1, termMax: 12 + Math.floor(61 * draw()), termProfile: draw() < .5 ? 'short' : 'uniform' };
+      const deals = Portfolio.generate(settings).deals;
+      for (const deal of deals) {
+        deal.id = 'SYN-' + (++ordinal);
+        deal.portfolioKey = i;
+        deal.side = draw() < share ? 'LIABILITY' : 'ASSET';
+        (initial ? opening : arrivals).push(deal);
+      }
+    }
+  }
+  return { opening: Calculator.exportInput(opening), arrivals: Calculator.exportInput(arrivals) };
+}
+
+function history(settings) {
   const { periods, monthly, valuationDate, liabilityShare = 0, regimes = [] } = settings;
   if (!Number.isInteger(periods) || periods < 4 || periods > 12 ||
       !Number.isInteger(monthly) || monthly < 0 || monthly > 250 ||
@@ -57,8 +83,13 @@ try {
     }
     return { date, newDeals: Calculator.exportInput(deals) };
   });
-  process.stdout.write(JSON.stringify({ batches, uniqueDeals: ordinal,
-    settings: { ...base, liabilityShare, ...(regimes.length ? { regimes } : {}) } }));
+  return { batches, uniqueDeals: ordinal,
+    settings: { ...base, liabilityShare, ...(regimes.length ? { regimes } : {}) } };
+}
+
+try {
+  const settings = JSON.parse(readFileSync(0, 'utf8'));
+  process.stdout.write(JSON.stringify(process.argv.includes('--study') ? studyBooks(settings) : history(settings)));
 } catch (cause) {
   process.stderr.write(cause.message);
   process.exitCode = 1;
