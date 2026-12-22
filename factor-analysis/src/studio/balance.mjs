@@ -120,7 +120,8 @@ function modelTables(study, table) {
   const factors = table([['Признак'], ...['Значение', 'Вклад модели, ₽', 'Знак совпал', 'Средний |SHAP|', 'Рост MAE'].map(numberHead)],
     local.factors.map(item => {
       const global = scoresByKey.get(item.key);
-      return `<tr><th scope="row">${esc(labels[item.key])}</th>${cell(exact(item.input))}${cell(signed(item.value))}
+      const input = item.key.endsWith('_rate') ? level(item.input, ' п. п.') : exact(item.input);
+      return `<tr><th scope="row">${esc(labels[item.key])}</th>${cell(input)}${cell(signed(item.value))}
         ${cell(item.signMatches + ' из ' + local.refits)}${cell(exact(global.meanAbsShap))}${cell(signed(global.value))}</tr>`;
     }), 'Вклады и глобальная важность структуры');
   return `<h3>Качество на прошлых периодах</h3>

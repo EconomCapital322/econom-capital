@@ -151,6 +151,14 @@ def study(rows, selected, synthetic):
                                    sample, names, refits if chosen == tree else refit(tree), correlated)
     outside = [key for key in names if not encoder.bounds[key][0] <= float(selected['values'][key]) <= encoder.bounds[key][1]]
     warnings = result['warnings']
+    limited = [item['key'] for item in global_scores if len(item['folds']) < len(test_days)]
+    if limited:
+        warnings.append('В одном или обоих контрольных блоках нет вариации признаков — '
+                        + ', '.join(LABELS[key] for key in limited)
+                        + '. Важность и взаимодействия для них нельзя оценить на всём контроле.')
+        for pair in diagnostics['interactions']:
+            if pair['a'] in limited or pair['b'] in limited:
+                pair['holdoutGain'] = None
     if outside:
         warnings.append('За пределами опоры обучения — ' + ', '.join(LABELS[key] for key in outside) + '.')
     if any(a['mae'] >= b['mae'] for a, b in zip(next(s['tests'] for s in scores if s['key'] == chosen),

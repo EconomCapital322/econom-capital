@@ -150,7 +150,8 @@ class StructuralModelTest(unittest.TestCase):
         local = result['local']
         self.assertAlmostEqual(local['baseline'] + sum(item['value'] for item in local['factors']) + local['residual'],
                                selected['observed'] * 2, places=6)
-        altered = [dict(row, observed=1e6) if row['date'] >= result['controlStart'] else row for row in rows]
+        altered = [dict(row, observed=1e6, values={**row['values'], 'asset_removed': '0'})
+                   if row['date'] >= result['controlStart'] else row for row in rows]
         other = study(list(reversed(altered)), dict(selected, observed=-1e6), True)
         self.assertEqual(result['selection'], other['selection'])
         self.assertEqual(result['model'], other['model'])
@@ -158,3 +159,6 @@ class StructuralModelTest(unittest.TestCase):
         self.assertEqual(local['factors'], other['local']['factors'])
         self.assertNotEqual(result['scores'][0]['tests'], other['scores'][0]['tests'])
         self.assertNotEqual(local['residual'], other['local']['residual'])
+        self.assertTrue(any('нет вариации' in warning for warning in other['warnings']))
+        self.assertTrue(all(pair['holdoutGain'] is None for pair in other['interactions']
+                            if 'asset_removed' in (pair['a'], pair['b'])))

@@ -1665,6 +1665,9 @@ test('offline demo opens a traceable report, restores the assistant and zooms on
     assert.ok(study.controlThrough < current.before);
     assert.ok(Math.abs(study.fixedChange + study.repricing - current.change) < 1e-6);
     assert.equal(study.interactions.filter(row => row.priority).length, 4);
+    for (const key of ['asset_added', 'asset_removed', 'liability_added', 'liability_removed']) {
+      assert.equal(study.importance.find(item => item.key === key).folds.length, 2);
+    }
     for (const kind of ['shap', 'pdp', 'ice', 'ale']) {
       await page.locator('#effect-plot').selectOption(kind);
       await page.locator('#effect-detail svg').first().waitFor();

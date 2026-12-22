@@ -11,9 +11,12 @@ const { Portfolio, Calculator } = vm.runInNewContext(
 // Batch independent books for two C++ calls per historical window. No PV or target enters generation.
 function studyBooks({ before, after, seed, books }) {
   const opening = [], arrivals = [];
+  const millisecondsPerDay = 86_400_000;
+  const horizon = (Date.parse(after) - Date.parse(before)) / millisecondsPerDay;
   let ordinal = 0;
   for (let i = 0; i < books; i += 1) {
     const draw = Portfolio.seededRandom(seed + '-' + i);
+    const calendar = Portfolio.seededRandom(seed + '-' + i + '-calendar');
     const share = .2 + .6 * draw();
     const count = 28 + Math.floor(25 * draw());
     const growth = .02 + .20 * draw();
@@ -25,6 +28,11 @@ function studyBooks({ before, after, seed, books }) {
         termMin: 1, termMax: 12 + Math.floor(61 * draw()), termProfile: draw() < .5 ? 'short' : 'uniform' };
       const deals = Portfolio.generate(settings).deals;
       for (const deal of deals) {
+        // A book is observed between payment dates. Stagger contracts within their first
+        // month so that 30-day windows can contain maturities even in 31-day months.
+        const age = Math.floor(calendar() * (initial ? 28 : Math.min(28, horizon)));
+        deal.issueDate = new Date(Date.parse(date) - age * millisecondsPerDay).toISOString().slice(0, 10);
+        deal.maturityDate = Portfolio.addMonths(deal.issueDate, deal.months);
         deal.id = 'SYN-' + (++ordinal);
         deal.portfolioKey = i;
         deal.side = draw() < share ? 'LIABILITY' : 'ASSET';

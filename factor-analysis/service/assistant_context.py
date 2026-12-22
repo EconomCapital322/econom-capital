@@ -262,6 +262,10 @@ def balance_evidence(report):
                 '#structure-study', meta={'mae1': mae1, 'mae2': mae2})
             for i, pair in enumerate(p for p in study['interactions'] if p['priority']):
                 pair_label = study['labels'][pair['a']] + ' × ' + study['labels'][pair['b']]
+                if pair['holdoutGain'] is None:
+                    facts[f'model.balance.pair_{i}'] = evidence(pair_label,
+                        f'{pair_label}. В контрольных блоках недостаточно вариации для проверки пары.', '#structure-study')
+                    continue
                 facts[f'model.balance.pair_{i}'] = evidence(pair_label,
                     f'{study["tree"]}. {pair_label}. При вычитании парного эффекта из прогноза '
                     f'изменение MAE на контроле — {amount(pair["holdoutGain"], normalized)}.',
