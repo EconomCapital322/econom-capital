@@ -165,6 +165,8 @@ class PipelineTest(unittest.TestCase):
             self.assertFalse(study['synthetic'])
             self.assertEqual(study['observations'], 1)
             self.assertNotIn('local', study)
+            self.assertEqual(study['curveComparison']['policy'], 'eachOpening')
+            self.assertGreater(study['curveComparison']['maxAbsoluteDfGap'], 0)
             self.assertAlmostEqual(study['actualChange'], imported['report']['change'], places=6)
             self.assertGreater(study['termRatio']['end'], 0)
             with self.assertRaises(ValueError):
@@ -173,6 +175,30 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(imported['report']['dataSource'], 'bank')
         with patch.dict(os.environ, {'SPECTRUM_AI_BANK_FIELDS': ''}):
             self.assertEqual(policy(imported)[0], 'forbidden')
+
+    def test_structure_study_uses_verified_opening_df_and_migrates_only_stale_results(self):
+        with TemporaryDirectory() as name, patch.object(server, 'DATA', Path(name)):
+            folder = Path(name) / self.workspace['id']
+            copytree(self.folder, folder)
+            previous = {**self.workspace['report'], 'structureML': {'status': 'exploratory'}}
+            server.publish(folder, {**self.workspace, 'report': previous})
+            server.available_backup()
+            report = server.current()['report']
+            self.assertNotIn('structureML', report)
+            self.assertEqual(report['balance'], previous['balance'])
+            self.assertEqual(report['decimal'], previous['decimal'])
+            saved = folder / 'reports' / (previous['analysisId'] + '.json')
+            self.assertEqual(json.loads(saved.read_bytes())['structureML'], previous['structureML'])
+            request = {'kind': 'structure', 'workspaceId': folder.name, 'analysisId': report['analysisId']}
+            with patch('service.structure_ml.synthetic_sample', return_value=[]) as sampler:
+                updated = server.analysis_task(request, diagnostics=True)['report']
+                self.assertEqual(sampler.call_args.args[-1], load_snapshot(folder, report['before']).dfs['base'])
+                self.assertEqual(updated['structureML']['curveComparison']['policy'], 'selectedOpening')
+                self.assertEqual(updated['structureML']['curveComparison']['runId'], report['sources'][0]['runId'])
+                server.available_backup()
+                again = server.analysis_task({**request, 'analysisId': updated['analysisId']}, diagnostics=True)
+                self.assertEqual(again['report']['analysisId'], updated['analysisId'])
+                sampler.assert_called_once()
 
     def test_mixed_book_reconciles_signed_cpp_values_and_explains_actual_cohorts(self):
         settings = {**SETTINGS, 'termMin': 1, 'termMax': 36, 'count': 120, 'monthly': 16,

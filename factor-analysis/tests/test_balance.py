@@ -7,8 +7,10 @@ import unittest
 from unittest.mock import patch
 
 from service.balance import Position, compare, contract_rate, measures, position
-from service.structure_ml import study
-from service.structure_sample import LABELS, history_sample, snapshot_observation
+from service.attribution import choose
+from service.structure_ml import fit_candidates, principal_change, study
+from service.structure_sample import (LABELS, PRIMARY, history_sample, observation, snapshot_observation,
+                                      synthetic_sample)
 from service.valuation import Snapshot
 
 START = date(2024, 2, 1)
@@ -21,6 +23,76 @@ def deal(side, balance, rate, days, day=START, opened=START):
 
 
 class BalanceTest(unittest.TestCase):
+    def test_opposite_books_no_longer_have_identical_features(self):
+        def snapshot(day, assets, liabilities, remaining):
+            positions = {'a': deal('ASSET', assets, 0, remaining, day),
+                         'l': deal('LIABILITY', liabilities, 0, remaining, day)}
+            flows = {'a': {('m', 'PRINCIPAL'): D(assets)}, 'l': {('m', 'PRINCIPAL'): D(-liabilities)}}
+            return Snapshot(day.isoformat(), {'a': 'ASSET', 'l': 'LIABILITY'}, flows,
+                            {'base': {'m': D(1)}}, {}, {}, positions)
+
+        rows = []
+        for assets, liabilities, expected in [(80, 20, -6_000_000), (20, 80, 6_000_000)]:
+            first = snapshot(START, assets * 1_000_000, liabilities * 1_000_000, 180)
+            last = snapshot(END, assets * 900_000, liabilities * 900_000, 151)
+            row, prices = snapshot_observation(first, last)
+            self.assertEqual(prices['fixedChange'], expected)
+            self.assertEqual(prices['repricing'], 0)
+            self.assertEqual(row['observed'], expected / 100)
+            self.assertEqual(principal_change(row), expected / 100)
+            self.assertEqual(D(row['values']['asset_share']), assets)
+            self.assertEqual(D(row['values']['asset_common']), -assets // 10)
+            self.assertEqual(D(row['values']['liability_common']), -liabilities // 10)
+            rows.append(row)
+        former = (*PRIMARY, 'asset_term', 'liability_term')
+        self.assertEqual(len(PRIMARY), 8)
+        self.assertTrue(all(rows[0]['values'][k] == rows[1]['values'][k] for k in former))
+        self.assertNotEqual(rows[0]['values'], rows[1]['values'])
+
+        # Fit only on other opening mixes and repayments. No 80/20, 20/80 or 10% examples.
+        groups = {}
+        for i in range(6):
+            start = START - timedelta(days=30 * (6 - i))
+            end = start + timedelta(days=29)
+            block = []
+            for a in (25, 35, 45, 55, 65, 75):
+                for runoff in (4, 8, 12, 16):
+                    p = 100 - a
+                    left = (100 - runoff) * 10_000
+                    item, _ = snapshot_observation(snapshot(start, a * 1_000_000, p * 1_000_000, 180),
+                                                   snapshot(end, a * left, p * left, 151))
+                    block.append(item)
+            groups[end.isoformat()] = block
+        encoder, fits, quality, _, _ = fit_candidates(groups, sorted(groups), LABELS)
+        predictions = fits[choose(quality)].predict(encoder.transform(rows))
+        self.assertLess(predictions[0], 0)
+        self.assertGreater(predictions[1], 0)
+
+    def test_movement_normalization_excludes_entries_and_exits_from_common_principal(self):
+        first = {'a': deal('ASSET', 50, 8, 100), 'x': deal('ASSET', 20, 15, 10),
+                 'l': deal('LIABILITY', 30, 6, 89)}
+        last = {'a': deal('ASSET', 39, 9, 71, END), 'y': deal('LIABILITY', 13, 7, 160, END),
+                'l': deal('LIABILITY', 28, 6, 60, END)}
+        row = observation(first, last, START, END, D('999'), 'portfolio')
+        x = row['values']
+        self.assertEqual((D(x['asset_removed']), D(x['liability_added'])), (20, 13))
+        self.assertEqual((D(x['asset_common']), D(x['liability_common'])), (-11, -2))
+        self.assertEqual(D(x['asset_rate']), -1)
+        self.assertEqual(principal_change(row), -420000)
+        self.assertEqual(x, observation(first, last, START, END, D(-3), 'other')['values'])
+        self.assertEqual(set(x), set(LABELS))
+
+    def test_synthetic_labels_use_selected_opening_curve_for_every_period(self):
+        positions = {'a': deal('ASSET', 80, 10, 90), 'p': deal('LIABILITY', 20, 5, 60)}
+        transitions = [(positions, positions, START - timedelta(days=n), END - timedelta(days=n),
+                        str(n), {('short', 'P'): D(80)}, {('long', 'P'): D(100)}) for n in (90, 180)]
+        with patch('service.structure_sample.synthetic_transitions', return_value=transitions):
+            rows = synthetic_sample(START, END, 'x', None, {'short': D('.95'), 'long': D('.7')})
+            other = synthetic_sample(START, END, 'x', None, {'short': D(1), 'long': D(1)})
+        self.assertEqual([r['observed'] for r in rows], [-60000, -60000])
+        self.assertEqual([r['observed'] for r in other], [200000, 200000])
+        self.assertEqual([r['values'] for r in rows], [r['values'] for r in other])
+
     def test_weights_ignore_sign_and_issue_date_in_leap_year(self):
         row = dict(side='LIABILITY', current_principal_amt='-300', rate_type_cd='FIXED',
                    interest_rate='.08', maturity_dttm='2024-03-01', deal_dttm='2018-04-30')
@@ -145,6 +217,8 @@ class StructuralModelTest(unittest.TestCase):
         self.assertLess(result['trainedThrough'], result['controlStart'])
         self.assertLess(result['controlThrough'], selected['before'])
         self.assertEqual(len(result['scores']), 4)
+        self.assertEqual(len(result['benchmarks']), 2)
+        self.assertEqual(result['primaryKeys'], list(PRIMARY))
         self.assertEqual(sum(p['priority'] for p in result['interactions']), 4)
         self.assertEqual({r['key'] for r in result['importance']}, set(LABELS))
         local = result['local']

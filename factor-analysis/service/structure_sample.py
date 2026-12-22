@@ -11,16 +11,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .balance import SIDES, compare, position
-from .cash_details import dated_flows, priced_world
-from .fixtures import curve_fixture
-from .integration import (BUCKET_LABELS, CODES, ROOT, VALUATION_PRECISION, core_path, principal_schedule,
+from .cash_details import dated_flows
+from .integration import (ROOT, VALUATION_PRECISION, core_path, principal_schedule,
                           read_rows, roll_positions, run, write_rows)
-from .valuation import ZERO, aggregate, load_snapshot, pv, report_date, verify_snapshot_source
+from .valuation import aggregate, bucket_for, load_snapshot, pv, report_date, verify_snapshot_source
 
 BLOCKS = 8
 BOOKS = 24
 MILLION = Decimal(1_000_000)
-LABELS = {
+PRIMARY = {
     'asset_added': 'Новые активы, % остатка',
     'asset_removed': 'Выбывшие активы, % остатка',
     'asset_rate': 'Изменение ставки активов, п. п.',
@@ -29,8 +28,14 @@ LABELS = {
     'liability_removed': 'Выбывшие пассивы, % остатка',
     'liability_rate': 'Изменение ставки пассивов, п. п.',
     'liability_days': 'Изменение срока пассивов, дни',
+}
+LABELS = {
+    **PRIMARY,
     'asset_term': 'Срок активов в конце, дни',
     'liability_term': 'Срок пассивов в конце, дни',
+    'asset_share': 'Доля активов на начало, %',
+    'asset_common': 'Изменение остатка общих активов, % начального объёма',
+    'liability_common': 'Изменение остатка общих пассивов, % начального объёма',
 }
 PRIORITY_PAIRS = (('asset_added', 'asset_rate'), ('asset_removed', 'asset_days'),
                   ('asset_term', 'liability_term'), ('asset_rate', 'liability_rate'))
@@ -42,7 +47,8 @@ def observation(first, last, before, after, fixed_change, ident):
     if None in balances or not sum(balances):
         return None
     gross = sum(balances)
-    values = {}
+    # The opening liability share is exactly 100 minus the asset share.
+    values = {'asset_share': sides['ASSET']['metrics']['balance']['start'] * 100 / gross}
     for side in SIDES:
         data = sides[side]
         prefix = side.lower() + '_'
@@ -54,6 +60,10 @@ def observation(first, last, before, after, fixed_change, ident):
         for field in ('rate', 'days'):
             values[prefix + field] = data['metrics'][field]['change']
         values[prefix + 'term'] = data['metrics']['days']['end']
+        common = data['common']['balance']['change']
+        if common is None:
+            return None
+        values[prefix + 'common'] = common * 100 / gross
     # A missing side, weight or contract field cannot become a synthetic zero change.
     if None in values.values():
         return None
@@ -75,7 +85,7 @@ def snapshot_observation(first, last):
                      'actualChange': float(final - opening)}
 
 
-def history_sample(folder, sources, before, after):
+def history_sample(folder, sources, before, after, reference_df=None):
     """Use comparable horizons and disjoint time windows, even on irregular grids."""
     horizon = (after - before).days
     tolerance = min(5, horizon // 5)
@@ -94,11 +104,14 @@ def history_sample(folder, sources, before, after):
             verify_snapshot_source(snapshot, sources[snapshot.day])
             snapshots.append(snapshot)
         row, _ = snapshot_observation(*snapshots)
+        if row is not None and reference_df is not None:
+            opening = snapshots[0].dfs['base']
+            row['curveGap'] = float(max(abs(opening[k] - v) for k, v in reference_df.items()))
         rows.append(row)
     return list(reversed(rows))
 
 
-def price_books(directory, contracts, day, weights):
+def book_flows(directory, contracts, day):
     directory.mkdir()
     source = directory / 'input.csv'
     write_rows(source, contracts.values(), tuple(next(iter(contracts.values()))), ';')
@@ -109,18 +122,21 @@ def price_books(directory, contracts, day, weights):
         raise ValueError('Калькулятор отклонил сделки учебного эксперимента. Проверьте параметры.')
     flows = read_rows(output / 'cashflows.csv')
     signed = dated_flows(flows, {key: c['side'] for key, c in contracts.items()})
-    prices = priced_world(signed, day, weights, {})
-    books, totals = defaultdict(dict), defaultdict(Decimal)
+    books, totals = defaultdict(dict), defaultdict(lambda: defaultdict(Decimal))
+    buckets = {}
     for key, contract in contracts.items():
         book = contract['portfolio_key']
         books[book][key] = position(contract, day)
-        totals[book] += prices[key]
+        for (payment, kind), amount in signed[key].items():
+            if payment not in buckets:
+                buckets[payment] = bucket_for(report_date(payment), day)
+            totals[book][buckets[payment], kind] += amount
     return books, totals, principal_schedule(flows)
 
 
-def synthetic_sample(before, after, seed, update):
+def synthetic_transitions(before, after, seed, update):
+    """Generate dated books without consulting a curve, a target or a fitted model."""
     horizon = after - before
-    rows = []
     for i in range(BLOCKS):
         update(i, BLOCKS, f'Учебные портфели · период {i + 1} из {BLOCKS} · денежные потоки C++')
         end = before - timedelta(days=1) - (BLOCKS - i - 1) * (horizon + timedelta(days=1))
@@ -128,16 +144,23 @@ def synthetic_sample(before, after, seed, update):
         token = sha256(f'{seed}/{start}/{end}'.encode()).hexdigest()[:20]
         settings = {'before': start.isoformat(), 'after': end.isoformat(), 'seed': token, 'books': BOOKS}
         inputs = json.loads(run(['node', str(ROOT / 'generate.mjs'), '--study'], data=json.dumps(settings)))
-        curve, _ = curve_fixture(start, CODES, BUCKET_LABELS)
-        base = next(item for item in curve['curves'] if item['curveCode'] == 'base')
-        weights = {p['bucketLabel']: p['discountFactor'] for p in base['points']}
         with TemporaryDirectory() as tmp, localcontext(prec=VALUATION_PRECISION):
             contracts = {r['deal_id']: r for r in csv.DictReader(StringIO(inputs['opening']), delimiter=';')}
-            opening, pv0, schedule = price_books(Path(tmp) / 'opening', contracts, start, weights)
+            opening, cf0, schedule = book_flows(Path(tmp) / 'opening', contracts, start)
             roll_positions(contracts, schedule, end)
             for row in csv.DictReader(StringIO(inputs['arrivals']), delimiter=';'):
                 contracts[row['deal_id']] = row
-            closing, pv1, _ = price_books(Path(tmp) / 'closing', contracts, end, weights)
-            for key, book in opening.items():
-                rows.append(observation(book, closing[key], start, end, pv1[key] - pv0[key], token + '-' + key))
-    return rows
+            closing, cf1, _ = book_flows(Path(tmp) / 'closing', contracts, end)
+        for key, book in opening.items():
+            yield book, closing[key], start, end, token + '-' + key, cf0[key], cf1[key]
+
+
+def price_transition(transition, opening_df):
+    first, last, start, end, ident, cf0, cf1 = transition
+    with localcontext(prec=VALUATION_PRECISION):
+        return observation(first, last, start, end, pv(cf1, opening_df) - pv(cf0, opening_df), ident)
+
+
+def synthetic_sample(before, after, seed, update, opening_df):
+    """Hold the selected opening DF grid fixed across all synthetic time blocks."""
+    return [price_transition(item, opening_df) for item in synthetic_transitions(before, after, seed, update)]

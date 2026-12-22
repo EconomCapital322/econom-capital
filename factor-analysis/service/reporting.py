@@ -168,11 +168,14 @@ def html_report(report, ai):
             blocks.extend([f'<p>{escape(study["model"])}. Прогноз {fmt(local["prediction"])} ₽. '
                            f'Остаток {fmt(local["residual"])} ₽. Связь в модели требует проверки причинности.</p>',
                 html_table(['MAE, ₽ на млн ₽', 'Подбор', 'Контроль 1', 'Контроль 2'],
-                           [(row['name'], fmt(row['selectionMae']), *(fmt(test['mae']) for test in row['tests']))
-                            for row in study['scores']]),
+                           [(row['name'], fmt(row.get('selectionMae')), *(fmt(test['mae']) for test in row['tests']))
+                            for row in [*study['scores'], *study.get('benchmarks', {}).values()]]),
                 html_table(['Признак', 'Вклад в прогноз, ₽'],
                            [('Базовый прогноз', fmt(local['baseline']))] +
                            [(study['labels'][item['key']], fmt(item['value'])) for item in local['factors']])])
+            if benchmarks := study.get('benchmarks'):
+                blocks.append(f'<p>Ориентир по изменению чистого остатка — {fmt(benchmarks["principal"]["prediction"])} ₽. '
+                              'Он не учитывает проценты и дисконтирование.</p>')
         else:
             blocks.append('<p>Недостаточно данных для обучения.</p>')
         blocks.extend(f'<p>{escape(message)}</p>' for message in study['warnings'])

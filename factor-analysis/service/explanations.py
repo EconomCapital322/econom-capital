@@ -377,7 +377,7 @@ def balance_question(facts, text, report):
         if 'model.balance.result' in facts:
             pairs = any(word in text for word in ('взаимодейств', 'парн', 'совместн'))
             details = first_keys(facts, 'model.balance.pair_') if pairs else first_keys(facts, 'model.balance.factor_')[:3]
-            return first_keys(facts, 'model.balance.result', 'model.balance.quality'), details, ['model.balance.limits']
+            return first_keys(facts, 'model.balance.result', 'model.balance.quality', 'model.balance.benchmark'), details, ['model.balance.limits']
         facts['balance.pending'] = evidence('ML баланса', 'Для оценки при фиксированной кривой откройте ML баланса '
             'и запустите исследование по базовому NPV.', '#structure-study' if report.get('scenario') == 'base' else '#balance-detail')
         return ['balance.pending'], [], []

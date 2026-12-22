@@ -1660,6 +1660,20 @@ test('offline demo opens a traceable report, restores the assistant and zooms on
     assert.equal(current.change, work.report.change);
     const study = current.structureML;
     assert.equal(study.synthetic, true);
+    assert.equal(study.curveComparison.policy, 'selectedOpening');
+    assert.equal(study.curveComparison.runId, current.sources[0].runId);
+    assert.equal(study.curveComparison.maxAbsoluteDfGap, 0);
+    assert.equal(study.primaryKeys.length, 8);
+    assert.equal(study.benchmarks.zero.prediction, 0);
+    const change = side => current.balance[side].metrics.balance.change;
+    assert.ok(Math.abs(study.benchmarks.principal.prediction - (change('ASSET') - change('LIABILITY'))) < 1e-6);
+    assert.ok(Math.abs(study.local.prediction + study.local.residual - study.fixedChange) < 1e-6);
+    assert.equal(await page.locator('#structure-study').getByText('Изменение чистого остатка', { exact: true }).count(), 1);
+    assert.match(await page.locator('#structure-study').innerText(), /Необъяснённый остаток/);
+    for (const key of ['asset_share', 'asset_common', 'liability_common']) {
+      assert.ok(study.local.factors.some(item => item.key === key));
+      assert.ok(!study.primaryKeys.includes(key));
+    }
     assert.equal(study.trainingRows + study.controlRows, study.observations);
     assert.equal(study.windows, 8);
     assert.ok(study.controlThrough < current.before);

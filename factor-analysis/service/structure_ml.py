@@ -10,9 +10,11 @@ from .attribution import (MODEL_VERSIONS, MODELS, SEED, Encoding, Fit, additive_
                           correlation_groups, fit_selected, importance, interaction_matrix, metrics,
                           pick_features, target, training_folds)
 from .effects import SHAPES, effect_curve, response_plots, sampled_shape
-from .structure_sample import (BLOCKS, LABELS, MILLION, PRIORITY_PAIRS, history_sample, snapshot_observation,
+from .structure_sample import (BLOCKS, LABELS, MILLION, PRIMARY, PRIORITY_PAIRS, history_sample, snapshot_observation,
                                synthetic_sample)
 from .valuation import load_snapshot, report_date, verify_snapshot_source
+
+STRUCTURE_VERSION = 2
 
 
 def time_blocks(rows, synthetic):
@@ -34,6 +36,29 @@ def holdouts(model, encoder, groups, days):
         x = encoder.transform(groups[day])
         results.append((day, x, target(groups[day]), model.predict(x), None))
     return results
+
+
+def principal_change(row):
+    """Naive par-value benchmark, in RUB per million of opening gross principal."""
+    values = row['values']
+
+    def change(side):
+        return float(values[side + '_common']) + float(values[side + '_added']) - float(values[side + '_removed'])
+
+    return (change('asset') - change('liability')) * 10_000
+
+
+def fit_candidates(groups, train_days, columns):
+    """The benchmark and the interactive analysis use the same training-only pipeline."""
+    training = [r for d in train_days for r in groups[d]]
+    features, kinds, audit = pick_features(columns, training, (), None, ())
+    encoder = Encoding(training, features, kinds)
+    quality = training_folds(groups, train_days, columns, (), None, ())
+    if len(quality) < 2 or encoder.width < 2 or not np.ptp(target(training)):
+        return None
+    x, y = encoder.transform(training), target(training)
+    fits = {name: fit_selected(name, quality, x, y) for name in MODELS}
+    return encoder, fits, quality, kinds, audit
 
 
 def local_estimate(model, x, names, selected, refits):
@@ -102,6 +127,7 @@ def study(rows, selected, synthetic):
     groups = time_blocks(past, synthetic)
     days = sorted(groups)
     result = {'status': 'insufficient', 'observations': len(past), 'excluded': len(rows) - len(past),
+              'primaryKeys': list(PRIMARY), 'methodVersion': STRUCTURE_VERSION,
               'windows': len({row['date'] for row in past}), 'labels': LABELS, 'synthetic': synthetic,
               'warnings': []}
     if len(days) < BLOCKS or min(map(len, groups.values())) < 10:
@@ -113,25 +139,30 @@ def study(rows, selected, synthetic):
     sample = [r for d in test_days for r in groups[d]]
     if max(r['date'] for r in training) >= min(r['before'] for r in sample):
         raise ValueError('Проверочные интервалы пересекаются с обучающими.')
-    features, kinds, audit = pick_features(LABELS, training, (), None, ())
-    encoder = Encoding(training, features, kinds)
-    quality = training_folds(groups, train_days, LABELS, (), None, ())
-    x, y = encoder.transform(training), target(training)
-    if len(quality) < 2 or encoder.width < 2 or not np.ptp(y):
+    fitted = fit_candidates(groups, train_days, LABELS)
+    if fitted is None:
         result['warnings'].append('Для сопоставления моделей мало проверочных периодов или вариации данных.')
         return result
+    encoder, fits, quality, kinds, audit = fitted
     names = list(encoder.indices)
     chosen = choose(quality)
     # Select both the explanatory model and the challenger strictly on earlier folds.
     selection = {name: float(np.mean([fold[name] for fold in quality])) for name in MODELS}
     tree = min(('forest', 'extra'), key=selection.get)
-    fits = {name: fit_selected(name, quality, x, y) for name in MODELS}
     scores = []
     for name, model in fits.items():
         validation = [{'through': day, **metrics(actual, prediction)}
                       for day, _, actual, prediction, _ in holdouts(model, encoder, groups, test_days)]
         scores.append({'key': name, 'name': MODELS[name], 'selectionMae': selection[name],
                        'variant': model.variant, 'tests': validation})
+
+    benchmarks = {}
+    for key, name, predict in (('zero', 'Без изменения NPV', lambda _: 0.),
+                               ('principal', 'Изменение чистого остатка', principal_change)):
+        tests = [{'through': day, **metrics(target(groups[day]), np.array([predict(r) for r in groups[day]]))}
+                 for day in test_days]
+        benchmarks[key] = {'name': name, 'prediction': predict(selected) * selected['gross'] / float(MILLION),
+                           'tests': tests}
 
     # Subsample time blocks, keeping the selected feature set and hyperparameters fixed.
     def refit(name):
@@ -144,7 +175,7 @@ def study(rows, selected, synthetic):
     fit = fits[chosen]
     refits = refit(chosen)
     local = local_estimate(fit, encoder.transform([selected]), names, selected, refits)
-    correlated = correlation_groups(x, encoder, kinds)
+    correlated = correlation_groups(encoder.transform(training), encoder, kinds)
     controls = holdouts(fit, encoder, groups, test_days)
     global_scores, _ = importance(fit, encoder, controls, names, fit.contributions(encoder.transform(sample)), correlated)
     diagnostics = tree_diagnostics(fits[tree], encoder, training, holdouts(fits[tree], encoder, groups, test_days),
@@ -161,20 +192,26 @@ def study(rows, selected, synthetic):
                 pair['holdoutGain'] = None
     if outside:
         warnings.append('За пределами опоры обучения — ' + ', '.join(LABELS[key] for key in outside) + '.')
-    if any(a['mae'] >= b['mae'] for a, b in zip(next(s['tests'] for s in scores if s['key'] == chosen),
-                                                scores[0]['tests'], strict=True)):
+    selected_tests = next(s['tests'] for s in scores if s['key'] == chosen)
+    if any(a['mae'] >= b['mae'] for a, b in zip(selected_tests, scores[0]['tests'], strict=True)):
         warnings.append('На части контрольных периодов модель не превзошла медиану.')
+    for benchmark in benchmarks.values():
+        if any(a['mae'] >= b['mae'] for a, b in zip(selected_tests, benchmark['tests'], strict=True)):
+            warnings.append(f'Хотя бы в одном контрольном блоке модель не превзошла ориентир «{benchmark["name"]}».')
+    fixed = selected['observed'] * selected['gross'] / float(MILLION)
+    if abs(local['residual']) > abs(fixed - benchmarks['principal']['prediction']):
+        warnings.append('На выбранном интервале изменение чистого остатка оказалось ближе к факту, чем прогноз модели.')
     if any(item['signMatches'] < len(refits) for item in local['factors'][:2]):
         warnings.append('Знак ведущего модельного вклада менялся при переобучении.')
     if correlated:
         warnings.append('Сильно связанные признаки могут делить важность между собой.')
     if local['prediction'] * selected['observed'] < 0:
         warnings.append('Модель ошиблась в направлении изменения NPV при фиксированной кривой.')
-    if abs(local['residual']) > .35 * max(.01, abs(selected['observed'] * selected['gross'] / float(MILLION))):
+    if abs(local['residual']) > .35 * max(.01, abs(fixed)):
         warnings.append('Остаток превышает 35% изменения при фиксированной кривой.')
     result.update(status='exploratory', modelUnit='₽ / млн', trainingRows=len(training), controlRows=len(sample),
                   trainedThrough=train_days[-1], controlStart=min(r['before'] for r in sample),
-                  controlThrough=test_days[-1], selection=quality, scores=scores, model=MODELS[chosen],
+                  controlThrough=test_days[-1], selection=quality, scores=scores, benchmarks=benchmarks, model=MODELS[chosen],
                   tree=MODELS[tree], local=local, importance=global_scores, featureAudit=audit,
                   versions=MODEL_VERSIONS, modelSeed=SEED, **diagnostics)
     return result
@@ -195,16 +232,25 @@ def analyze_structure(folder, workspace, update):
                 if terms['LIABILITY'][point] and terms['ASSET'][point] is not None else None)
         for point in ('start', 'end')}
     synthetic = workspace['source'] == 'integrated' and workspace.get('portfolioSource') == 'synthetic'
+    pricing['methodVersion'] = STRUCTURE_VERSION
     if selected is None:
         return {**pricing, 'status': 'insufficient', 'observations': 0, 'synthetic': synthetic,
                 'warnings': ['На обе даты нужны активы и пассивы с положительной суммой остатков, '
                              'известными ставками и сроками. Проверьте состав и пропуски.']}
     before, after = report_date(first.day), report_date(last.day)
+    reference = first.dfs['base']
     if synthetic:
         seed = workspace['settings']['seed']
-        rows = synthetic_sample(before, after, seed, update)
+        rows = synthetic_sample(before, after, seed, update, reference)
         pricing['generatorSeed'] = seed
     else:
-        rows = history_sample(folder, sources, before, after)
+        rows = history_sample(folder, sources, before, after, reference)
     update(BLOCKS, BLOCKS, 'Сравнение моделей и проверка на отложенных портфелях')
-    return {**pricing, **study(rows, selected, synthetic)}
+    result = study(rows, selected, synthetic)
+    gap = max((row.get('curveGap', 0.) for row in rows if row), default=None)
+    result['curveComparison'] = {'policy': 'selectedOpening' if synthetic else 'eachOpening',
+                                 'date': first.day, 'runId': first.source['runId'], 'maxAbsoluteDfGap': gap}
+    if gap:
+        result['warnings'].append('Начальные кривые в архиве различаются. Изменение NPV в каждом интервале '
+                                  'рассчитано при его собственной начальной кривой.')
+    return {**pricing, **result}

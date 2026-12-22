@@ -37,7 +37,7 @@ from .explanations import QUESTION_LIMIT, StaleDialog, analysis_sources, asks_fo
 from .history import MAX_ARCHIVE, pack, revalue, unpack
 from .llm import flag, provider, model_endpoint
 from .reporting import csv_bytes, export, safe_dataset
-from .structure_ml import analyze_structure
+from .structure_ml import STRUCTURE_VERSION, analyze_structure
 from .integration import (CODES, FEATURES, LABELS, ROOT, SCENARIOS, TARGETS, CurvesClient, core_path,
                           curves_url, market_curve_run, portfolio_history, read_rows, selected_curve_ref, validated_snapshot_curves)
 from .panel import discover, extract_csv, iso_date, number, profile_column, resolve_rows
@@ -576,7 +576,7 @@ def analysis_task(request, *, diagnostics=False, update=lambda *_: None):
         if request.get('kind') == 'structure':
             if not request.get('analysisId') or report['mode'] != 'valuation' or report['scenario'] != 'base':
                 raise ValueError('Для исследования баланса выберите расчёт NPV базы.')
-            if report.get('structureML'):
+            if report.get('structureML', {}).get('methodVersion') == STRUCTURE_VERSION:
                 return workspace
             study = analyze_structure(folder, workspace, update)
             workspace = {**workspace, 'report': {**report, 'analysisId': uuid4().hex, 'structureML': study}}
@@ -632,6 +632,13 @@ def preview_config(request):
 def available_backup():
     workspace = current()
     report = (workspace or {}).get('report') or {}
+    cached = report.get('structureML')
+    if cached and cached.get('methodVersion', 0) < STRUCTURE_VERSION and report.get('analysisId'):
+        # Leave the previous report downloadable. Only the ML study must be recomputed.
+        updated = {**report, 'analysisId': uuid4().hex}
+        del updated['structureML']
+        publish(run_folder(workspace['id']), {**workspace, 'report': updated})
+        return
     if report.get('analysisId') and report.get('mode') == 'valuation' and 'balance' not in report:
         folder = run_folder(workspace['id'])
         try:

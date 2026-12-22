@@ -113,15 +113,18 @@ export function balanceDetails(report, table) {
 
 function modelTables(study, table) {
   const { local, labels } = study;
+  const benchmarks = study.benchmarks ?? {};
   const scores = table([['Модель'], ...['MAE подбора', 'MAE · контроль 1', 'MAE · контроль 2'].map(numberHead)],
-    study.scores.map(row => `<tr><th scope="row">${esc(row.name)}</th>${cell(exact(row.selectionMae))}
+    [...study.scores, ...Object.values(benchmarks)].map(row => `<tr><th scope="row">${esc(row.name)}</th>${cell(exact(row.selectionMae))}
       ${row.tests.map(test => cell(exact(test.mae))).join('')}</tr>`), 'Сравнение моделей структуры');
   const scoresByKey = new Map(study.importance.map(item => [item.key, item]));
+  const primary = new Set(study.primaryKeys ?? local.factors.map(item => item.key));
   const factors = table([['Признак'], ...['Значение', 'Вклад модели, ₽', 'Знак совпал', 'Средний |SHAP|', 'Рост MAE'].map(numberHead)],
-    local.factors.map(item => {
+    [...local.factors].sort((a, b) => Number(primary.has(b.key)) - Number(primary.has(a.key))).map(item => {
       const global = scoresByKey.get(item.key);
       const input = item.key.endsWith('_rate') ? level(item.input, ' п. п.') : exact(item.input);
-      return `<tr><th scope="row">${esc(labels[item.key])}</th>${cell(input)}${cell(signed(item.value))}
+      const label = (primary.has(item.key) ? '' : 'Контекст · ') + labels[item.key];
+      return `<tr><th scope="row">${esc(label)}</th>${cell(input)}${cell(signed(item.value))}
         ${cell(item.signMatches + ' из ' + local.refits)}${cell(exact(global.meanAbsShap))}${cell(signed(global.value))}</tr>`;
     }), 'Вклады и глобальная важность структуры');
   return `<h3>Качество на прошлых периодах</h3>
@@ -131,9 +134,12 @@ function modelTables(study, table) {
     <h3>Модель для выбранного периода · ${esc(study.model)}</h3>
     <p>Базовый прогноз ${signed(local.baseline, ' ₽')}. После учёта признаков ${signed(local.prediction, ' ₽')}.
       Необъяснённый остаток ${signed(local.residual, ' ₽')}.</p>
+    ${benchmarks.principal ? `<p class="note">Для сравнения, остаток долга по активам за вычетом пассивов изменился на
+      ${signed(benchmarks.principal.prediction, ' ₽')}. Этот ориентир не учитывает проценты и дисконтирование.</p>` : ''}
     <p class="note">Вклад в прогноз пересчитан в рубли портфеля. Для проверки знака последовательно исключали блоки обучения.
       Последние два столбца показывают глобальную важность на контроле в рублях на 1 млн ₽.
-      Объёмы новых и выбывших сделок выражены в процентах от начальной суммы остатков обеих сторон.</p>${factors}`;
+      Объёмы новых и выбывших сделок и движение остатков общих договоров выражены в процентах от начальной суммы остатков обеих сторон.
+      Сначала показаны основные факторы, затем признаки контекста.</p>${factors}`;
 }
 
 function modelPairs(study, table) {
@@ -155,8 +161,8 @@ export function structurePanel(work, table, busy, effects) {
   const study = work.report.structureML;
   const synthetic = work.source === 'integrated' && work.portfolioSource === 'synthetic';
   const source = synthetic
-    ? 'Учебный эксперимент использует независимые синтетические портфели и учебные кривые. Потоки рассчитывает C++.'
-    : 'Используются непересекающиеся интервалы загруженной истории сопоставимой длительности.';
+    ? 'Для всех учебных портфелей и выбранного портфеля зафиксирована одна базовая кривая на ' + day(work.report.before) + '. Потоки рассчитывает C++.'
+    : 'Для каждого непересекающегося интервала загруженной истории сохранена его собственная начальная кривая.';
   const intro = `<h2>Изменение NPV при фиксированной кривой</h2>
     <p>Один портфель за один интервал даёт одно наблюдение. Для обеих дат используем дисконт-факторы начала интервала.
       ${source}</p>`;

@@ -260,6 +260,12 @@ def balance_evidence(report):
             facts['model.balance.quality'] = evidence('Проверка модели баланса',
                 f'Контрольные блоки для {study["model"]}. MAE — {amount(mae1, normalized)} и {amount(mae2, normalized)}.',
                 '#structure-study', meta={'mae1': mae1, 'mae2': mae2})
+            if benchmarks := study.get('benchmarks'):
+                principal = benchmarks['principal']['prediction']
+                facts['model.balance.benchmark'] = evidence('Ориентир по остатку долга',
+                    f'Изменение чистого остатка — {amount(principal, "₽")}. Этот ориентир не учитывает проценты '
+                    'и дисконтирование. Его нельзя прибавлять к прогнозу.', '#structure-study',
+                    value=principal, unit='₽', group='balance_benchmark')
             for i, pair in enumerate(p for p in study['interactions'] if p['priority']):
                 pair_label = study['labels'][pair['a']] + ' × ' + study['labels'][pair['b']]
                 if pair['holdoutGain'] is None:
@@ -283,7 +289,7 @@ def balance_evidence(report):
     # The first page of each assistant facet contains at most eight facts.
     leading = [f'balance.{side}.{key}' for key in ('rate', 'days', 'added', 'removed')
                for side in ('asset', 'liability')]
-    leading.extend(['model.balance.result', 'model.balance.limits', 'model.balance.quality'])
+    leading.extend(['model.balance.result', 'model.balance.limits', 'model.balance.quality', 'model.balance.benchmark'])
     return {**{key: facts[key] for key in leading if key in facts}, **facts}
 
 
