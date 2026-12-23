@@ -15,6 +15,7 @@ from .cash_details import dated_flows
 from .integration import (ROOT, VALUATION_PRECISION, core_path, principal_schedule,
                           read_rows, roll_positions, run, write_rows)
 from .valuation import aggregate, bucket_for, load_snapshot, pv, report_date, verify_snapshot_source
+from normalizer.curves import CurvesError
 
 BLOCKS = 8
 BOOKS = 24
@@ -29,7 +30,7 @@ PRIMARY = {
     'liability_rate': 'Изменение ставки пассивов, п. п.',
     'liability_days': 'Изменение срока пассивов, дни',
 }
-LABELS = {
+STRUCTURE = {
     **PRIMARY,
     'asset_term': 'Срок активов в конце, дни',
     'liability_term': 'Срок пассивов в конце, дни',
@@ -37,11 +38,38 @@ LABELS = {
     'asset_common': 'Изменение остатка общих активов, % начального объёма',
     'liability_common': 'Изменение остатка общих пассивов, % начального объёма',
 }
+LABELS = {
+    **STRUCTURE,
+    'coupon_term': 'Проценты до погашения при постоянном остатке, Δ ₽/млн',
+    'maturity_discount': 'Дисконт при возврате долга в конце срока, Δ ₽/млн',
+}
 PRIORITY_PAIRS = (('asset_added', 'asset_rate'), ('asset_removed', 'asset_days'),
                   ('asset_term', 'liability_term'), ('asset_rate', 'liability_rate'))
 
 
-def observation(first, last, before, after, fixed_change, ident):
+def exposures(positions, day, opening_df):
+    """Contract proxies only. No scheduled payments, calculated PV or closing curve."""
+    coupon = discount = Decimal(0)
+    for p in positions.values():
+        if p.balance == 0:
+            continue
+        if None in (p.balance, p.days, p.rate, p.maturity):
+            return None
+        signed = p.balance if p.side == 'ASSET' else -p.balance
+        coupon += signed * p.rate * p.days / 36500
+        if p.days:
+            try:
+                bucket = bucket_for(p.maturity, day)
+            except CurvesError:
+                return None
+            df = opening_df.get(bucket)
+            if df is None or not df.is_finite() or df <= 0:
+                return None
+            discount += signed * (df - 1)
+    return coupon, discount
+
+
+def observation(first, last, before, after, fixed_change, ident, opening_df):
     sides = compare(first, last, before, after)
     balances = [item['metrics']['balance']['start'] for item in sides.values()]
     if None in balances or not sum(balances):
@@ -67,6 +95,12 @@ def observation(first, last, before, after, fixed_change, ident):
     # A missing side, weight or contract field cannot become a synthetic zero change.
     if None in values.values():
         return None
+    start = exposures(first, before, opening_df)
+    end = exposures(last, after, opening_df)
+    if start is None or end is None:
+        return None
+    values['coupon_term'] = (end[0] - start[0]) * MILLION / gross
+    values['maturity_discount'] = (end[1] - start[1]) * MILLION / gross
     return {'before': before.isoformat(), 'date': after.isoformat(), 'id': ident,
             'values': {k: str(v) for k, v in values.items()},
             'observed': float(fixed_change * MILLION / gross), 'gross': float(gross)}
@@ -80,7 +114,7 @@ def snapshot_observation(first, last):
         fixed = pv(closing, opening_df)
         final = pv(closing, last.dfs['base'])
         row = observation(first.positions, last.positions, report_date(first.day), report_date(last.day),
-                          fixed - opening, 'portfolio')
+                          fixed - opening, 'portfolio', opening_df)
         return row, {'fixedChange': float(fixed - opening), 'repricing': float(final - fixed),
                      'actualChange': float(final - opening)}
 
@@ -158,7 +192,7 @@ def synthetic_transitions(before, after, seed, update):
 def price_transition(transition, opening_df):
     first, last, start, end, ident, cf0, cf1 = transition
     with localcontext(prec=VALUATION_PRECISION):
-        return observation(first, last, start, end, pv(cf1, opening_df) - pv(cf0, opening_df), ident)
+        return observation(first, last, start, end, pv(cf1, opening_df) - pv(cf0, opening_df), ident, opening_df)
 
 
 def synthetic_sample(before, after, seed, update, opening_df):

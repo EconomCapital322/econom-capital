@@ -462,7 +462,10 @@ export function methodologyContent(work) {
       Срок — дни от даты снимка до погашения. Сначала из начального состава исключаем выбывшие сделки, затем учитываем
       изменения весов и условий общих договоров и добавляем новые. Изменения средних выражены в процентных пунктах и днях.</p>
       <p class="note">В ML баланса потоки на обе даты оцениваются по начальным дисконт-факторам в относительных бакетах.
-      Переоценка конечных потоков дополняет эту величину до изменения NPV. Это второе разложение той же суммы.</p>` : ''}
+      Переоценка конечных потоков дополняет эту величину до изменения NPV. Это второе разложение той же суммы.</p>
+      <p class="note">В ML баланса изменение чистого остатка известно из снимков. Модель оценивает поправку к нему.
+      Базовая поправка и сумма вкладов дают оценку поправки. Изменение чистого остатка, поправка и необъяснённый
+      остаток в сумме дают фактическое изменение NPV при начальной кривой.</p>` : ''}
     ${metricTotals ? `<div id="aggregation-detail">${table([['Снимок'], ['Числитель', 'num'], ['Знаменатель', 'num']],
       [['before', r.before], ['after', r.after]].map(([key, date]) => `<tr><th scope="row">${day(date)}</th>
         <td class="num">${n(Number(metricTotals[key].numerator))}</td><td class="num">${n(Number(metricTotals[key].denominator))}</td></tr>`),
@@ -855,6 +858,7 @@ function qualityPanel(work, unit) {
 
 function effectPanel(state, work, unit) {
   const effects = work.report.effects;
+  const correction = work.report.modelTarget === 'fixedChangeMinusPrincipal';
   if (!effects.length) return h2('Как меняется связь с показателем', 'Эффекты появятся после проверки модели.');
   const effect = effects.find((item) => item.key === state.effect) ?? effects.find((item) => item.points.length) ?? effects[0];
   const numeric = effect.kind === 'numeric';
@@ -866,7 +870,8 @@ function effectPanel(state, work, unit) {
   const plotModes = { ale: 'ALE · локальный эффект', shap: 'SHAP · наблюдаемые вклады',
     ice: 'ICE · отдельные наблюдения', pdp: 'PDP · средняя оценка' };
   const plots = effect.plots;
-  const labels = { ale: 'Накопленный локальный эффект', shap: 'Значение признака и вклад SHAP',
+  const labels = correction ? { ale: 'Локальный эффект на поправку', shap: 'Вклад в поправку',
+    ice: 'Изменение поправки', pdp: 'Средняя поправка' } : { ale: 'Накопленный локальный эффект', shap: 'Значение признака и вклад SHAP',
     ice: 'Изменение предсказания для отдельных наблюдений', pdp: 'Среднее предсказание по выбранному признаку' };
   const notes = {
     ale: 'ALE усредняет изменения прогноза при небольших изменениях признака в наблюдаемом диапазоне. Ноль соответствует среднему эффекту в выборке.',
@@ -879,7 +884,7 @@ function effectPanel(state, work, unit) {
   if (!numeric) chart = bars(effect.points.map((item) => ({ label: item.x, value: item.value })), { unit, label: sourceLabel });
   else if (mode === 'ice') {
     chart = plots?.ice?.length ? lineChart(plots.ice.map((points, i) => ({ name: `Наблюдение ${i + 1}`, color: i % 3 ? 'var(--chart-observation)' : 'var(--accent)', points })),
-      { title: labels.ice, unit, xLabel: name + xUnit, yLabel: 'Изменение прогноза' + (unit ? ' / ' + unit.trim() : ''), inspect: true }) : '';
+      { title: labels.ice, unit, xLabel: name + xUnit, yLabel: (correction ? labels.ice : 'Изменение прогноза') + (unit ? ' / ' + unit.trim() : ''), inspect: true }) : '';
   } else {
     const points = mode === 'ale' ? effect.points : plots?.[mode];
     chart = points?.length ? lineChart([{ name, color: 'var(--accent)', points }], { title: labels[mode], unit: plotUnit, connect: mode !== 'shap', xLabel: name + xUnit,
@@ -894,7 +899,7 @@ function effectPanel(state, work, unit) {
   }
   const refits = shapes.size ? `<p class="note">Форма при переобучении на подвыборках · ${[...shapes].map(([label, count]) => `${esc(label)} × ${n(count)}`).join(' · ')}</p>` : '';
   const preliminary = mode === 'ale' && effect.confirmed === false && effect.shape !== 'unconfirmed';
-  return `<div id="effects" class="panel-head"><div><h2>Как меняется связь с показателем</h2>
+  return `<div id="effects" class="panel-head"><div><h2>${correction ? 'Как меняется поправка' : 'Как меняется связь с показателем'}</h2>
       <p class="note">${numeric ? notes[mode] : 'Средний вклад SHAP по категории. Группы с менее чем тремя наблюдениями скрыты.'}</p></div>
     <div class="effect-controls"><label class="field">Признак<select id="effect-select">${effects.map((item) => option(item.key, titleOf(work, item.key), effect.key)).join('')}</select></label>
       ${numeric ? `<label class="field">Вид графика<select id="effect-plot" aria-label="Вид графика">${Object.entries(plotModes).map(([key, label]) => option(key, label, mode)).join('')}</select></label>` : ''}</div></div>
@@ -904,7 +909,7 @@ function effectPanel(state, work, unit) {
     ${mode === 'ale' && effect.outsideTrainingRows ? `<p class="note">За опорным интервалом обучения ${n(effect.outsideTrainingRows)} наблюдений. Они исключены из ALE.</p>` : ''}
     ${chart || warning}${refits}
     ${['ice', 'pdp'].includes(mode) && chart ? `<p class="note">Сетка ограничена центральной частью обучения и конечной даты. Опорная выборка — ${plots.predictionRows} наблюдений. График описывает реакцию модели на подстановку.</p>` : ''}
-    ${records?.length ? table([['Значение'], [mode === 'pdp' ? 'Средний прогноз' : 'Эффект', 'num'], ['Наблюдений', 'num'],
+    ${records?.length ? table([['Значение'], [mode === 'pdp' ? (correction ? labels.pdp : 'Средний прогноз') : 'Эффект', 'num'], ['Наблюдений', 'num'],
       ...(mode === 'ale' && numeric ? [['Наклон на единицу признака', 'num'], ['Разброс при повторной выборке', 'num']] : [])],
       records.map((item) => `<tr><td>${typeof item.x === 'number' ? n(item.x) : esc(item.x)}</td><td class="num">${mode === 'pdp' ? fmt(item.value, plotUnit) : delta(item.value, unit)}</td><td class="num">${item.support}</td>
         ${mode === 'ale' && numeric ? `<td class="num">${delta(item.slope, unit)}</td><td class="num">${item.low == null ? '—' : `${delta(item.low, unit)} – ${delta(item.high, unit)}`}</td>` : ''}</tr>`), 'Данные графика эффекта') : ''}</div>`;

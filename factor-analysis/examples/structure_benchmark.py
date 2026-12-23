@@ -14,8 +14,8 @@ from service.attribution import MODEL_VERSIONS, SEED, choose, metrics, target
 from service.balance import SIDES, measures
 from service.fixtures import curve_fixture
 from service.integration import BUCKET_LABELS, CODES, portfolio_history
-from service.structure_ml import fit_candidates, principal_change, time_blocks
-from service.structure_sample import (LABELS, PRIMARY, price_transition, snapshot_observation,
+from service.structure_ml import correction_row, fit_candidates, principal_change, time_blocks
+from service.structure_sample import (LABELS, PRIMARY, STRUCTURE, price_transition, snapshot_observation,
                                       synthetic_transitions)
 from service.valuation import load_snapshot
 
@@ -25,7 +25,7 @@ DESIGN = {
     'confirmation': ((date(2027, 8, 31), date(2028, 11, 30), date(2029, 12, 31)), range(8101, 8106)),
 }
 LEGACY = (*PRIMARY, 'asset_term', 'liability_term')
-WITH_RATES = (*LABELS, 'asset_initial_rate', 'liability_initial_rate')
+WITH_RATES = (*STRUCTURE, 'asset_initial_rate', 'liability_initial_rate')
 
 
 @lru_cache
@@ -41,30 +41,30 @@ def add_initial_rates(row, positions):
         row['values'][side.lower() + '_initial_rate'] = str(rates['rate'])
 
 
-def samples(anchor, seed):
+def samples(anchor, seed, end=None):
     """Price the very same signed C++ flows under the old and common reference policies."""
     reference = fixture_df(anchor)
     rows, gaps = [], {}
-    for item in synthetic_transitions(anchor, anchor + timedelta(days=30), seed, lambda *_: None):
+    for item in synthetic_transitions(anchor, end or anchor + timedelta(days=30), seed, lambda *_: None):
         start = item[2]
         former = fixture_df(start)
         gaps[start.isoformat()] = float(max(abs(former[k] - reference[k]) for k in reference))
         row = price_transition(item, reference)
         old = price_transition(item, former)
         if row:
-            assert row['values'] == old['values']
+            assert all(row['values'][k] == old['values'][k] for k in LABELS if k != 'maturity_discount')
             add_initial_rates(row, item[0])
             rows.append({**row, 'oldTarget': old['observed']})
     return {'anchor': anchor.isoformat(), 'seed': seed, 'gaps': gaps, 'rows': rows}
 
 
-def demonstration(seed='4317'):
+def demonstration(seed='4317', **overrides):
     settings = {'valuationDate': '2026-10-30', 'periods': 7, 'count': 120, 'monthly': 16, 'seed': seed,
-                'liabilityShare': 40, 'termMin': 1, 'termMax': 36, 'demoCurves': True}
+                'liabilityShare': 40, 'termMin': 1, 'termMax': 36, 'demoCurves': True, **overrides}
     with TemporaryDirectory() as tmp:
         folder = Path(tmp)
-        portfolio_history(settings, folder, lambda *_: None)
-        first, last = (load_snapshot(folder, d) for d in ('2026-09-30', '2026-10-30'))
+        history = portfolio_history(settings, folder, lambda *_: None)
+        first, last = (load_snapshot(folder, period['date']) for period in history['periods'][-2:])
         assert first.dfs['base'] == fixture_df(date.fromisoformat(first.day))
         row = snapshot_observation(first, last)[0]
         add_initial_rates(row, first.positions)
@@ -97,22 +97,32 @@ def evaluate(panel, demo=None, rolling=()):
     if rolling:
         transfer['principal'] = score(target(rolling), [principal_change(r) for r in rolling])
     winners = {}
-    for case, columns in [('original', LEGACY), ('sameCurve', LEGACY), ('withRates', WITH_RATES), ('updated', LABELS)]:
+    for case, columns in [('original', LEGACY), ('sameCurve', LEGACY), ('withRates', WITH_RATES),
+                          ('v2', STRUCTURE), ('correctionOnly', STRUCTURE), ('updated', LABELS)]:
         # Only the original pipeline uses its month-specific targets for training and validation.
         # All methods are assessed on the same held-out books priced at the anchor's opening DF.
-        past = {d: [{**r, 'observed': r['oldTarget']} if case == 'original' else r
-                    for r in groups[d]] for d in train}
+        adjusted = case in ('correctionOnly', 'updated')
+        past = {d: groups[d] for d in train}
+        if case == 'original':
+            past = {d: [{**r, 'observed': r['oldTarget']} for r in groups[d]] for d in train}
+        elif adjusted:
+            past = {d: [correction_row(r) for r in groups[d]] for d in train}
         encoder, fits, quality, _, _ = fit_candidates(past, train, columns)
         winner = choose(quality)
         winners[case] = winner
         x = encoder.transform(control)
-        predictions[case] = fits[winner].predict(x)
+        predictions[case] = fits[winner].predict(x) + (predictions['principal'] if adjusted else 0)
         if case == 'updated':
-            predictions.update({key: fit.predict(x) for key, fit in fits.items()})
+            predictions.update({key: predictions['principal'] + fit.predict(x) for key, fit in fits.items()})
         if demo:
             local[case] = float(fits[winner].predict(encoder.transform([demo]))[0]) * demo['gross'] / 1e6
+            if adjusted:
+                local[case] += local['principal']
         if rolling:
-            transfer[case] = score(target(rolling), fits[winner].predict(encoder.transform(rolling)))
+            predicted = fits[winner].predict(encoder.transform(rolling))
+            if adjusted:
+                predicted += np.array([principal_change(r) for r in rolling])
+            transfer[case] = score(target(rolling), predicted)
     actual = target(control)
     by_day = {}
     for day in test:
@@ -143,13 +153,46 @@ def benchmark(panels, demo):
     return {'versions': MODEL_VERSIONS, 'estimatorSeed': SEED, 'overall': overall, 'runs': results}
 
 
-if __name__ == '__main__':
+def transfer_check():
+    """Each of 96 constructor histories is scored twice, never used in training."""
+    profiles = [({}, 12), ({'liabilityShare': 60}, 4),
+                ({'liabilityShare': 50, 'monthly': 8, 'termMin': 6, 'termMax': 60}, 4),
+                ({'liabilityShare': 35, 'monthly': 24, 'termProfile': 'short', 'rateMin': 6, 'rateMax': 15}, 4)]
+    dates = ['2022-08-31', '2033-04-29', '2034-08-31', '2036-01-31']
+    runs = []
+    for i, day in enumerate(dates):
+        histories = [demonstration(str(9400 + 100 * i + 20 * j + k), valuationDate=day, **settings)
+                     for j, (settings, count) in enumerate(profiles) for k in range(count)]
+        assert len({row['before'] for row in histories}) == 1
+        anchor = date.fromisoformat(histories[0]['before'])
+        for seed in (9608 + 2 * i, 9609 + 2 * i):
+            panel = samples(anchor, str(seed), date.fromisoformat(day))
+            details, actual, predictions = evaluate(panel, rolling=histories)
+            details['study'] = {key: score(actual, pred) for key, pred in predictions.items()}
+            runs.append(details)
+            print(day, seed, details['rolling']['updated']['mae'], flush=True)
+    # Equal sized blocks, 24 constructor histories and 48 independent study books per fit.
+    def mae(group):
+        return {key: float(np.mean([run[group][key]['mae'] for run in runs])) for key in runs[0][group]}
+
+    return {'versions': MODEL_VERSIONS, 'runs': runs, 'constructorMae': mae('rolling'), 'studyMae': mae('study')}
+
+
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--transfer', action='store_true', help='Check 96 new histories and 384 held-out study books')
     args = parser.parse_args()
-    demo = demonstration()
-    result = {}
-    for phase, (anchors, seeds) in DESIGN.items():
-        result[phase] = benchmark((samples(anchor, str(seed)) for anchor in anchors for seed in seeds), demo)
-        print(phase, json.dumps(result[phase]['overall'], indent=2), flush=True)
+    if args.transfer:
+        result = transfer_check()
+    else:
+        demo = demonstration()
+        result = {}
+        for phase, (anchors, seeds) in DESIGN.items():
+            result[phase] = benchmark((samples(anchor, str(seed)) for anchor in anchors for seed in seeds), demo)
+            print(phase, json.dumps(result[phase]['overall'], indent=2), flush=True)
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + '\n', encoding='utf-8')
+
+
+if __name__ == '__main__':
+    main()

@@ -109,7 +109,7 @@ kbd { font-family: var(--font-ui); }
 .balance-study > button { justify-self: start; }
 .balance-study h3 { margin-top: var(--s4); }
 .balance-study th[scope="row"] { white-space: normal; min-width: 12rem; }
-.study-totals {
+.study-totals, .study-bridge {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
   gap: var(--s3);
@@ -117,8 +117,8 @@ kbd { font-family: var(--font-ui); }
   padding-block: var(--s4);
   border-block: 1px solid var(--rule);
 }
-.study-totals dt { color: var(--muted); font-size: 14px; }
-.study-totals dd { margin: 6px 0 0; font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.study-totals dt, .study-bridge dt { color: var(--muted); font-size: 14px; }
+.study-totals dd, .study-bridge dd { margin: 6px 0 0; font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
 @container report (max-width: 1070px) {
   .overview-header { flex-wrap: wrap; gap: 6px 12px; padding-bottom: 6px; }
   .overview-tools { margin-inline-start: auto; }

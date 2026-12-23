@@ -119,7 +119,7 @@ function modelTables(study, table) {
       ${row.tests.map(test => cell(exact(test.mae))).join('')}</tr>`), 'Сравнение моделей структуры');
   const scoresByKey = new Map(study.importance.map(item => [item.key, item]));
   const primary = new Set(study.primaryKeys ?? local.factors.map(item => item.key));
-  const factors = table([['Признак'], ...['Значение', 'Вклад модели, ₽', 'Знак совпал', 'Средний |SHAP|', 'Рост MAE'].map(numberHead)],
+  const factors = table([['Признак'], ...['Значение', 'Вклад в поправку, ₽', 'Знак совпал', 'Средний |SHAP|', 'Рост MAE'].map(numberHead)],
     [...local.factors].sort((a, b) => Number(primary.has(b.key)) - Number(primary.has(a.key))).map(item => {
       const global = scoresByKey.get(item.key);
       const input = item.key.endsWith('_rate') ? level(item.input, ' п. п.') : exact(item.input);
@@ -127,19 +127,26 @@ function modelTables(study, table) {
       return `<tr><th scope="row">${esc(label)}</th>${cell(input)}${cell(signed(item.value))}
         ${cell(item.signMatches + ' из ' + local.refits)}${cell(exact(global.meanAbsShap))}${cell(signed(global.value))}</tr>`;
     }), 'Вклады и глобальная важность структуры');
-  return `<h3>Качество на прошлых периодах</h3>
+  const relative = local.residualPercent == null ? '' : `, или ${exact(local.residualPercent)}% от модуля факта`;
+  return `<h3>Оценка при начальной кривой · ${esc(study.model)}</h3>
+    <dl class="study-bridge">${[['Изменение чистого остатка', local.principal], ['Поправка модели', local.correction],
+      ['Оценка изменения NPV', local.prediction]].map(([title, value]) =>
+        `<div><dt>${title}</dt><dd class="${tone(value)}">${signed(value, ' ₽')}</dd></div>`).join('')}</dl>
+    <p>Необъяснённый остаток ${signed(local.residual, ' ₽')}${relative}. Это разница между фактом при начальной кривой и оценкой.</p>
+    <p class="note">К изменению долга по активам за вычетом пассивов прибавляем оценку влияния процентов и дисконтирования.
+      Базовая поправка ${signed(local.correctionBaseline, ' ₽')}. Вклады ниже объясняют отклонение от неё.</p>
+    <h3>Качество на прошлых периодах</h3>
     <p class="note">Обучение до ${day(study.trainedThrough)} · ${study.trainingRows} наблюдений.
       Контроль с ${day(study.controlStart)} по ${day(study.controlThrough)} · ${study.controlRows}.
-      Средняя абсолютная ошибка (MAE) в рублях на 1 млн ₽ начальных остатков обеих сторон.</p>${scores}
-    <h3>Модель для выбранного периода · ${esc(study.model)}</h3>
-    <p>Базовый прогноз ${signed(local.baseline, ' ₽')}. После учёта признаков ${signed(local.prediction, ' ₽')}.
-      Необъяснённый остаток ${signed(local.residual, ' ₽')}.</p>
-    ${benchmarks.principal ? `<p class="note">Для сравнения, остаток долга по активам за вычетом пассивов изменился на
-      ${signed(benchmarks.principal.prediction, ' ₽')}. Этот ориентир не учитывает проценты и дисконтирование.</p>` : ''}
-    <p class="note">Вклад в прогноз пересчитан в рубли портфеля. Для проверки знака последовательно исключали блоки обучения.
+      Средняя абсолютная ошибка (MAE) полной оценки в рублях на 1 млн ₽ начальных остатков обеих сторон.
+      Все модели, включая медиану, оценивают поправку. Два последних ориентира обходятся без неё.</p>${scores}
+    <h3>Что влияет на поправку</h3>
+    <p class="note">Вклады пересчитаны в рубли портфеля. Для проверки знака последовательно исключали блоки обучения.
       Последние два столбца показывают глобальную важность на контроле в рублях на 1 млн ₽.
       Объёмы новых и выбывших сделок и движение остатков общих договоров выражены в процентах от начальной суммы остатков обеих сторон.
-      Сначала показаны основные факторы, затем признаки контекста.</p>${factors}`;
+      Сначала показаны основные факторы, затем признаки контекста.</p>
+    <p class="note">Два приближения учитывают, на какой срок размещены деньги. Для процентов берём остаток × годовую ставку × срок в годах.
+      Для дисконта предполагаем возврат долга в конце срока. Оба изменения рассчитаны за вычетом пассивов и отдельно к оценке не прибавляются.</p>${factors}`;
 }
 
 function modelPairs(study, table) {
@@ -149,7 +156,7 @@ function modelPairs(study, table) {
     ${cell(exact(item.refitMin) + ' – ' + exact(item.refitMax))}${cell(signed(item.holdoutGain))}</tr>`), caption);
   const priority = study.interactions.filter(item => item.priority);
   return `<h3>Взаимодействия TreeSHAP</h3>
-    <p class="note">Сила — средний модуль совместного эффекта на контроле. Положительный прирост ошибки при его исключении поддерживает связь.
+    <p class="note">Сила — средний модуль совместного эффекта на поправку на контроле. Положительный прирост ошибки при его исключении поддерживает связь.
       Единица — рубли на 1 млн ₽. Парные эффекты уже распределены по признакам.</p>
     ${priority.length ? pairTable(priority, 'Приоритетные пары факторов баланса') : ''}
     <details class="details"><summary>Все пары · ${study.interactions.length}</summary>
@@ -182,7 +189,7 @@ export function structurePanel(work, table, busy, effects) {
     <p>Пригодных наблюдений — ${study.observations}. Исключено — ${study.excluded ?? 0}.</p>${warnings}
     ${study.local ? `${modelTables(study, table)}
       <h3>Исследование нелинейности · ${esc(study.tree)}</h3>
-      <p class="note">Для исследования выбрана лучшая древесная модель по прошлым периодам. Формы и пары предварительные.
+      <p class="note">Графики показывают поведение поправки у лучшей древесной модели по прошлым периодам. Формы и пары предварительные.
         На контроле MAE дерева и аддитивной модели по блокам — ${study.additive.map(row =>
           exact(row.treeMae) + ' и ' + exact(row.additiveMae)).join(' · ')} ₽ на 1 млн ₽.</p>
       ${effects}${modelPairs(study, table)}` : ''}

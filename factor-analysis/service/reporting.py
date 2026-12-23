@@ -165,15 +165,31 @@ def html_report(report, ai):
                        [('Фиксированная начальная кривая', fmt(study['fixedChange'])),
                         ('Переоценка конечных потоков', fmt(study['repricing']))])])
         if local := study.get('local'):
-            blocks.extend([f'<p>{escape(study["model"])}. Прогноз {fmt(local["prediction"])} ₽. '
-                           f'Остаток {fmt(local["residual"])} ₽. Связь в модели требует проверки причинности.</p>',
+            adjusted = 'correction' in local
+            if adjusted:
+                blocks.append(html_table(['Оценка при начальной кривой', 'Сумма, ₽'], [
+                    ('Изменение чистого остатка', fmt(local['principal'])),
+                    ('Поправка на проценты и дисконтирование', fmt(local['correction'])),
+                    ('Полная оценка', fmt(local['prediction'])),
+                    ('Необъяснённый остаток', fmt(local['residual']))]))
+                if local.get('residualPercent') is not None:
+                    blocks.append(f'<p>Модуль остатка составляет {fmt(local["residualPercent"])}% '
+                                  'модуля изменения NPV при начальной кривой.</p>')
+            else:
+                blocks.append(f'<p>Прогноз {fmt(local["prediction"])} ₽. Остаток {fmt(local["residual"])} ₽.</p>')
+            blocks.extend([f'<p>Выбранная модель — {escape(study["model"])}. '
+                           'Связь в модели требует проверки причинности.</p>',
                 html_table(['MAE, ₽ на млн ₽', 'Подбор', 'Контроль 1', 'Контроль 2'],
                            [(row['name'], fmt(row.get('selectionMae')), *(fmt(test['mae']) for test in row['tests']))
                             for row in [*study['scores'], *study.get('benchmarks', {}).values()]]),
-                html_table(['Признак', 'Вклад в прогноз, ₽'],
-                           [('Базовый прогноз', fmt(local['baseline']))] +
+                html_table(['Признак', 'Вклад в поправку, ₽' if adjusted else 'Вклад в прогноз, ₽'],
+                           ([('Базовая поправка', fmt(local['correctionBaseline']))] if adjusted else
+                            [('Базовый прогноз', fmt(local['baseline']))]) +
                            [(study['labels'][item['key']], fmt(item['value'])) for item in local['factors']])])
-            if benchmarks := study.get('benchmarks'):
+            if adjusted:
+                blocks.append('<p>Базовая поправка и вклады признаков дают поправку модели. '
+                              'Чистый остаток включён в оценку один раз.</p>')
+            elif benchmarks := study.get('benchmarks'):
                 blocks.append(f'<p>Ориентир по изменению чистого остатка — {fmt(benchmarks["principal"]["prediction"])} ₽. '
                               'Он не учитывает проценты и дисконтирование.</p>')
         else:

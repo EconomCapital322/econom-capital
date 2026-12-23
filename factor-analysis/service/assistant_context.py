@@ -251,8 +251,17 @@ def balance_evidence(report):
                 f'Переоценка конечных потоков — {amount(study["repricing"], "₽")}.')
         meta = {'repricing': study['repricing']}
         if local := study.get('local'):
-            text += (f' По {study["trainingRows"]} интервалам обучения выбрана модель {study["model"]}. '
-                     f'Модельная оценка — {amount(local["prediction"], "₽")}, остаток — {amount(local["residual"], "₽")}.')
+            text += f' По {study["trainingRows"]} наблюдениям выбрана модель {study["model"]}.'
+            adjusted = 'correction' in local
+            if adjusted:
+                text += (f' Изменение чистого остатка {amount(local["principal"], "₽")}, '
+                         f'поправка модели {amount(local["correction"], "₽")}.')
+                meta.update(principal=local['principal'], correction=local['correction'])
+            text += (f' Полная оценка {amount(local["prediction"], "₽")}. '
+                     f'Необъяснённый остаток {amount(local["residual"], "₽")}.')
+            if local.get('residualPercent') is not None:
+                text += f' По модулю это {amount(local["residualPercent"], "%")} изменения при начальной кривой.'
+                meta['residualPercent'] = local['residualPercent']
             meta.update(rows=study['trainingRows'], prediction=local['prediction'], residual=local['residual'])
             normalized = '₽ на млн ₽ начальных остатков'
             score = next(row for row in study['scores'] if row['name'] == study['model'])
@@ -260,7 +269,12 @@ def balance_evidence(report):
             facts['model.balance.quality'] = evidence('Проверка модели баланса',
                 f'Контрольные блоки для {study["model"]}. MAE — {amount(mae1, normalized)} и {amount(mae2, normalized)}.',
                 '#structure-study', meta={'mae1': mae1, 'mae2': mae2})
-            if benchmarks := study.get('benchmarks'):
+            if adjusted:
+                facts['model.balance.benchmark'] = evidence('Как учтён номинал',
+                    f'Базовая поправка {amount(local["correctionBaseline"], "₽")}. Вклады признаков меняют её. '
+                    'Поправка оценивает влияние процентов и дисконтирования. Изменение чистого остатка уже '
+                    'включено в полную оценку.', '#structure-study', meta={'correctionBaseline': local['correctionBaseline']})
+            elif benchmarks := study.get('benchmarks'):
                 principal = benchmarks['principal']['prediction']
                 facts['model.balance.benchmark'] = evidence('Ориентир по остатку долга',
                     f'Изменение чистого остатка — {amount(principal, "₽")}. Этот ориентир не учитывает проценты '
@@ -277,10 +291,11 @@ def balance_evidence(report):
                     f'изменение MAE на контроле — {amount(pair["holdoutGain"], normalized)}.',
                     '#structure-study', value=pair['holdoutGain'], unit=normalized, group='balance_pair',
                     meaning='Исследовательская диагностика. Отрицательный знак означает улучшение без пары.')
+            basis = 'базовой поправки' if adjusted else 'базового прогноза'
             for i, factor in enumerate(local['factors']):
                 label = study['labels'][factor['key']]
                 facts[f'model.balance.factor_{i}'] = evidence(label,
-                    f'{label}. Вклад в отклонение от базового прогноза — {amount(factor["value"], "₽")}.',
+                    f'{label}. Вклад в отклонение от {basis} — {amount(factor["value"], "₽")}.',
                     '#structure-study', value=factor['value'], unit='₽', group='balance_model')
         facts['model.balance.result'] = evidence(title, text, '#structure-study', value=study['fixedChange'],
             unit='₽', group='balance_target', meta=meta)

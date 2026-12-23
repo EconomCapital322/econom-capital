@@ -180,7 +180,7 @@ class PipelineTest(unittest.TestCase):
         with TemporaryDirectory() as name, patch.object(server, 'DATA', Path(name)):
             folder = Path(name) / self.workspace['id']
             copytree(self.folder, folder)
-            previous = {**self.workspace['report'], 'structureML': {'status': 'exploratory'}}
+            previous = {**self.workspace['report'], 'structureML': {'status': 'exploratory', 'methodVersion': 2}}
             server.publish(folder, {**self.workspace, 'report': previous})
             server.available_backup()
             report = server.current()['report']
@@ -194,6 +194,7 @@ class PipelineTest(unittest.TestCase):
                 updated = server.analysis_task(request, diagnostics=True)['report']
                 self.assertEqual(sampler.call_args.args[-1], load_snapshot(folder, report['before']).dfs['base'])
                 self.assertEqual(updated['structureML']['curveComparison']['policy'], 'selectedOpening')
+                self.assertEqual(updated['structureML']['methodVersion'], 3)
                 self.assertEqual(updated['structureML']['curveComparison']['runId'], report['sources'][0]['runId'])
                 server.available_backup()
                 again = server.analysis_task({**request, 'analysisId': updated['analysisId']}, diagnostics=True)
@@ -244,6 +245,32 @@ class PipelineTest(unittest.TestCase):
             self.assertTrue(context['dealRows'])
             self.assertTrue(all(row['side'] == 'LIABILITY' and row['group'] == 'removed' for row in context['dealRows']))
         self.assertIn('Структура баланса', export(base, 'analysis.html', None)[0].decode())
+
+        with patch.object(server, 'DATA', self.data):
+            studied = server.analysis_task({'kind': 'structure', 'workspaceId': work['id'],
+                                            'analysisId': base['analysisId']}, diagnostics=True)
+        report = studied['report']
+        self.assertEqual((base['decimal'], base['balance']), (report['decimal'], report['balance']))
+        result = report['structureML']
+        local = result['local']
+        sides = base['balance']
+        self.assertAlmostEqual(local['principal'], sides['ASSET']['metrics']['balance']['change']
+                               - sides['LIABILITY']['metrics']['balance']['change'], places=6)
+        self.assertAlmostEqual(local['principal'] + local['correction'] + local['residual'],
+                               result['fixedChange'], places=6)
+        self.assertAlmostEqual(result['fixedChange'] + result['repricing'], base['change'], places=6)
+        self.assertTrue(any('Учебная кривая' in w for w in result['warnings']))
+        html = export(report, 'analysis.html', None)[0].decode()
+        for text in ['Поправка на проценты', 'Базовая поправка', 'Необъяснённый остаток']:
+            self.assertIn(text, html)
+        page = Reader(analysis_sources(studied), lambda _: {}).execute(
+            'read_section', {'section': 'ml', 'facet': 'balance_model'})
+        indexed = {item['id']: item for item in page['facts']}
+        for key in ('principal', 'correction', 'prediction', 'residual', 'residualPercent'):
+            self.assertIn('{{model.balance.result:' + key + '}}', indexed['model.balance.result']['slots'])
+        with patch.dict(os.environ, {'SPECTRUM_LLM_ENABLED': '0'}):
+            answer = explain(studied, 'Что означает поправка в модели баланса?')
+            self.assertIn('model.balance.result', {item['id'] for item in answer['facts']})
 
     def test_history_hashes_detect_a_changed_calculator_file_and_support_legacy_manifest(self):
         work = self.workspace

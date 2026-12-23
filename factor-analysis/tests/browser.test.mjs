@@ -1664,13 +1664,21 @@ test('offline demo opens a traceable report, restores the assistant and zooms on
     assert.equal(study.curveComparison.runId, current.sources[0].runId);
     assert.equal(study.curveComparison.maxAbsoluteDfGap, 0);
     assert.equal(study.primaryKeys.length, 8);
+    assert.equal(study.modelTarget, 'fixedChangeMinusPrincipal');
+    assert.equal(study.methodVersion, 3);
     assert.equal(study.benchmarks.zero.prediction, 0);
     const change = side => current.balance[side].metrics.balance.change;
     assert.ok(Math.abs(study.benchmarks.principal.prediction - (change('ASSET') - change('LIABILITY'))) < 1e-6);
     assert.ok(Math.abs(study.local.prediction + study.local.residual - study.fixedChange) < 1e-6);
-    assert.equal(await page.locator('#structure-study').getByText('Изменение чистого остатка', { exact: true }).count(), 1);
+    const local = study.local;
+    assert.equal(local.principal, study.benchmarks.principal.prediction);
+    assert.ok(Math.abs(local.principal + local.correction - local.prediction) < 1e-6);
+    assert.ok(Math.abs(local.correctionBaseline + local.factors.reduce((sum, row) => sum + row.value, 0) - local.correction) < 1e-6);
+    assert.equal(await page.locator('.study-bridge').getByText('Изменение чистого остатка', { exact: true }).count(), 1);
+    assert.equal(await page.locator('.study-bridge').getByText('Поправка модели', { exact: true }).count(), 1);
+    assert.equal(study.interactions.length, 105);
     assert.match(await page.locator('#structure-study').innerText(), /Необъяснённый остаток/);
-    for (const key of ['asset_share', 'asset_common', 'liability_common']) {
+    for (const key of ['asset_share', 'asset_common', 'liability_common', 'coupon_term', 'maturity_discount']) {
       assert.ok(study.local.factors.some(item => item.key === key));
       assert.ok(!study.primaryKeys.includes(key));
     }

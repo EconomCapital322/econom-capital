@@ -6,15 +6,18 @@ import random
 import unittest
 from unittest.mock import patch
 
+import numpy as np
+
 from service.balance import Position, compare, contract_rate, measures, position
-from service.attribution import choose
-from service.structure_ml import fit_candidates, principal_change, study
-from service.structure_sample import (LABELS, PRIMARY, history_sample, observation, snapshot_observation,
+from service.attribution import Fit, SEED, choose
+from service.structure_ml import correction_row, fit_candidates, local_estimate, principal_change, study
+from service.structure_sample import (LABELS, PRIMARY, STRUCTURE, history_sample, observation, snapshot_observation,
                                       synthetic_sample)
-from service.valuation import Snapshot
+from service.valuation import BUCKETS, Snapshot
 
 START = date(2024, 2, 1)
 END = date(2024, 3, 1)
+PAR = dict.fromkeys(BUCKETS, D(1))
 
 
 def deal(side, balance, rate, days, day=START, opened=START):
@@ -27,9 +30,9 @@ class BalanceTest(unittest.TestCase):
         def snapshot(day, assets, liabilities, remaining):
             positions = {'a': deal('ASSET', assets, 0, remaining, day),
                          'l': deal('LIABILITY', liabilities, 0, remaining, day)}
-            flows = {'a': {('m', 'PRINCIPAL'): D(assets)}, 'l': {('m', 'PRINCIPAL'): D(-liabilities)}}
+            flows = {'a': {('6m', 'PRINCIPAL'): D(assets)}, 'l': {('6m', 'PRINCIPAL'): D(-liabilities)}}
             return Snapshot(day.isoformat(), {'a': 'ASSET', 'l': 'LIABILITY'}, flows,
-                            {'base': {'m': D(1)}}, {}, {}, positions)
+                            {'base': PAR}, {}, {}, positions)
 
         rows = []
         for assets, liabilities, expected in [(80, 20, -6_000_000), (20, 80, 6_000_000)]:
@@ -40,6 +43,9 @@ class BalanceTest(unittest.TestCase):
             self.assertEqual(prices['repricing'], 0)
             self.assertEqual(row['observed'], expected / 100)
             self.assertEqual(principal_change(row), expected / 100)
+            self.assertEqual(correction_row(row)['observed'], 0)
+            self.assertEqual(D(row['values']['coupon_term']), 0)
+            self.assertEqual(D(row['values']['maturity_discount']), 0)
             self.assertEqual(D(row['values']['asset_share']), assets)
             self.assertEqual(D(row['values']['asset_common']), -assets // 10)
             self.assertEqual(D(row['values']['liability_common']), -liabilities // 10)
@@ -63,7 +69,7 @@ class BalanceTest(unittest.TestCase):
                                                    snapshot(end, a * left, p * left, 151))
                     block.append(item)
             groups[end.isoformat()] = block
-        encoder, fits, quality, _, _ = fit_candidates(groups, sorted(groups), LABELS)
+        encoder, fits, quality, _, _ = fit_candidates(groups, sorted(groups), STRUCTURE)
         predictions = fits[choose(quality)].predict(encoder.transform(rows))
         self.assertLess(predictions[0], 0)
         self.assertGreater(predictions[1], 0)
@@ -73,25 +79,57 @@ class BalanceTest(unittest.TestCase):
                  'l': deal('LIABILITY', 30, 6, 89)}
         last = {'a': deal('ASSET', 39, 9, 71, END), 'y': deal('LIABILITY', 13, 7, 160, END),
                 'l': deal('LIABILITY', 28, 6, 60, END)}
-        row = observation(first, last, START, END, D('999'), 'portfolio')
+        row = observation(first, last, START, END, D('999'), 'portfolio', PAR)
         x = row['values']
         self.assertEqual((D(x['asset_removed']), D(x['liability_added'])), (20, 13))
         self.assertEqual((D(x['asset_common']), D(x['liability_common'])), (-11, -2))
         self.assertEqual(D(x['asset_rate']), -1)
         self.assertEqual(principal_change(row), -420000)
-        self.assertEqual(x, observation(first, last, START, END, D(-3), 'other')['values'])
+        self.assertEqual(x, observation(first, last, START, END, D(-3), 'other', PAR)['values'])
         self.assertEqual(set(x), set(LABELS))
 
+    def test_coupon_and_discount_proxies_are_signed_and_use_relative_maturities(self):
+        first = {'a': deal('ASSET', 60, 10, 365), 'p': deal('LIABILITY', 40, 5, 365)}
+        last = {'a': deal('ASSET', 50, 12, 730, END), 'p': deal('LIABILITY', 30, 4, 365, END)}
+        curve = {'1y': D('.9'), '2y': D('.8')}
+        row = observation(first, last, START, END, D('12345'), 'book', curve)
+        # Signed coupon goes from 6 - 2 to 12 - 1.2. Maturity discount from -6 + 4 to -10 + 3.
+        self.assertEqual(D(row['values']['coupon_term']), 68000)
+        self.assertEqual(D(row['values']['maturity_discount']), -50000)
+        self.assertEqual(len(row['values']), 15)
+        for incomplete in ({'1y': D('.9')}, {'1y': D('.9'), '2y': D(0)}):
+            self.assertIsNone(observation(first, last, START, END, D(0), 'book', incomplete))
+        last['a'] = deal('ASSET', 50, 12, 0, END)
+        self.assertEqual(D(observation(first, last, START, END, D(0), 'book', curve)
+                           ['values']['maturity_discount']), 50000)
+        last['a'] = deal('ASSET', 50, 12, 20000, END)
+        self.assertIsNone(observation(first, last, START, END, D(0), 'book', curve))
+
+    def test_joint_coupon_and_term_exposure_distinguishes_identical_means(self):
+        before = {'a': deal('ASSET', 30, 4, 365), 'b': deal('ASSET', 30, 12, 730),
+                  'p': deal('LIABILITY', 40, 5, 365)}
+        end = {k: deal(v.side, v.balance, v.rate, v.days, END) for k, v in before.items()}
+        swapped = {**end, 'a': deal('ASSET', 30, 12, 365, END), 'b': deal('ASSET', 30, 4, 730, END)}
+        x, y = [observation(before, last, START, END, D(0), 'book', PAR)['values'] for last in (end, swapped)]
+        self.assertTrue(all(x[key] == y[key] for key in STRUCTURE))
+        self.assertEqual(D(y['coupon_term']) - D(x['coupon_term']), -24000)
+
     def test_synthetic_labels_use_selected_opening_curve_for_every_period(self):
-        positions = {'a': deal('ASSET', 80, 10, 90), 'p': deal('LIABILITY', 20, 5, 60)}
-        transitions = [(positions, positions, START - timedelta(days=n), END - timedelta(days=n),
-                        str(n), {('short', 'P'): D(80)}, {('long', 'P'): D(100)}) for n in (90, 180)]
+        transitions = []
+        for n in (90, 180):
+            start, end = START - timedelta(days=n), END - timedelta(days=n)
+            first = {'a': deal('ASSET', 80, 10, 60, start), 'p': deal('LIABILITY', 20, 5, 60, start)}
+            last = {'a': deal('ASSET', 80, 10, 150, end), 'p': deal('LIABILITY', 20, 5, 60, end)}
+            transitions.append((first, last, start, end, str(n), {('3m', 'P'): D(80)}, {('6m', 'P'): D(100)}))
         with patch('service.structure_sample.synthetic_transitions', return_value=transitions):
-            rows = synthetic_sample(START, END, 'x', None, {'short': D('.95'), 'long': D('.7')})
-            other = synthetic_sample(START, END, 'x', None, {'short': D(1), 'long': D(1)})
+            rows = synthetic_sample(START, END, 'x', None, {'3m': D('.95'), '6m': D('.7')})
+            other = synthetic_sample(START, END, 'x', None, PAR)
         self.assertEqual([r['observed'] for r in rows], [-60000, -60000])
         self.assertEqual([r['observed'] for r in other], [200000, 200000])
-        self.assertEqual([r['values'] for r in rows], [r['values'] for r in other])
+        for row, flat in zip(rows, other):
+            self.assertEqual(D(row['values']['maturity_discount']), -200000)
+            self.assertEqual(D(flat['values']['maturity_discount']), 0)
+            self.assertTrue(all(row['values'][k] == flat['values'][k] for k in LABELS if k != 'maturity_discount'))
 
     def test_weights_ignore_sign_and_issue_date_in_leap_year(self):
         row = dict(side='LIABILITY', current_principal_amt='-300', rate_type_cd='FIXED',
@@ -164,8 +202,8 @@ class BalanceTest(unittest.TestCase):
         def snapshot(day, df, flow):
             positions = {'a': deal('ASSET', 80, 10, 90, day), 'p': deal('LIABILITY', 20, 4, 100, day)}
             return Snapshot(day.isoformat(), {k: p.side for k, p in positions.items()},
-                            {'a': {('m', 'P'): D(flow)}, 'p': {('m', 'P'): D(-20)}},
-                            {'base': {'m': D(df)}}, {}, {}, positions)
+                            {'a': {('3m', 'P'): D(flow)}, 'p': {('6m', 'P'): D(-20)}},
+                            {'base': dict.fromkeys(BUCKETS, D(df))}, {}, {}, positions)
         opening = snapshot(START, '.95', 100)
         closing = snapshot(END, '.90', 120)
         row, result = snapshot_observation(opening, closing)
@@ -178,6 +216,18 @@ class BalanceTest(unittest.TestCase):
 
 
 class StructuralModelTest(unittest.TestCase):
+    def test_near_zero_target_keeps_nominal_and_residual_but_hides_percentage(self):
+        model = Fit('median', np.array([[0.], [1.]]), np.array([4., 6.]), SEED)
+        values = dict.fromkeys(LABELS, '0')
+        values['asset_added'] = '1'
+        row = {'values': values, 'gross': 2_000_000, 'observed': 0}
+        local = local_estimate(model, np.zeros((1, 1)), ['asset_added'], row, [model])
+        self.assertEqual(local['principal'], 20000)
+        self.assertEqual(local['correction'], 10)
+        self.assertEqual(local['prediction'], 20010)
+        self.assertEqual(local['residual'], -20010)
+        self.assertIsNone(local['residualPercent'])
+
     def test_unavailable_history_and_duplicate_protection(self):
         row = dict(date='2024-01-05', before='2024-01-01', id='a')
         selected = dict(before='2024-02-01')
@@ -222,6 +272,18 @@ class StructuralModelTest(unittest.TestCase):
         self.assertEqual(sum(p['priority'] for p in result['interactions']), 4)
         self.assertEqual({r['key'] for r in result['importance']}, set(LABELS))
         local = result['local']
+        self.assertEqual(result['modelTarget'], 'fixedChangeMinusPrincipal')
+        self.assertEqual(local['principal'], result['benchmarks']['principal']['prediction'])
+        self.assertAlmostEqual(local['correctionBaseline'] + sum(item['value'] for item in local['factors']),
+                               local['correction'], places=6)
+        self.assertAlmostEqual(local['principal'] + local['correction'], local['prediction'], places=6)
+        self.assertAlmostEqual(local['residualPercent'], 100 * abs(local['residual'] / (selected['observed'] * 2)))
+        for score in result['scores']:
+            for block in score['tests']:
+                actual = [r['observed'] for r in rows if r['date'] == block['through']]
+                self.assertAlmostEqual(block['observedTotal'], sum(actual))
+        self.assertAlmostEqual(result['benchmarks']['zero']['tests'][0]['mae'],
+                               sum(abs(r['observed']) for r in rows if r['date'] == result['scores'][0]['tests'][0]['through']) / 12)
         self.assertAlmostEqual(local['baseline'] + sum(item['value'] for item in local['factors']) + local['residual'],
                                selected['observed'] * 2, places=6)
         altered = [dict(row, observed=1e6, values={**row['values'], 'asset_removed': '0'})

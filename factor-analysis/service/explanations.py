@@ -372,7 +372,8 @@ def balance_filters(text):
 def balance_question(facts, text, report):
     if 'balance.method' not in facts:
         return None
-    if (('модел' in text or 'ml' in text or 'взаимодейств' in text) and ('баланс' in text or 'структур' in text)
+    if (any(word in text for word in ('модел', 'ml', 'взаимодейств', 'поправк', 'необъяснён', 'необъяснен'))
+            and ('баланс' in text or 'структур' in text)
             or 'фиксированн' in text and 'крив' in text):
         if 'model.balance.result' in facts:
             pairs = any(word in text for word in ('взаимодейств', 'парн', 'совместн'))
