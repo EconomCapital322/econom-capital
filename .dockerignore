@@ -11,6 +11,7 @@
 **/__pycache__
 curves-module/*
 !curves-module/frontend
+!curves-module/backend/examples/moex-excel-grid-spec.json
 **/.local
 **/.env
 **/.env.*

@@ -16,7 +16,7 @@ from pathlib import Path
 from uuid import UUID
 
 from .balance import position
-from .fixtures import curve_fixture
+from .fixtures import FIXTURE_METHOD, curve_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 VALUATION_PRECISION = 44
@@ -127,11 +127,14 @@ def market_curve_run(client, day, run_id):
 
 def curve_metadata(result):
     parameters = result["usedParameters"]
-    return {
+    metadata = {
         "source": result["source"], "curveProvenance": result.get("dataProvenance", "market"),
         "curveCompletedAt": result["completedAt"],
         "curveParameters": {"mode": parameters["mode"], **{k: float(parameters[k]) for k in ("p", "k", "d")}},
     }
+    if result["source"] == "synthetic_fixture" and result.get("fixtureMethod") == FIXTURE_METHOD:
+        metadata["fixtureMethod"] = FIXTURE_METHOD
+    return metadata
 
 
 def roll_positions(positions, schedule, day):

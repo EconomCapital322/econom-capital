@@ -259,7 +259,9 @@ class PipelineTest(unittest.TestCase):
         self.assertAlmostEqual(local['principal'] + local['correction'] + local['residual'],
                                result['fixedChange'], places=6)
         self.assertAlmostEqual(result['fixedChange'] + result['repricing'], base['change'], places=6)
-        self.assertTrue(any('Учебная кривая' in w for w in result['warnings']))
+        self.assertTrue(any('непрерывное дисконтирование' in w and 'синтетические' in w
+                            for w in result['warnings']))
+        self.assertFalse(any('годовое дисконтирование' in w for w in result['warnings']))
         html = export(report, 'analysis.html', None)[0].decode()
         for text in ['Поправка на проценты', 'Базовая поправка', 'Необъяснённый остаток']:
             self.assertIn(text, html)

@@ -11,6 +11,7 @@ from .attribution import (MODEL_VERSIONS, MODELS, SEED, Encoding, Fit, additive_
                           correlation_groups, fit_selected, importance, interaction_matrix, metrics,
                           pick_features, target, training_folds)
 from .effects import SHAPES, effect_curve, response_plots, sampled_shape
+from .fixtures import FIXTURE_METHOD
 from .structure_sample import (BLOCKS, LABELS, MILLION, PRIMARY, PRIORITY_PAIRS, history_sample, snapshot_observation,
                                synthetic_sample)
 from .valuation import load_snapshot, report_date, verify_snapshot_source
@@ -274,6 +275,10 @@ def analyze_structure(folder, workspace, update):
         result['warnings'].append('Начальные кривые в архиве различаются. Изменение NPV в каждом интервале '
                                   'рассчитано при его собственной начальной кривой.')
     if first.source.get('source') == 'synthetic_fixture':
-        result['warnings'].append('Учебная кривая использует упрощённые сроки и годовое дисконтирование. '
-                                  'На рыночной сетке сроки и способ дисконтирования отличаются.')
+        if first.source.get('fixtureMethod') == FIXTURE_METHOD:
+            result['warnings'].append('Учебная кривая использует сетку и непрерывное дисконтирование команды 2. '
+                                      'Ставки синтетические, без котировок MOEX.')
+        else:
+            result['warnings'].append('Учебная кривая использует упрощённые сроки и годовое дисконтирование. '
+                                      'На рыночной сетке сроки и способ дисконтирования отличаются.')
     return {**pricing, **result}
