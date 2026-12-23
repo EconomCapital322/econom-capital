@@ -8,7 +8,7 @@ from math import fsum, isfinite
 
 from .balance import SIDES, optional_date
 from .integration import BUCKET_LABELS, CODES, DIRECTIONS, LABELS, RATE_TYPES, SCENARIOS
-from .reporting import format_number
+from .reporting import composition_labels, format_number, is_csv_report
 
 METRICS = {
     'npv': 'Приведённая стоимость договорных платежей по базовой кривой.',
@@ -103,8 +103,10 @@ def analysis_evidence(report, legacy, labels, unit):
     for key, label in (('start', 'Начальное значение'), ('end', 'Конечное значение')):
         add(f'metric.{key}', label, report[key], '#waterfall', group='metric',
             meta=precise(key, date=report['before' if key == 'start' else 'after']))
-    from_fact('composition.matched', 'cohort', value=report['matched'], unit='сделок', group='count')
-    for key, field, label in (('added', 'additions', 'Новые сделки'), ('removed', 'exclusions', 'Выбывшие сделки')):
+    from_fact('composition.matched', 'cohort', value=report['matched'],
+              unit='наблюдений' if is_csv_report(report) else 'сделок', group='count')
+    for key, label in composition_labels(report).items():
+        field = 'additions' if key == 'added' else 'exclusions'
         add(f'composition.{key}', label, report[field], '#waterfall', group='contribution', detail=key, units=delta_unit,
             meaning='Вклад изменения состава между двумя снимками.',
             meta=precise(field, **({'count': report[key]} if key in report else {})))
@@ -178,7 +180,7 @@ def analysis_evidence(report, legacy, labels, unit):
     if detail:
         facts['method.aggregation'] = evidence('Разложение агрегата',
             f"{detail['label']}. Изменения числителя и знаменателя оценены симметрично по двум датам. "
-            'Модель объясняет изменение целевой колонки по общим сделкам. Изменения состава, весов и знаменателя учтены в расчётных компонентах.',
+            'Модель объясняет изменение целевой колонки по общим ID. Изменения состава, весов и знаменателя учтены в расчётных компонентах.',
             '#analysis-methodology')
     facts['method.analysis'] = evidence('Метод анализа',
         ('Точное разложение использует договорные потоки и веса из кривых. Сравниваются четыре состояния по общим '
@@ -464,7 +466,7 @@ def add_model_evidence(facts, report, legacy, labels, unit):
         meta.update(method='TreeSHAP interaction', factors=[title(a), title(b)],
                     meanings=[MEANINGS.get(name, 'Признак модели.') for name in (a, b)])
         if number(item.get('change')):
-            description.append(f'Среднее изменение подписанного взаимодействия между датами: {amount(item["change"], unit)} на сделку.')
+            description.append(f'Среднее изменение взаимодействия с учётом знака составило {amount(item["change"], unit)} на наблюдение.')
         if item.get('low') is not None:
             description.append(f'Интервал средней абсолютной силы: {amount(item["low"], unit)} — {amount(item["high"], unit)}.')
         if item.get('estimated'):

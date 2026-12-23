@@ -1178,6 +1178,11 @@ test('share report, higher order results, and weighted revision', { timeout: 95_
     assert.match(downloaded, /Ошибка агрегата, п\. п\./);
     const csv = await (await page.request.get(exportUrl + '/factors.csv')).text();
     assert.match(csv, /denominator_change/);
+    for (const output of [downloaded, csv]) {
+      assert.match(output, /Новые наблюдения/);
+      assert.match(output, /Выбывшие наблюдения/);
+      assert.doesNotMatch(output, /(?:Новые|Выбывшие) сделки/);
+    }
     assert.match(csv, /п\. п\./);
     const quality = await (await page.request.get(exportUrl + '/quality.csv')).text();
     assert.match(quality, /modelUnit,aggregateUnit,aggregateErrorUnit/);

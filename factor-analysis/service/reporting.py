@@ -47,14 +47,28 @@ def safe_dataset(path, delimiter=','):
         return csv_bytes(csv.reader(source, delimiter=delimiter), delimiter)
 
 
+def is_csv_report(report):
+    # Uploaded ZIPs may also have dataSource=external. Only the table importer
+    # supplies a single filename instead of dated calculator snapshots.
+    sources = report.get('sources', [])
+    return report.get('mode') == 'ml' and len(sources) == 1 and 'filename' in sources[0]
+
+
+def composition_labels(report):
+    if is_csv_report(report):
+        return {'added': 'Новые наблюдения', 'removed': 'Выбывшие наблюдения'}
+    return {'added': 'Новые сделки', 'removed': 'Выбывшие сделки'}
+
+
 def factor_rows(report):
     exact = report['mode'] == 'valuation'
     labels = report.get('labels', {})
     exact_values = report.get('decimal', {})
+    composition = composition_labels(report)
     rows = [
         ('start', 'Начало', exact_values.get('start', report['start']), None, None),
-        ('added', 'Новые сделки', exact_values.get('additions', report['additions']), None, None),
-        ('removed', 'Выбывшие сделки', exact_values.get('exclusions', report['exclusions']), None, None),
+        ('added', composition['added'], exact_values.get('additions', report['additions']), None, None),
+        ('removed', composition['removed'], exact_values.get('exclusions', report['exclusions']), None, None),
     ]
     rows.extend((item['key'], item['label'], item['decimal'], None, None) for item in report.get('structuralEffects', []))
     exact_keys = {'cash_effect': 'cash', 'discount_effect': 'discount'}

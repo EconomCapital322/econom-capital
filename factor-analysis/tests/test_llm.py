@@ -8,7 +8,8 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from service import server
-from service.explanations import CACHE, DIALOGS, StaleDialog, explain, scope as legacy_scope
+from service.assistant_context import analysis_evidence
+from service.explanations import CACHE, DIALOGS, StaleDialog, explain, fact_library, scope as legacy_scope
 from service.deepseek_smoke import main as smoke_test
 from service.integration import LABELS
 from service.llm import NoRedirect, ProviderError, chat, provider
@@ -70,6 +71,23 @@ class ExplanationTest(unittest.TestCase):
     def setUp(self):
         CACHE.clear()
         DIALOGS.clear()
+
+    def test_composition_distinguishes_table_rows_from_uploaded_deals(self):
+        report = model_workspace()['report']
+        report.update(dataSource='external', method='matched-model-attribution-v2')
+        for sources, noun, unit in [
+            ([{'filename': 'banks.csv'}], 'наблюдения', 'наблюдений'),
+            ([{'date': report['before']}, {'date': report['after']}], 'сделки', 'сделок'),
+        ]:
+            report['sources'] = sources
+            facts = fact_library(report, LABELS, ' ₽')
+            evidence = analysis_evidence(report, facts, LABELS, '₽')
+            self.assertEqual(evidence['composition.matched']['unit'], unit)
+            csv = export(report, 'factors.csv')[0].decode('utf-8-sig')
+            for key, prefix in [('added', 'Новые'), ('removed', 'Выбывшие')]:
+                label = prefix + ' ' + noun
+                self.assertEqual(evidence['composition.' + key]['title'], label)
+                self.assertIn(label, csv)
 
     def test_summary_renders_revision_amounts_and_machine_learning_residual(self):
         for work in (workspace(), model_workspace()):

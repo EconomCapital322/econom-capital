@@ -189,7 +189,7 @@ export function factorDetails(state) {
         ? `Знак совпал в ${modelFactor.refitSignMatches} из ${modelFactor.refits.length} переобучений. ` : ''}Вклады при переобучении ${modelFactor.refits.map((value) => delta(value, unit)).join(' · ')}.</p>` : ''}
       `) + (pairs.length ? detail('Связанные пары', pairs.map((pair) => `<button class="text-button" type="button" data-action="fact-source"
         data-key="#interactions" data-detail="${pair.index}">${esc(titleOf(work, pair.a))} × ${esc(titleOf(work, pair.b))}${icon('arrow')}</button>`).join('')) : '');
-    method = `<p class="note">${esc(r.model?.name ?? '')} оценивает, как меняется прогноз по сделкам с одним ID на обе даты. Это модельная связь.</p>`
+    method = `<p class="note">${esc(r.model?.name ?? '')} оценивает изменение прогноза по ID, которые есть на обе даты. Это модельная связь.</p>`
       + source('#quality', 'Проверка качества модели');
   } else if (key === 'other') {
     body = detail('Состав вклада', `<dl class="drawer-dl">${r.factors.slice(4).map((factor) =>
@@ -276,7 +276,7 @@ function resultDifference(report, unit) {
   return { label: valuation ? 'Расхождение' : 'Остаток модели',
     gap: reportGap(report, valuation ? 'reconciliation' : 'residual', unit),
     hint: valuation ? 'Разница между фактическим изменением стоимости и суммой вкладов.'
-      : 'Разница между наблюдаемым изменением по общим сделкам и изменением прогноза.' };
+      : 'Разница между наблюдаемым изменением по общим ID и изменением прогноза.' };
 }
 
 function contributionRows(work) {
@@ -672,7 +672,7 @@ function valuationDetail(work) {
 function interactionPanel(state, work, unit) {
   const r = work.report;
   if (!r.interactions.length) return h2('Совместное влияние факторов', r.model && ['linear', 'median'].includes(r.model.key)
-    ? 'Выбранная модель аддитивна по признакам. Парные эффекты в ней равны нулю.' : 'Для оценки пары нужны два изменчивых признака и общие сделки.');
+    ? 'Выбранная модель аддитивна по признакам. Парные эффекты в ней равны нулю.' : 'Для оценки пары нужны два изменчивых признака и общие ID.');
   const keys = r.factors.map((item) => item.key);
   const label = (key) => esc(titleOf(work, key));
   const pairIndex = Number.isInteger(state.pair) && r.interactions[state.pair] ? state.pair : 0;
@@ -813,7 +813,7 @@ function qualityPanel(work, unit) {
     ${!r.validationPeriods ? '<p class="note">Ревизия создана до проверки статуса по каждой дате. Новый расчёт применяет актуальный критерий.</p>' : ''}
     ${r.aggregation === 'weighted_mean' && !r.validationLoss ? '<p class="note">В этой сохранённой ревизии MAE рассчитан по строкам. Новый расчёт учитывает веса.</p>' : ''}
     ${table([['Дата'], ['Проверка'], ['Наблюдений', 'num'], [loss, 'num'], [loss + ' медианы', 'num'],
-      ...(weighted ? [['Эфф. размер', 'num']] : []), ['RMSE', 'num'], ['R²', 'num'], ['Смещение на сделку', 'num'], ['Ошибка ' + aggregate, 'num']],
+      ...(weighted ? [['Эфф. размер', 'num']] : []), ['RMSE', 'num'], ['R²', 'num'], ['Смещение на наблюдение', 'num'], ['Ошибка ' + aggregate, 'num']],
       displayed.map((item) => `<tr><th scope="row">${day(item.date)}</th><td><span class="holdout-status ${item.controlSupported === false ? '' : item.beatsMedian === false
       ? 'negative' : item.beatsMedian ? 'positive' : ''}">${baseline(item)}</span></td><td class="num">${item.rows}</td>
       <td class="num">${fmt(item.mae, unit)}</td><td class="num">${fmt(item.median.mae, unit)}</td>
@@ -947,10 +947,10 @@ export function analysisTab(state) {
     const unavailable = r.importance.filter((item) => item.value === null).map((item) => factorLabel(item.key));
     const shared = [...r.importance].sort((a, b) => b.meanAbsShap - a.meanAbsShap)
       .map((item) => ({ ...item, value: item.meanAbsShap, label: titleOf(work, item.key) }));
-    return h2('Что важно для модели', 'Оценка по проверочным данным в единицах показателя на сделку.')
+    return h2('Что важно для модели', 'Оценка по проверочным данным в единицах показателя на наблюдение.')
       + `<div class="grid-two"><div><h3>Важность по точности модели</h3><p class="note">Насколько растёт ошибка MAE, если перемешать значения признака на проверочной дате.</p>
         ${bars(stats.map((item) => ({ ...item, label: titleOf(work, item.key) })), { unit, label: 'Глобальная важность по росту MAE' })}</div>
-        <div><h3>Средний модуль вклада SHAP</h3><p class="note">По общим сделкам на конечную дату сравнения.</p>
+        <div><h3>Средний модуль вклада SHAP</h3><p class="note">По общим ID на конечную дату сравнения.</p>
         ${bars(shared, { unit, label: 'Глобальная важность по среднему модулю SHAP', magnitudeOnly: true })}</div></div>`
       + (stats.length ? table([['Признак'], ['Средний рост MAE', 'num'], ['Минимум по датам', 'num'], ['Максимум по датам', 'num'], ['Дат', 'num']],
         stats.map((item) => `<tr><th scope="row">${factorLabel(item.key)}</th><td class="num">${delta(item.value, unit)}</td><td class="num">${delta(item.low, unit)}</td>

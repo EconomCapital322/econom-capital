@@ -18,7 +18,7 @@ from .assistant_privacy import policy, provider_fact, screen_question, select_pe
 from .assistant_protocol import SYSTEM, claims, operation, parse_object, rendered_fact
 from .integration import LABELS
 from .llm import ProviderError, flag, provider, timeout
-from .reporting import format_number
+from .reporting import composition_labels, format_number, is_csv_report
 
 CACHE = OrderedDict()
 CACHE_LOCK = Lock()
@@ -55,6 +55,8 @@ def fact_library(report, labels, unit):
         return amount(value, key, delta_unit)
 
     first, last = day(report["before"]), day(report["after"])
+    table = is_csv_report(report)
+    composition = composition_labels(report)
     target = labels.get(report["target"], report["target"])
     if detail := report.get('aggregationDetail'):
         target = f"{detail['label']} · {target}"
@@ -65,9 +67,9 @@ def fact_library(report, labels, unit):
                     f"до {amount(report['end'], 'end')} на {last}. Изменение составило {change(report['change'], 'change')}.",
         },
         "cohort": {
-            "title": "Состав портфеля", "source": "#waterfall",
-            "text": f"На обе даты найдено {report['matched']} общих сделок. "
-                    f"Появившиеся сделки дали {change(report['additions'], 'additions')}, "
+            "title": "Состав выборки" if table else "Состав портфеля", "source": "#waterfall",
+            "text": f"На обе даты найдено {report['matched']} общих {'ID' if table else 'сделок'}. "
+                    f"{composition['added']} дали {change(report['additions'], 'additions')}, "
                     f"выбывшие дали {change(report['exclusions'], 'exclusions')}.",
         },
         "residual": {
@@ -113,7 +115,8 @@ def fact_library(report, labels, unit):
         key = {'cash_effect': 'cash', 'discount_effect': 'discount'}.get(item['key'])
         facts[f"factor_{i}"] = {
             "title": title, "source": "#waterfall", "detail": "factor:" + item["key"],
-            "text": f"{'Расчётный эффект' if exact else 'Модельный вклад'} «{title}» по общим сделкам составил {change(item['value'], key)}.",
+            "text": f"{'Расчётный эффект' if exact else 'Модельный вклад'} «{title}» "
+                    f"по общим {'ID' if table else 'сделкам'} составил {change(item['value'], key)}.",
         }
     for item in report.get('structuralEffects', []):
         key = item['key']
@@ -127,12 +130,12 @@ def fact_library(report, labels, unit):
         facts[f"pair_{i}"] = {
             "title": f"{left} × {right}", "source": "#interactions", "detail": str(i),
             "text": f"Средний абсолютный совместный вклад «{left}» и «{right}» на конечную дату "
-                    f"составил {amount(item['strength'], suffix=model_unit)} на сделку по {item['rows']} наблюдениям.",
+                    f"составил {amount(item['strength'], suffix=model_unit)} по {item['rows']} наблюдениям.",
         }
     if not report["interactions"]:
         facts["no_pair"] = {
             "title": "Взаимодействия", "source": "#interactions",
-            "text": "Для оценки взаимодействий нужно достаточно общих сделок и минимум два изменчивых признака.",
+            "text": "Для оценки взаимодействий нужно достаточно общих ID и минимум два изменчивых признака.",
         }
     validation = report.get("validation")
     if exact:
@@ -177,7 +180,7 @@ def focus_scope(report, facts, key, unit):
     if key in ('added', 'removed', 'other'):
         if key == 'other' and len(report['factors']) <= 4:
             raise ValueError('Компонент не входит в текущий расчёт.')
-        label = {'added': 'Новые сделки', 'removed': 'Выбывшие сделки', 'other': 'Остальные факторы'}[key]
+        label = 'Остальные факторы' if key == 'other' else composition_labels(report)[key]
         value = (fsum(item['value'] for item in report['factors'][4:]) if key == 'other'
                  else report['additions' if key == 'added' else 'exclusions'])
         amount = format_number(value) + (' ' + report['changeUnit'] if report.get('changeUnit') else unit)
@@ -498,7 +501,7 @@ def question_facts(facts, old, report, question, focus_key, history, page, selec
         item = facts[key]
         leader = ('В расчёте у этого компонента нет отрицательного вклада.' if item['value'] >= 0 else
                   'Оценка от этого компонента снизилась.' if report['mode'] == 'valuation' or key.startswith('structure.')
-                  else 'Модель связывает изменение признака со снижением прогноза по общим сделкам.')
+                  else 'Модель связывает изменение признака со снижением прогноза по общим ID.')
         if item['value'] < 0 and key == 'factor.cashflows':
             metric = 'стрессовую ΔPV' if report.get('target') == 'stress_delta' else 'приведённую стоимость'
             leader = (f'В расчёте изменение будущих платежей по действующим сделкам снизило {metric}. '
