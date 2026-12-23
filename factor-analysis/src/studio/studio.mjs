@@ -214,7 +214,8 @@ function swapWorkspace(workspace) {
   }
   state.workspace = workspace;
   state.workspaceError = '';
-  state.tab = 'timeline';
+  state.tab = workspace?.report?.balance ? 'balance' : 'timeline';
+  if (workspace?.report?.balance && state.chart === 'timeline') state.chart = 'waterfall';
   state.balanceFilter = null;
   state.pair = null;
   state.pairDeal = null;
@@ -577,11 +578,6 @@ function selectTab(tab, focus = false) {
     control.setAttribute('aria-pressed', String(control.dataset.key === tab));
     if (focus && control.dataset.key === tab) control.focus({ preventScroll: true });
   }
-  for (const control of studioScreen.querySelectorAll('[data-action="change-mode"]')) {
-    const current = tab === 'structure' ? 'structure' : state.workspace.report.mode;
-    control.setAttribute('aria-pressed', String(control.dataset.key === current));
-  }
-  syncIndicators(studioScreen.querySelector('.overview-header'));
   const modeLabel = studioScreen.querySelector('[data-report-mode]');
   if (modeLabel) modeLabel.textContent = tab === 'structure' ? 'ML баланса' : modeLabel.dataset.reportMode;
   syncIndicators(target.parentElement);
@@ -781,6 +777,7 @@ function settingsFrom(form, config) {
   const fields = new FormData(form);
   const saved = work.report?.settings ?? {};
   const mode = config ? 'ml' : fields.get('mode') ?? 'ml';
+  const scenario = work.report?.target === 'stress_delta' ? work.report.scenario : work.scenario;
   const aggregation = mode === 'valuation' ? 'sum' : fields.get('aggregation') ?? 'sum';
   const body = { ...saved, workspaceId: work.id, analysisId: work.report?.analysisId,
     dateColumn: fields.get('dateColumn') ?? work.options.dateColumn,
@@ -788,7 +785,8 @@ function settingsFrom(form, config) {
     unit: fields.get('unit') ?? work.options.unit ?? '', aggregation,
     weightColumn: fields.get('weightColumn'), denominatorColumn: fields.get('denominatorColumn'),
     target: fields.get('target'), mode,
-    before: fields.get('before'), after: fields.get('after'), scenario: fields.get('scenario') || (config ? work.scenario : 'base') };
+    before: fields.get('before'), after: fields.get('after'),
+    scenario: fields.get('scenario') || (config ? scenario : 'base') };
   if (config) body.features = fields.getAll('feature');
   return body;
 }
@@ -828,21 +826,11 @@ async function changeReportMode(mode) {
     }
     return;
   }
-  if (mode === 'valuation' && report.mode === mode && state.tab === 'structure') {
-    state.view = 'overview';
-    state.tab = 'timeline';
-    navigate('analysis');
-    return;
-  }
-  if (state.generating || !work?.periods || !report || report.mode === mode || !['valuation', 'ml'].includes(mode)) return;
-  const targets = mode === 'valuation' ? ['npv', 'stress_delta'] : work.options.targets;
-  const target = targets.includes(report.target) ? report.target : targets[0];
-  const scenario = target === 'stress_delta' ? report.scenario ?? work.scenario ?? 'parallel_up' : 'base';
-  const { before, after } = report;
-  const accepted = await launch('/api/analyze', { workspaceId: work.id, analysisId: report.analysisId,
-    mode, target, before, after, scenario, background: true },
-  mode === 'valuation' ? 'Проверяем выгрузки и рассчитываем вклады.' : 'Подбираем модель для открытого периода.');
-  if (!accepted && state.workspace === work) document.querySelector('[data-action="change-mode"][aria-pressed="true"]')?.focus({ preventScroll: true });
+  if (!work.periods || mode !== 'valuation' || report.mode === mode) return;
+  const target = report.target === 'stress_delta' ? 'stress_delta' : 'npv';
+  await launch('/api/analyze', { workspaceId: work.id, analysisId: report.analysisId, mode, target,
+    before: report.before, after: report.after, scenario: target === 'npv' ? 'base' : report.scenario ?? work.scenario,
+    background: true }, 'Проверяем выгрузки и рассчитываем вклады.');
 }
 
 async function checkMapping(form) {
@@ -1389,10 +1377,10 @@ function openFactSource(key, detail, date) {
     state.effectPlot = 'ale';
   }
   const targetTab = { '#quality': 'quality', '#importance': 'importance', '#interactions': 'interactions',
-    '#higher-order': 'interactions', '#effects': 'effects', '#cash-details': 'cash', '#valuation-detail': 'contributions',
+    '#higher-order': 'interactions', '#effects': 'effects', '#cash-details': 'cash',
     '#deal-attribution': 'instruments', '#balance-detail': 'balance', '#structure-study': 'structure' }[key];
   if (targetTab && Object.hasOwn(reportTabs(state.workspace), targetTab)) state.tab = targetTab;
-  state.view = key === '#waterfall' ? 'overview' : key === '#analysis-methodology' ? 'method' : 'details';
+  state.view = key === '#waterfall' ? 'overview' : ['#analysis-methodology', '#valuation-detail'].includes(key) ? 'method' : 'details';
   const anchors = ['#waterfall', '#quality', '#interactions', '#higher-order', '#effects', '#cash-details',
     '#valuation-detail', '#analysis-methodology', '#deal-attribution', '#balance-detail', '#structure-study'];
   const source = key === '#higher-order' && /^\d+$/.test(detail) ? '#triple-' + detail : key;
@@ -1462,12 +1450,6 @@ function action(element) {
     state.view = kind === 'research' ? 'details' : kind;
     state.assistantFactor = null;
     navigate('analysis', undefined, { top: true });
-  }
-  if (kind === 'analysis-mode') {
-    const form = element.closest('form');
-    form.elements.mode.value = key;
-    applyComparison(form, true);
-    settings.querySelector('[data-action="analysis-mode"][aria-pressed="true"]')?.focus({ preventScroll: true });
   }
   if (kind === 'source-format') {
     if (element.getAttribute('aria-pressed') === 'true') return;

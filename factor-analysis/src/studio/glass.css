@@ -413,7 +413,6 @@ body {
 .holding-distributions dl div { display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid var(--rule); padding: 4px 0; }
 .holding-distributions dd { margin: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
 .report-scope li:empty { display: none; }
-.research-contributions { margin-bottom: 20px; }
 .heatmap td[style] { background: var(--accent-soft); background: color-mix(in srgb, var(--accent) var(--heat-level), var(--surface)); }
 .heatmap th.heat-axis-selected { color: var(--accent-dark); }
 .heatmap td.heat-axis-selected { box-shadow: inset 0 1px 0 var(--accent-line); }

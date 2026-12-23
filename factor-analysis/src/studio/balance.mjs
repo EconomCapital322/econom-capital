@@ -1,4 +1,4 @@
-import { day, esc, exact, n, short, signed, signedDecimal, tone } from './charts.mjs';
+import { day, esc, exact, n, signed, signedDecimal, tone } from './charts.mjs';
 
 const sides = { ASSET: 'Активы', LIABILITY: 'Пассивы' };
 const metrics = [
@@ -9,8 +9,9 @@ const cell = (value) => `<td class="num">${value}</td>`;
 const numberHead = (label) => [label, 'num'];
 const metricLabel = (report) => report.scenario === 'base' ? 'NPV' : 'ΔPV';
 const precise = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
-const level = (value, unit) => (unit === ' %' || unit === ' п. п.') && Number.isFinite(value)
-  && (value === 0 || Math.abs(value) >= .00005) ? precise.format(value || 0) + unit : exact(value, unit);
+const formatRate = (value, unit = '') => Number.isFinite(value) && (value === 0 || Math.abs(value) >= .00005)
+  ? precise.format(value || 0) + unit : exact(value, unit);
+const level = (value, unit) => unit === ' %' || unit === ' п. п.' ? formatRate(value, unit) : exact(value, unit);
 const difference = (value, unit) => (value > 0 ? '+' : '') + level(value, unit);
 const drill = (side, group, text) => `<button type="button" class="text-button" data-action="balance-deals"
   data-side="${side}" data-key="${group}" aria-label="${sides[side]} · ${text}">${text}</button>`;
@@ -22,22 +23,26 @@ export function balanceOverview(report) {
     const event = (group, label) => {
       const cohort = side[group];
       return `<div>${drill(key, group, label + ' · ' + n(cohort.count))}
-        <span title="${exact(cohort.balance, ' ₽')}">${short(cohort.balance, ' ₽')}</span></div>`;
+        <strong>${exact(cohort.balance, ' ₽')}</strong></div>`;
     };
     const row = (label, item, unit, diff) => `<div><span>${label}</span>
       <span>${level(item.start, unit)} → ${level(item.end, unit)}</span><strong>${difference(item.change, diff)}</strong></div>`;
     return `<section class="balance-side"><header><h3>${title}</h3>
-        <strong class="${tone(side.valuation.change)}" title="Изменение ${metricLabel(report)} по стороне">
+        <strong class="${tone(side.valuation.change)}">
           <span>Изменение ${metricLabel(report)}</span> ${signedDecimal(side.decimal.change, ' ₽')}</strong></header>
-      <div class="balance-events">${event('added', 'Новые')}${event('removed', 'Выбывшие')}</div>
-      <div class="balance-means">${row('Ставка', rate, ' %', ' п. п.')}${row('До погашения', days, ' дн.', ' дн.')}</div>
+      <div class="balance-factors">
+        ${event('added', 'Новые сделки')}${event('removed', 'Выбывшие сделки')}
+        ${row('Ставка', rate, ' %', ' п. п.')}${row('До погашения', days, ' дн.', ' дн.')}
+      </div>
     </section>`;
   });
   return `<section class="balance-overview" aria-label="Изменение структуры баланса">
-    <header><h2>Структура баланса</h2><button class="text-button" type="button" data-action="fact-source"
-      data-key="#balance-detail">Разобрать состав и средние →</button></header>
+    <header><h2>Структура баланса</h2><div class="balance-actions">
+      <button class="text-button" type="button" data-action="fact-source" data-key="#balance-detail">Состав и средние</button>
+      <button class="text-button" type="button" data-action="change-mode" data-key="structure">
+        ${report.scenario === 'base' ? 'ML баланса' : 'ML баланса по базовой кривой'} →</button></div></header>
     <div class="balance-grid">${rows.join('')}</div>
-    <p class="note">Суммы новых и выбывших сделок показаны по остатку долга. Ставка и оставшийся срок взвешены по остатку на каждую дату.</p>
+    <p class="note">У новых сделок показан остаток на конец периода, у выбывших — на начало. Ставка и срок до погашения взвешены по остатку долга.</p>
   </section>`;
 }
 
@@ -93,11 +98,11 @@ export function balanceDetails(report, table) {
       ${valuesTable(side.metrics, title + ' · показатели', report, table)}
       ${gaps.length ? `<p class="status warn">${gaps.join('. ')}. Нулевые остатки имеют нулевой вес. При пропуске у сделки с весом среднее недоступно.</p>` : ''}
       ${movements(side, key, report, table)}
-      <details class="details" open><summary>Изменение средневзвешенных показателей</summary>
+      <details class="details" id="balance-means-${key}"><summary>Изменение средневзвешенных показателей</summary>
         ${meanChanges(side, title, table)}
         <p class="note">Сначала исключаем выбывшие сделки, затем сравниваем общие и добавляем новые. Для разложения нужна ненулевая общая группа на обе даты.</p>
       </details>
-      <details class="details"><summary>Общие сделки · ${n(side.common.count.end)}</summary>
+      <details class="details" id="balance-common-${key}"><summary>Общие сделки · ${n(side.common.count.end)}</summary>
         ${valuesTable(side.common, title + ' · общие договоры', report, table)}
         <p class="note">Плановое погашение долга — ${exact(side.principal.scheduled, ' ₽')}. Остаток к плану — ${signed(side.principal.deviation, ' ₽')}.
           Для выделения фактических досрочных погашений нужны данные об операциях.</p>
@@ -111,56 +116,103 @@ export function balanceDetails(report, table) {
     ${content.join('')}</section>`;
 }
 
-function modelTables(study, table) {
+function factorTable(study, keys, caption, table) {
   const { local, labels } = study;
-  const benchmarks = study.benchmarks ?? {};
-  const scores = table([['Модель'], ...['MAE подбора', 'MAE · контроль 1', 'MAE · контроль 2'].map(numberHead)],
-    [...study.scores, ...Object.values(benchmarks)].map(row => `<tr><th scope="row">${esc(row.name)}</th>${cell(exact(row.selectionMae))}
-      ${row.tests.map(test => cell(exact(test.mae))).join('')}</tr>`), 'Сравнение моделей структуры');
-  const scoresByKey = new Map(study.importance.map(item => [item.key, item]));
-  const primary = new Set(study.primaryKeys ?? local.factors.map(item => item.key));
-  const factors = table([['Признак'], ...['Значение', 'Вклад в поправку, ₽', 'Знак совпал', 'Средний |SHAP|', 'Рост MAE'].map(numberHead)],
-    [...local.factors].sort((a, b) => Number(primary.has(b.key)) - Number(primary.has(a.key))).map(item => {
-      const global = scoresByKey.get(item.key);
-      const input = item.key.endsWith('_rate') ? level(item.input, ' п. п.') : exact(item.input);
-      const label = (primary.has(item.key) ? '' : 'Контекст · ') + labels[item.key];
-      return `<tr><th scope="row">${esc(label)}</th>${cell(input)}${cell(signed(item.value))}
-        ${cell(item.signMatches + ' из ' + local.refits)}${cell(exact(global.meanAbsShap))}${cell(signed(global.value))}</tr>`;
-    }), 'Вклады и глобальная важность структуры');
-  const relative = local.residualPercent == null ? '' : `, или ${exact(local.residualPercent)}% от модуля факта`;
-  return `<h3>Оценка при начальной кривой · ${esc(study.model)}</h3>
-    <dl class="study-bridge">${[['Изменение чистого остатка', local.principal], ['Поправка модели', local.correction],
-      ['Оценка изменения NPV', local.prediction]].map(([title, value]) =>
-        `<div><dt>${title}</dt><dd class="${tone(value)}">${signed(value, ' ₽')}</dd></div>`).join('')}</dl>
-    <p>Необъяснённый остаток ${signed(local.residual, ' ₽')}${relative}. Это разница между фактом при начальной кривой и оценкой.</p>
-    <p class="note">К изменению долга по активам за вычетом пассивов прибавляем оценку влияния процентов и дисконтирования.
-      Базовая поправка ${signed(local.correctionBaseline, ' ₽')}. Вклады ниже объясняют отклонение от неё.</p>
-    <h3>Качество на прошлых периодах</h3>
-    <p class="note">Обучение до ${day(study.trainedThrough)} · ${study.trainingRows} наблюдений.
-      Контроль с ${day(study.controlStart)} по ${day(study.controlThrough)} · ${study.controlRows}.
-      Средняя абсолютная ошибка (MAE) полной оценки в рублях на 1 млн ₽ начальных остатков обеих сторон.
-      Все модели, включая медиану, оценивают поправку. Два последних ориентира обходятся без неё.</p>${scores}
-    <h3>Что влияет на поправку</h3>
-    <p class="note">Вклады пересчитаны в рубли портфеля. Для проверки знака последовательно исключали блоки обучения.
-      Последние два столбца показывают глобальную важность на контроле в рублях на 1 млн ₽.
-      Объёмы новых и выбывших сделок и движение остатков общих договоров выражены в процентах от начальной суммы остатков обеих сторон.
-      Сначала показаны основные факторы, затем признаки контекста.</p>
-    <p class="note">Два приближения учитывают, на какой срок размещены деньги. Для процентов берём остаток × годовую ставку × срок в годах.
-      Для дисконта предполагаем возврат долга в конце срока. Оба изменения рассчитаны за вычетом пассивов и отдельно к оценке не прибавляются.</p>${factors}`;
+  const importance = new Map(study.importance.map(item => [item.key, item]));
+  const factors = new Map(local.factors.map(item => [item.key, item]));
+  const contribution = local.correction == null ? 'Вклад в прогноз, ₽' : 'Вклад в поправку, ₽';
+  return table([['Фактор'], ...['Значение', contribution, 'Средний |SHAP|', 'Рост MAE', 'Знак совпал'].map(numberHead)],
+    keys.map(key => {
+      const item = factors.get(key);
+      const global = importance.get(key);
+      const input = key.endsWith('_rate') ? formatRate(item?.input) : exact(item?.input);
+      return `<tr><th scope="row">${esc(labels[key] ?? key)}</th>${cell(input)}${cell(signed(item?.value))}
+        ${cell(exact(global?.meanAbsShap))}${cell(signed(global?.value))}
+        ${cell(item && local.refits ? item.signMatches + ' из ' + local.refits : '—')}</tr>`;
+    }), caption);
 }
 
-function modelPairs(study, table) {
-  const pairTable = (items, caption) => table([['Пара'], ...['Сила', 'При переобучении', 'Рост MAE без пары'].map(numberHead)],
-    items.map(item => `<tr><th scope="row">${esc(study.labels[item.a])} × ${esc(study.labels[item.b])}
-    ${item.correlated ? ' · сильная корреляция' : ''}</th>${cell(exact(item.strength))}
+function pairTable(study, pairs, caption, table) {
+  return table([['Пара'], ...['Сила связи', 'При переобучении', 'Изменение MAE без пары'].map(numberHead)],
+    pairs.map(item => `<tr><th scope="row">${esc(study.labels[item.a])} × ${esc(study.labels[item.b])}
+    ${item.priority ? ' · Задана заранее' : ''}${item.correlated ? ' · сильная корреляция' : ''}</th>${cell(exact(item.strength))}
     ${cell(exact(item.refitMin) + ' – ' + exact(item.refitMax))}${cell(signed(item.holdoutGain))}</tr>`), caption);
-  const priority = study.interactions.filter(item => item.priority);
-  return `<h3>Взаимодействия TreeSHAP</h3>
-    <p class="note">Сила — средний модуль совместного эффекта на поправку на контроле. Положительный прирост ошибки при его исключении поддерживает связь.
-      Единица — рубли на 1 млн ₽. Парные эффекты уже распределены по признакам.</p>
-    ${priority.length ? pairTable(priority, 'Приоритетные пары факторов баланса') : ''}
-    <details class="details"><summary>Все пары · ${study.interactions.length}</summary>
-      ${pairTable(study.interactions, 'Все взаимодействия структуры')}
+}
+
+function primaryPairs(study, pairs, table) {
+  // Rank only comparable pairs. Removing an informative interaction increases held-out error.
+  const leading = pairs.filter(p => p.holdoutGain > 0 && p.strength > 0)
+    .sort((a, b) => b.strength - a.strength).slice(0, 3);
+  const other = pairs.filter(p => !leading.includes(p));
+  return `<h3>Взаимодействия основных факторов</h3>
+    <p class="note">TreeSHAP · ${esc(study.tree)}. Выделяем до трёх пар, без которых выросла ошибка на контроле.
+      Сила связи — средний модуль парного эффекта. Единица измерения для всех столбцов — ₽ на 1 млн ₽.
+      Эти связи не доказывают причинность. Прибавлять их к вкладам нельзя.</p>
+    ${leading.length ? pairTable(study, leading, 'Ведущие пары основных факторов', table)
+      : '<p class="status warn">Нет пар основных факторов, для которых исключение парного эффекта показало рост ошибки на контроле.</p>'}
+    ${other.length ? `<details class="details"><summary>Остальные пары основных факторов · ${n(other.length)}</summary>
+      ${pairTable(study, other, 'Остальные пары основных факторов', table)}</details>` : ''}`;
+}
+
+function qualityPanel(study, table) {
+  const rows = [...study.scores, ...Object.values(study.benchmarks ?? {})];
+  return `<details class="details" id="study-quality"><summary>Качество модели и сравнение с ориентирами</summary>
+    <p class="note">Обучение до ${day(study.trainedThrough)} · ${study.trainingRows} наблюдений.
+      Контроль с ${day(study.controlStart)} по ${day(study.controlThrough)} · ${study.controlRows}.
+      Средняя абсолютная ошибка (MAE) приведена в ₽ на 1 млн ₽ начальных остатков. Меньше — точнее.</p>
+    ${table([['Модель'], ...['MAE подбора', 'MAE · контроль 1', 'MAE · контроль 2'].map(numberHead)],
+      rows.map(row => `<tr><th scope="row">${esc(row.name)}</th>${cell(exact(row.selectionMae))}
+        ${row.tests.map(test => cell(exact(test.mae))).join('')}</tr>`), 'Сравнение моделей структуры')}
+    <p class="note">В подборе участвовали только прошлые периоды. На двух контрольных блоках сравнивается полное изменение NPV при начальной кривой.</p>
+  </details>`;
+}
+
+function amounts(rows, className) {
+  return `<dl class="${className}">${rows.map(([label, amount, note]) =>
+    `<div><dt>${label}</dt><dd>${signed(amount, ' ₽')}${note ? ` <small>${note}</small>` : ''}</dd></div>`).join('')}</dl>`;
+}
+
+function termRatio(study) {
+  const ratio = study.termRatio;
+  return ratio ? `<p class="note">Отношение средних сроков активов и пассивов · ${exact(ratio.start)} → ${exact(ratio.end)}.</p>` : '';
+}
+
+function modelResearch(study, table, effects, source) {
+  const { local } = study;
+  const primary = new Set(study.primaryKeys ?? local.factors.map(item => item.key));
+  const helpers = local.factors.map(item => item.key).filter(key => !primary.has(key));
+  const mainPair = pair => primary.has(pair.a) && primary.has(pair.b);
+  // Keep the pre-specified comparisons easy to find in the collapsed tables.
+  const pairs = [...study.interactions].sort((a, b) => Number(!!b.priority) - Number(!!a.priority));
+  const auxiliaryPairs = pairs.filter(pair => !mainPair(pair));
+  const correction = local.correction != null;
+  return `<h3>Основные факторы баланса</h3>
+    <p class="note">${correction ? 'Вклад в поправку за период указан в рублях. Полная поправка учитывает и вспомогательные признаки.' : 'Вклад в прогноз за период указан в рублях.'}
+      Средний |SHAP| и рост ошибки (MAE) при перестановке показывают важность на контроле в ₽ на 1 млн ₽.
+      Знак проверен при повторном обучении.</p>
+    ${factorTable(study, [...primary], 'Основные факторы баланса', table)}
+    <p class="note">Объём сделок дан в процентах от начальных остатков обеих сторон. Прочерк означает, что оценка недоступна.</p>
+    ${primaryPairs(study, pairs.filter(mainPair), table)}
+    <details class="details" id="study-dependencies"><summary>Зависимости и нелинейность · ${esc(study.tree)}</summary>
+      <p class="note">Проверяем, описывает ли дерево ${correction ? 'поправку' : 'изменение NPV'} точнее аддитивной модели.
+        MAE в ₽ на 1 млн ₽ по контрольным блокам (дерево / аддитивная модель) — ${study.additive.map(row =>
+          exact(row.treeMae) + ' / ' + exact(row.additiveMae)).join(' · ')}. Меньше — точнее.</p>
+      ${effects}
+    </details>
+    ${qualityPanel(study, table)}
+    <details class="details" id="study-context"><summary>Расчёт оценки и вспомогательные признаки · ${n(helpers.length)}</summary>
+      <p class="note">${source} Пригодных наблюдений — ${study.observations}. Исключено — ${study.excluded ?? 0}.</p>
+      ${correction ? `<p>К изменению остатков активов за вычетом пассивов прибавляем поправку на проценты и дисконтирование.
+        В неё входят базовая поправка ${signed(local.correctionBaseline, ' ₽')} и вклады всех признаков.</p>
+        ${amounts([['Изменение чистого остатка', local.principal], ['Поправка модели', local.correction]], 'study-bridge')}`
+        : `<p>Базовый прогноз ${signed(local.baseline, ' ₽')} и вклады всех признаков дают оценку изменения NPV.</p>`}
+      <p>Переоценка конечных потоков ${signed(study.repricing, ' ₽')} вместе с изменением при начальной кривой даёт полное изменение NPV ${signed(study.actualChange, ' ₽')}.</p>
+      ${termRatio(study)}
+      ${helpers.length ? factorTable(study, helpers, 'Вспомогательные признаки', table) : ''}
+      ${correction ? `<p class="note">Движение общих договоров учитывает погашения. Проценты приближённо равны произведению остатка, ставки и срока в годах.
+        Дисконт рассчитан при условии возврата долга в конце срока. Эти признаки уже учтены в поправке.</p>` : ''}
+      ${auxiliaryPairs.length ? `<details class="details"><summary>Пары со вспомогательными признаками · ${n(auxiliaryPairs.length)}</summary>
+        ${pairTable(study, auxiliaryPairs, 'Пары со вспомогательными признаками', table)}</details>` : ''}
     </details>`;
 }
 
@@ -168,30 +220,23 @@ export function structurePanel(work, table, busy, effects) {
   const study = work.report.structureML;
   const synthetic = work.source === 'integrated' && work.portfolioSource === 'synthetic';
   const source = synthetic
-    ? 'Для всех учебных портфелей и выбранного портфеля зафиксирована одна базовая кривая на ' + day(work.report.before) + '. Потоки рассчитывает C++.'
-    : 'Для каждого непересекающегося интервала загруженной истории сохранена его собственная начальная кривая.';
-  const intro = `<h2>Изменение NPV при фиксированной кривой</h2>
-    <p>Один портфель за один интервал даёт одно наблюдение. Для обеих дат используем дисконт-факторы начала интервала.
-      ${source}</p>`;
-  if (!study) return `<section id="structure-study" class="balance-study">${intro}
+    ? 'Учебные портфели и выбранный портфель оценены по одной базовой кривой на ' + day(work.report.before) + '.'
+    : 'Каждый интервал загруженной истории оценён по своей начальной кривой.';
+  const title = 'Изменение NPV при начальной кривой';
+  if (!study) return `<section id="structure-study" class="balance-study"><h2>${title}</h2>
+    <p>Оценим, как состав, ставки и сроки активов и пассивов связаны с изменением NPV. Одно наблюдение — портфель за один интервал.</p>
+    <p class="note">${source}</p>
     <button type="button" class="button primary" data-action="study" ${busy ? 'disabled' : ''}>
       ${synthetic ? 'Рассчитать учебные портфели' : 'Проверить историю и обучить модель'}</button></section>`;
-  const warnings = study.warnings.map(text => `<p class="status warn">${esc(text)}</p>`).join('');
-  return `<section id="structure-study" class="balance-study">${intro}
-    <dl class="study-totals">${[['При начальной кривой', study.fixedChange], ['Переоценка конечных потоков', study.repricing],
-      ['Фактическое изменение NPV', study.actualChange]].map(([label, amount]) =>
-        `<div><dt>${label}</dt><dd class="${tone(amount)}">${signed(amount, ' ₽')}</dd></div>`).join('')}</dl>
-    <p class="note">Это последовательная оценка того же изменения NPV. Она включает движение состава, погашения и течение времени.
-      Модель исследует связи между наблюдаемыми изменениями. Причинность требует отдельной проверки.</p>
-    ${study.termRatio ? `<p>Отношение среднего срока активов к среднему сроку пассивов ·
-      ${exact(study.termRatio.start)} → ${exact(study.termRatio.end)}. В модели оба срока учитываются отдельно.</p>` : ''}
-    ${study.status === 'insufficient' ? '<h3>Недостаточно данных</h3>' : ''}
-    <p>Пригодных наблюдений — ${study.observations}. Исключено — ${study.excluded ?? 0}.</p>${warnings}
-    ${study.local ? `${modelTables(study, table)}
-      <h3>Исследование нелинейности · ${esc(study.tree)}</h3>
-      <p class="note">Графики показывают поведение поправки у лучшей древесной модели по прошлым периодам. Формы и пары предварительные.
-        На контроле MAE дерева и аддитивной модели по блокам — ${study.additive.map(row =>
-          exact(row.treeMae) + ' и ' + exact(row.additiveMae)).join(' · ')} ₽ на 1 млн ₽.</p>
-      ${effects}${modelPairs(study, table)}` : ''}
+  const { local } = study;
+  const relative = local?.residualPercent == null ? '' : exact(local.residualPercent) + '% от модуля факта';
+  const totals = local ? [['Факт при начальной кривой', study.fixedChange], ['Оценка · ' + esc(study.model), local.prediction],
+    ['Необъяснённый остаток', local.residual, relative]] : [['При начальной кривой', study.fixedChange],
+    ['Переоценка конечных потоков', study.repricing], ['Фактическое изменение NPV', study.actualChange]];
+  return `<section id="structure-study" class="balance-study">
+    ${local ? '' : `<h2>Недостаточно данных</h2><p>${source} Пригодных наблюдений — ${study.observations}. Исключено — ${study.excluded ?? 0}.</p>`}
+    ${amounts(totals, 'study-totals')}
+    ${study.warnings.length ? `<div class="status warn">${study.warnings.map(text => `<p>${esc(text)}</p>`).join('')}</div>` : ''}
+    ${local ? modelResearch(study, table, effects, source) : termRatio(study)}
   </section>`;
 }

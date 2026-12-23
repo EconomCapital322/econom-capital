@@ -58,6 +58,16 @@ async function recordThemes(page, name, selector, fullPage = true) {
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
 }
 
+async function openDealModel(page, target) {
+  await page.locator('[data-route="data"]').click();
+  const setup = page.locator('#data-setup');
+  await setup.waitFor();
+  if (!await setup.evaluate(element => element.open)) await setup.locator(':scope > summary').click();
+  const form = page.locator('#mapping-form');
+  if (target) await form.locator('[name=target]').selectOption(target);
+  await form.locator('button[type=submit]').click();
+}
+
 async function noOverflow(page, viewports) {
   for (const [width, height] of viewports) {
     await page.setViewportSize({ width, height });
@@ -165,10 +175,8 @@ test('workspace keeps report context and adapts panels to motion and display pre
     ]);
     assert.ok(chart && drivers && chart.x + chart.width <= drivers.x && drivers.y < chart.y + chart.height,
       'At 1440 px the leading contributions remain beside the chart with the AI dock open.');
-    const driverLabels = page.locator('.driver-links .driver-row span');
-    assert.ok(await driverLabels.evaluateAll(labels => labels.length > 0 &&
-      labels.every(label => label.getBoundingClientRect().width >= 120)),
-    'Contribution names have room to wrap at word boundaries.');
+    assert.equal(await page.locator('.driver-links').count(), 0, 'The overview does not repeat the contribution ledger.');
+    assert.ok(await page.locator('.driver-reading').evaluate(el => el.clientWidth >= 120 && el.scrollWidth <= el.clientWidth));
 
     const allSectionsReachable = await page.getByRole('navigation', { name: 'Разделы' }).getByRole('link').evaluateAll(links =>
       links.every(link => {
@@ -212,10 +220,9 @@ test('workspace keeps report context and adapts panels to motion and display pre
     await page.emulateMedia({ reducedMotion: 'reduce' });
 
     await page.getByRole('button', { name: 'Подробный анализ', exact: true }).click();
-    await page.getByRole('button', { name: 'Сделки', exact: true }).click();
-    const methodology = page.locator('#analysis-methodology');
-    await methodology.locator(':scope > summary').click();
-    await page.locator('#deal-attribution-results table').waitFor();
+    assert.equal(await page.locator('#analysis-methodology').count(), 0);
+    const means = page.locator('#balance-means-ASSET');
+    await means.locator(':scope > summary').click();
     const position = await page.evaluate(() => {
       window.scrollTo(0, 340);
       return window.scrollY;
@@ -228,8 +235,8 @@ test('workspace keeps report context and adapts panels to motion and display pre
     // Click at the visible sticky position without a scroll-to-element action.
     await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
     await navigation.getByRole('link', { name: 'Факторный анализ', exact: true }).click();
-    assert.match(page.url(), /#analysis\?view=details&tab=instruments$/);
-    assert.ok(await methodology.evaluate(element => element.open));
+    assert.match(page.url(), /#analysis\?view=details&tab=balance$/);
+    assert.ok(await means.evaluate(element => element.open));
     await page.waitForFunction(top => Math.abs(window.scrollY - top) <= 2, position, { timeout: 5000 });
 
     await navigation.getByRole('link', { name: 'Портфель', exact: true }).click();
@@ -474,7 +481,8 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     assert.ok(await page.locator('#bridge-chart').evaluate((chart) => chart.getBoundingClientRect().top < innerHeight));
     const actualScope = await applied.locator('li').allTextContents();
     await edit.click();
-    await settings.getByRole('button', { name: 'Расчётный анализ', exact: true }).waitFor();
+    assert.equal(await settings.locator('[name=mode]').inputValue(), 'valuation');
+    assert.equal(await settings.locator('[data-action=analysis-mode]').count(), 0);
     await settings.locator('#from').selectOption({ index: 0 });
     await page.keyboard.press('Escape');
     await settings.waitFor({ state: 'hidden' });
@@ -553,26 +561,8 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     });
     await page.getByRole('group', { name: /^Водопад изменения показателя/ }).waitFor();
     assert.equal(await viewWaterfall.getAttribute('aria-pressed'), 'true');
-    const viewTimeline = modes.getByRole('button', { name: 'Динамика', exact: true });
-    const transitionLayer = await viewTimeline.evaluate(control => {
-      control.parentElement.querySelector('[data-key="contributions"]').click();
-      control.click();
-      const chart = document.querySelector('#bridge-chart');
-      const echo = chart.querySelector(':scope > .chart-echo');
-      return echo && { position: getComputedStyle(echo).position, anchored: echo.offsetParent === chart };
-    });
-    assert.deepEqual(transitionLayer, { position: 'absolute', anchored: true },
-      'The outgoing contribution chart overlays the plot without extending the layout.');
-    const timeline = page.locator('#bridge-chart .line-figure');
-    await timeline.getByRole('img', { name: 'Динамика показателя по отчётным датам' }).waitFor();
-    await timeline.getByRole('button', { name: 'Увеличить масштаб', exact: true }).click();
-    await viewWaterfall.click();
-    await viewTimeline.click();
-    assert.ok(await timeline.evaluate(element => element.classList.contains('is-zoomed')),
-      'Returning to the overview timeline restores the selected scale.');
+    assert.equal(await modes.getByRole('button', { name: 'Динамика', exact: true }).count(), 0);
     assert.match(await page.locator('.driver-reading').textContent(), /Денежные потоки/);
-    await timeline.getByRole('button', { name: 'Сбросить', exact: true }).click();
-    await viewWaterfall.click();
     await record(page, '01-waterfall', '#waterfall');
     await cash.click();
     await drawer.getByRole('heading', { name: 'Денежные потоки', exact: true }).waitFor();
@@ -582,11 +572,13 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     await assistant.waitFor({ state: 'hidden' });
     await viewContributions.click();
     await openResearch.click();
-    await page.getByRole('img', { name: 'История выбранного показателя' }).waitFor();
-    assert.match(page.url(), /#analysis\?view=details&tab=timeline$/);
+    await page.locator('#balance-detail').waitFor();
+    assert.match(page.url(), /#analysis\?view=details&tab=balance$/);
     await page.goBack();
     await openResearch.waitFor();
     await page.goForward();
+    await page.locator('#balance-detail').waitFor();
+    await page.locator('[data-action=tab][data-key=timeline]').click();
     await page.getByRole('img', { name: 'История выбранного показателя' }).waitFor();
     const trend = page.locator('#tab-body [data-chart-figure]');
     await page.setViewportSize({ width: 390, height: 844 });
@@ -620,7 +612,8 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     const tabs = page.getByRole('group', { name: 'Разделы аналитики' });
     const indicatorJump = await tabs.evaluate(track => {
       const pill = track.firstElementChild;
-      const [timeline, factors] = track.querySelectorAll('button');
+      const timeline = track.querySelector('[data-key=timeline]');
+      const factors = track.querySelector('[data-key=contributions]');
       factors.click();
       const flight = pill.getAnimations()[0];
       flight.pause();
@@ -751,8 +744,8 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     await page.getByRole('link', { name: 'Детализация CSV' }).click();
     assert.equal((await downloadedCash).suggestedFilename(), 'cash-details.csv');
     const method = page.locator('#analysis-methodology');
-    assert.equal(await method.getByRole('heading', { name: 'Сверка и четыре пересчёта' }).isVisible(), false);
-    await method.getByText('Методология и выгрузки', { exact: true }).click();
+    assert.equal(await method.count(), 0);
+    await page.locator('[data-action=method]').click();
     await method.getByRole('heading', { name: 'Сверка и четыре пересчёта' }).waitFor();
     assert.match(await method.locator('.formula').textContent(), /C_CF/);
     await method.getByText('Вклады по срокам и видам платежей', { exact: true }).click();
@@ -829,18 +822,15 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     await page.getByRole('button', { name: 'Рассчитать вклады' }).click();
     await page.getByRole('heading', { name: 'ΔPV · Увеличение наклона кривой' }).waitFor();
     const periodBeforeModeSwitch = await applied.locator('li').first().textContent();
-    const reportModes = page.getByRole('group', { name: 'Сменить режим отчёта', exact: true });
-    await page.getByRole('button', { name: 'ML сделок', exact: true }).click();
-    await reportModes.getByRole('button', { name: 'ML сделок', exact: true, pressed: true }).waitFor();
+    assert.equal(await page.locator('[data-action="change-mode"][data-key="ml"]').count(), 0);
+    await openDealModel(page, 'stress_delta');
+    await page.locator('.quality-link').waitFor();
     assert.equal(await applied.locator('li').first().textContent(), periodBeforeModeSwitch);
-    await page.getByRole('button', { name: 'Расчётный', exact: true }).click();
-    await reportModes.getByRole('button', { name: 'Расчётный', exact: true, pressed: true }).waitFor();
-    await edit.click();
-    await settings.getByRole('button', { name: 'Анализ зависимостей (ML)', exact: true }).click();
-    await settings.getByLabel('Показатель').selectOption('npv');
-    assert.equal(await reportModes.getByRole('button', { name: 'Расчётный', exact: true }).getAttribute('aria-pressed'), 'true');
-    await settings.getByRole('button', { name: 'Рассчитать вклады' }).click();
-    await reportModes.getByRole('button', { name: 'ML сделок', exact: true, pressed: true }).waitFor();
+    await page.getByRole('button', { name: 'К расчёту', exact: true }).click();
+    await page.locator('.balance-overview').waitFor();
+    await page.getByRole('heading', { name: 'ΔPV · Увеличение наклона кривой' }).waitFor();
+    await openDealModel(page, 'npv');
+    await page.locator('.quality-link').waitFor();
     await openResearch.click();
     await page.getByRole('button', { name: 'Качество', exact: true }).click();
     await page.getByRole('heading', { name: 'Проверка качества модели' }).waitFor();
@@ -891,7 +881,7 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     assert.equal(await sources.getAttribute('data-identity'), 'retained');
     assert.equal(await sources.evaluate(details => details.open), true);
     const mapping = page.locator('#data-setup');
-    await mapping.locator(':scope > summary').click();
+    assert.ok(await mapping.evaluate(element => element.open), 'The extra deal study stays open when returning to its setup.');
     const features = mapping.locator('.mapping-step details');
     await features.locator('summary').click();
     const configured = mapping.getByLabel('Целевой показатель', { exact: true });
@@ -951,6 +941,7 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     await record(page, '06-ice', '#tab-body');
     await effectChart.selectOption('pdp');
     await page.getByRole('img', { name: 'Среднее предсказание по выбранному признаку' }).waitFor();
+    await page.locator('#effect-detail summary').click();
     await page.getByRole('columnheader', { name: 'Средний прогноз' }).waitFor();
     await recordThemes(page, '06-pdp', '#tab-body');
     await openAI.click();
@@ -977,7 +968,7 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     assert.equal(await page.getByLabel('Пара факторов').inputValue(), pairKey);
     await recordThemes(page, '07-interactions');
     await page.getByRole('heading', { name: 'Тройные взаимодействия' }).waitFor();
-    await method.getByText('Методология и выгрузки', { exact: true }).click();
+    await page.locator('[data-action=method]').click();
     assert.match(await method.locator('.formula').textContent(), /SHAP/);
     await method.getByRole('link', { name: 'Взаимодействия CSV', exact: true }).waitFor();
     await method.getByRole('link', { name: 'Качество CSV', exact: true }).waitFor();
@@ -1137,6 +1128,27 @@ test('share report, higher order results, and weighted revision', { timeout: 95_
     await setup.getByRole('button', { name: 'Рассчитать вклады' }).click();
     await page.locator('.report-scope').getByText('Доля, %', { exact: true }).waitFor();
     assert.match(await page.locator('.report-hero').innerText(), /п\. п\./);
+    const modes = page.getByRole('group', { name: 'Вид графика', exact: true });
+    const viewWaterfall = modes.getByRole('button', { name: 'Водопад', exact: true });
+    const viewTimeline = modes.getByRole('button', { name: 'Динамика', exact: true });
+    const transitionLayer = await viewTimeline.evaluate(control => {
+      control.parentElement.querySelector('[data-key="contributions"]').click();
+      control.click();
+      const chart = document.querySelector('#bridge-chart');
+      const echo = chart.querySelector(':scope > .chart-echo');
+      return echo && { position: getComputedStyle(echo).position, anchored: echo.offsetParent === chart };
+    });
+    assert.deepEqual(transitionLayer, { position: 'absolute', anchored: true },
+      'The outgoing contribution chart overlays the plot without extending the layout.');
+    const timeline = page.locator('#bridge-chart .line-figure');
+    await timeline.getByRole('img', { name: 'Динамика показателя по отчётным датам' }).waitFor();
+    await timeline.getByRole('button', { name: 'Увеличить масштаб', exact: true }).click();
+    await viewWaterfall.click();
+    await viewTimeline.click();
+    assert.ok(await timeline.evaluate(element => element.classList.contains('is-zoomed')),
+      'Returning to the overview timeline restores the selected scale.');
+    await timeline.getByRole('button', { name: 'Сбросить', exact: true }).click();
+    await viewWaterfall.click();
     await page.getByRole('button', { name: 'Подробный анализ', exact: true }).click();
     await page.locator('[data-action="tab"][data-key="contributions"]').click();
     const contributions = await page.locator('#tab-body').innerText();
@@ -1637,7 +1649,9 @@ test('offline demo opens a traceable report, restores the assistant and zooms on
     await noOverflow(page, cases);
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.locator('[data-route="analysis"]').click();
-    await page.locator('[data-action="change-mode"][data-key="ml"]').click();
+    assert.equal(await page.locator('.balance-factors > div').count(), 8);
+    assert.equal(await page.getByRole('button', { name: 'ML сделок', exact: true }).count(), 0);
+    await openDealModel(page);
     await page.locator('.quality-link').click({ timeout: 25_000 });
     await page.locator('#quality').waitFor();
     const { report } = await (await page.request.get(origin + '/api/workspace')).json();
@@ -1677,6 +1691,33 @@ test('offline demo opens a traceable report, restores the assistant and zooms on
     assert.equal(await page.locator('.study-bridge').getByText('Изменение чистого остатка', { exact: true }).count(), 1);
     assert.equal(await page.locator('.study-bridge').getByText('Поправка модели', { exact: true }).count(), 1);
     assert.equal(study.interactions.length, 105);
+    const panel = page.locator('#structure-study');
+    const rows = caption => panel.locator('table[aria-label="' + caption + '"] tbody tr');
+    const main = rows('Основные факторы баланса');
+    assert.deepEqual(await main.locator('th').allTextContents(), study.primaryKeys.map(key => study.labels[key]));
+    const strongest = study.interactions.filter(pair => study.primaryKeys.includes(pair.a) && study.primaryKeys.includes(pair.b)
+      && pair.holdoutGain > 0 && pair.strength > 0).sort((a, b) => b.strength - a.strength).slice(0, 3);
+    const leading = rows('Ведущие пары основных факторов');
+    assert.ok(strongest.length && await leading.first().isVisible());
+    assert.deepEqual((await leading.locator('th').allTextContents()).map(label => label.trim().split(' · ')[0].trim()),
+      strongest.map(({ a, b }) => study.labels[a] + ' × ' + study.labels[b]));
+    assert.equal(await rows('Остальные пары основных факторов').count(), 28 - strongest.length);
+    assert.equal(await rows('Пары со вспомогательными признаками').count(), 77);
+    assert.equal(await panel.locator('tbody th').filter({ hasText: 'Задана заранее' }).count(), 4);
+    assert.ok(await panel.locator(':scope > .status.warn').isVisible());
+    assert.match(await panel.locator('.study-totals').innerText(), /% от модуля факта/);
+    const helpers = rows('Вспомогательные признаки');
+    assert.equal(await helpers.count(), 7);
+    assert.equal(await helpers.first().isVisible(), false);
+    await page.locator('#study-context > summary').press('Enter');
+    assert.ok(await helpers.first().isVisible());
+    await page.locator('#study-quality > summary').click();
+    assert.equal(await rows('Сравнение моделей структуры').count(), study.scores.length + Object.keys(study.benchmarks).length);
+    await page.locator('#study-dependencies > summary').click();
+    assert.ok(study.primaryKeys.includes(await page.locator('#effect-select').inputValue()));
+    await page.locator('#effect-select').selectOption('maturity_discount');
+    await page.locator('#effect-detail svg').first().waitFor();
+    await page.locator('#effect-select').selectOption('asset_added');
     assert.match(await page.locator('#structure-study').innerText(), /Необъяснённый остаток/);
     for (const key of ['asset_share', 'asset_common', 'liability_common', 'coupon_term', 'maturity_discount']) {
       assert.ok(study.local.factors.some(item => item.key === key));
@@ -1752,7 +1793,7 @@ test('recovers the current revision, clears stale holdings, and scopes external 
     let release;
     const waiting = new Promise(resolve => { release = resolve; });
     await page.route('**/api/analyze', async route => { await waiting; await badGateway(route); }, { times: 1 });
-    await page.locator('[data-action=change-mode][data-key=ml]').click();
+    await openDealModel(page);
     await page.locator('[data-route=portfolio]').click();
     const builder = page.locator('#generate-form');
     const submit = builder.locator('button[type=submit]');

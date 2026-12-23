@@ -57,8 +57,9 @@ const statuses = { verified: 'Сверено с калькулятором', sta
   caution: 'Требуется осторожность', insufficient: 'Недостаточно данных', unavailable: 'Анализ недоступен' };
 const statusBadge = (status) => `<span class="result-status ${esc(status ?? 'caution')}">${icon(['verified', 'stable'].includes(status) ? 'check' : 'info')}${statuses[status] ?? statuses.caution}</span>`;
 export const reportTabs = (work) => work?.report?.mode === 'valuation'
-  ? { ...commonTabs, ...(work.report.balance ? { balance: 'Баланс' } : {}), instruments: 'Сделки', cash: 'Денежные потоки',
-      ...(work.report.balance && work.report.scenario === 'base' ? { structure: 'ML баланса' } : {}) }
+  ? { ...(work.report.balance ? { balance: 'Баланс' } : {}),
+      ...(work.report.balance && work.report.scenario === 'base' ? { structure: 'ML баланса' } : {}),
+      contributions: 'Вклады', instruments: 'Сделки', cash: 'Денежные потоки', timeline: 'Динамика' }
   : { ...commonTabs, importance: 'Важность', effects: 'Зависимости', interactions: 'Взаимодействия', quality: 'Качество' };
 const reportUrl = (work, filename) => exportUrl(work, 'reports/' + work.report.analysisId + '/' + filename);
 const stressOptions = (value) => Object.entries(codes).map(([key, label]) => option(key, label, value)).join('');
@@ -229,7 +230,7 @@ export function analysisChart(state) {
 }
 
 const modeLabels = { valuation: 'Расчётный анализ', ml: 'Анализ зависимостей (ML)' };
-export const reportChartTitles = { waterfall: 'Вклады факторов', contributions: 'Вклады от нуля', timeline: 'Динамика показателя' };
+export const reportChartTitles = { waterfall: 'Из чего сложилось изменение', contributions: 'Вклады от нуля', timeline: 'Динамика показателя' };
 
 function reportTimeline(work, { overview = false } = {}) {
   const r = work.report;
@@ -354,15 +355,18 @@ export function driverReading(work, key) {
 }
 
 function driverOverview(work, active) {
+  const reading = `<div class="driver-reading" aria-live="polite">${driverReading(work, active)}</div>`;
+  const research = `<button type="button" class="text-button" data-action="research">Подробный анализ${icon('arrow')}</button>`;
+  if (work.report.balance) {
+    return `<aside class="driver-overview balance-reading" aria-label="Детали вкладов">${reading}${research}</aside>`;
+  }
   const rows = rankedDrivers(work);
   const max = Math.abs(rows[0]?.value) || 1;
   const change = Math.abs(work.report.change);
   const unit = changeUnitOf(work);
   return `<aside class="driver-overview" aria-label="Детали вкладов">
-    <div class="driver-reading" aria-live="polite">${driverReading(work, active)}</div>
-    <div class="driver-head"><h2>Факторы</h2>
-      <button type="button" class="text-button" data-action="research">Подробный анализ${icon('arrow')}</button>
-    </div>
+    ${reading}
+    <div class="driver-head"><h2>Факторы</h2>${research}</div>
     <div class="driver-links">
       <div class="driver-key"><b>№</b><span>Фактор</span><strong>Вклад${unit ? ', ' + esc(unit.trim()) : ''}</strong>
         <em tabindex="0" title="Вклад со знаком в процентах от абсолютного изменения показателя. При нулевом изменении доля не определяется.">Доля изменения</em></div>
@@ -405,10 +409,9 @@ export function comparisonPanel(state) {
       <form method="dialog"><button class="icon-button" aria-label="Закрыть параметры">${icon('close')}</button></form></header>
     <form id="compare-form" aria-labelledby="settings-title">
       <div class="settings-fields">
-        <div class="field mode-field"><span>Режим анализа</span><input type="hidden" name="mode" value="${mode}">
-          ${work.periods ? segments('analysis-mode', mode, [['valuation', modeLabels.valuation], ['ml', modeLabels.ml]], 'Режим анализа')
-            : '<span class="fixed-mode">Анализ зависимостей (ML)</span>'}
-          <p class="note">${mode === 'valuation' ? 'Сравнение договорных потоков и кривых ставок. Для ML баланса выберите NPV базы.' : 'Оценка вклада признаков в изменение прогноза модели.'}</p></div>
+        <input type="hidden" name="mode" value="${mode}">
+        <p class="note">${mode === 'valuation' ? 'Для анализа структуры баланса по модели выберите NPV базы.'
+          : work.periods ? 'Оценка зависимостей по отдельным сделкам.' : 'Анализ зависимостей по загруженной таблице.'}</p>
         <label class="field">${['ratio', 'share'].includes(prefs.aggregation) && mode === 'ml' ? 'Числитель' : 'Показатель'}<select id="metric" name="target">${available.map((key) =>
           option(key, key === 'stress_delta' ? 'ΔPV стресса к базе' : titleOf(work, key), target)).join('')}</select></label>
         ${mode === 'ml' ? aggregationFields(work, prefs, target) : ''}
@@ -478,19 +481,18 @@ export function methodologyContent(work) {
 }
 
 function analysisHeader(state) {
-  const { workspace: work, view, generating } = state;
+  const { workspace: work, view } = state;
   const tabs = [['overview', 'Обзор'], ['research', 'Исследование'], ['method', 'Методика']];
   const levels = tabs.map(([action, label]) => {
     const current = view === (action === 'research' ? 'details' : action);
     const back = action === 'overview' && !current ? ' aria-label="К обзору"' : '';
     return `<button type="button" data-action="${action}" aria-pressed="${current}"${back}>${label}</button>`;
   }).join('');
-  const structural = view === 'details' && state.tab === 'structure';
-  const modes = work.periods ? segments('change-mode', structural ? 'structure' : work.report.mode,
-    [['valuation', 'Расчётный'], ['structure', 'ML баланса'], ['ml', 'ML сделок']], 'Сменить режим отчёта', generating) : '';
   return `<header class="overview-header">
     <div class="analysis-levels" role="group" aria-label="Факторный анализ">${levels}</div>
-    <div class="overview-tools">${originLabel(work)}${modes ? `<span class="mode-caption" aria-hidden="true">Метод</span>${modes}` : ''}
+    <div class="overview-tools">${originLabel(work)}
+      ${work.periods && work.report.mode === 'ml' ? `<button type="button" class="text-button" data-action="change-mode" data-key="valuation">К расчёту</button>
+        <button type="button" class="text-button" data-action="change-mode" data-key="structure">ML баланса</button>` : ''}
       <button class="button small" type="button" data-action="edit-parameters" aria-label="Изменить параметры" title="Изменить параметры">
         ${icon('sliders')}<span>Параметры</span></button>
     </div></header>`;
@@ -547,25 +549,20 @@ export function analysisPage(state) {
     const method = view === 'method';
     const menu = Object.entries(reportTabs(work)).map(([key, label]) =>
       `<button type="button" data-action="tab" data-key="${key}" aria-pressed="${tab === key}">${label}</button>`).join('');
-    const content = `<div id="methodology-body">${methodologyContent(work)}</div>`;
-    return `<div class="report-layout research-view">${heading('Факторный анализ', method
-      ? 'Формулы, контрольные оценки и выгрузки текущего расчёта.'
-      : 'Сделки, вклады и денежные потоки в деталях. Выберите вкладку ниже.')}${header}
+    return `<div class="report-layout research-view">${heading('Факторный анализ', '')}${header}
       <section class="report-sheet research-sheet">
         <header class="report-header"><div><h2 class="report-title">${method ? 'Методика расчёта' : 'Подробный анализ'} · ${esc(metricName(work))}</h2>
           ${scope}</div>${assistantButton}</header>
-        ${method ? `<section id="analysis-methodology">${content}</section>` : `
+        ${method ? `<section id="analysis-methodology"><div id="methodology-body">${methodologyContent(work)}</div></section>` : `
           <section id="analysis-tabs" aria-label="Детали факторного анализа">
             <div class="tabs motion-track" role="group" aria-label="Разделы аналитики" data-motion-track="report-tabs"><span class="selection-pill" aria-hidden="true"></span>${menu}</div>
             <div class="tab-body" id="tab-body">${analysisTab(state)}</div>
-          </section>
-          <details class="details technical" id="analysis-methodology"><summary>Методология и выгрузки</summary>${content}</details>`}
+          </section>`}
       </section></div>`;
   }
-  const question = work.periods
-    ? `Что изменило ${esc(metricName(work))} с ${periodLabel(r.before)} по ${periodLabel(r.after)}. Нажмите на фактор, чтобы увидеть расчёт и пояснение.`
-    : `Какие факторы объясняют изменение показателя «${esc(metricName(work))}» между двумя датами.`;
-  return `<div class="report-layout">${heading('Факторный анализ', question)}${header}
+  const charts = [['waterfall', 'Водопад'], ['contributions', 'Вклады']];
+  if (!r.balance) charts.push(['timeline', 'Динамика']);
+  return `<div class="report-layout">${heading('Факторный анализ', '')}${header}
     <div class="report-sheet overview-sheet">
       ${reportSummary(work)}
       ${r.balance ? balanceOverview(r) : ''}
@@ -573,7 +570,7 @@ export function analysisPage(state) {
         <header class="chart-head"><div class="chart-title"><h2 id="overview-chart-title">${reportChartTitles[chart]}</h2>
           ${chart === 'timeline' ? '' : `<ul class="chart-key" aria-label="Обозначения"><li><i class="key-total"></i>Значение на дату</li><li><i class="key-up"></i>Увеличили показатель</li><li><i class="key-down"></i>Уменьшили показатель</li></ul>`}</div>
           <div class="chart-tools">
-          ${segments('analysis-chart', chart, [['waterfall', 'Водопад'], ['contributions', 'Вклады'], ['timeline', 'Динамика']], 'Вид графика', false, 'bridge-chart')}
+          ${segments('analysis-chart', chart, charts, 'Вид графика', false, 'bridge-chart')}
           ${expandChart('#bridge-chart')}</div></header>
         <div id="bridge-chart" data-chart-title="${reportChartTitles[chart]}" data-chart-scope="${esc(r.analysisId)}" data-view="${chart}">${analysisChart(state)}</div>
         ${driverOverview(work, factor)}
@@ -860,7 +857,9 @@ function effectPanel(state, work, unit) {
   const effects = work.report.effects;
   const correction = work.report.modelTarget === 'fixedChangeMinusPrincipal';
   if (!effects.length) return h2('Как меняется связь с показателем', 'Эффекты появятся после проверки модели.');
-  const effect = effects.find((item) => item.key === state.effect) ?? effects.find((item) => item.points.length) ?? effects[0];
+  const primary = new Set(work.report.primaryKeys);
+  const effect = effects.find((item) => item.key === state.effect)
+    ?? effects.find(item => primary.has(item.key) && item.points.length) ?? effects.find(item => item.points.length) ?? effects[0];
   const numeric = effect.kind === 'numeric';
   const mode = numeric ? state.effectPlot ?? 'ale' : 'ale';
   const plotUnit = mode === 'pdp' ? unitSuffix(work.report.modelLevelUnit ?? work.report.modelUnit ?? work.report.unit) : unit;
@@ -901,7 +900,8 @@ function effectPanel(state, work, unit) {
   const preliminary = mode === 'ale' && effect.confirmed === false && effect.shape !== 'unconfirmed';
   return `<div id="effects" class="panel-head"><div><h2>${correction ? 'Как меняется поправка' : 'Как меняется связь с показателем'}</h2>
       <p class="note">${numeric ? notes[mode] : 'Средний вклад SHAP по категории. Группы с менее чем тремя наблюдениями скрыты.'}</p></div>
-    <div class="effect-controls"><label class="field">Признак<select id="effect-select">${effects.map((item) => option(item.key, titleOf(work, item.key), effect.key)).join('')}</select></label>
+    <div class="effect-controls"><label class="field">Признак<select id="effect-select">${effects.map((item) =>
+      option(item.key, (primary.size && !primary.has(item.key) ? 'Доп. · ' : '') + titleOf(work, item.key), effect.key)).join('')}</select></label>
       ${numeric ? `<label class="field">Вид графика<select id="effect-plot" aria-label="Вид графика">${Object.entries(plotModes).map(([key, label]) => option(key, label, mode)).join('')}</select></label>` : ''}</div></div>
     <div id="effect-detail">${mode === 'ale' ? `<div class="effect-summary"><strong>${preliminary ? 'Предварительная форма · ' : ''}${esc(effect.shapeLabel ?? 'Тип зависимости не подтверждён')}</strong><span>${effect.support ?? 0} наблюдений${effect.range ? ` · диапазон ${effect.range.map(n).join(' – ')}` : ''}${effect.stability != null && effect.shape !== 'unconfirmed' ? ` · форма в ${n(effect.stability * 100)}% повторных выборок` : ''}</span></div>` : ''}
     ${mode !== 'ale' && effect.range ? `<p class="note effect-range">Наблюдаемые значения ${effect.range.map(n).join('–')}${esc(xUnit ? ' ' + xUnit.slice(2) : '')}.</p>` : ''}
@@ -909,10 +909,10 @@ function effectPanel(state, work, unit) {
     ${mode === 'ale' && effect.outsideTrainingRows ? `<p class="note">За опорным интервалом обучения ${n(effect.outsideTrainingRows)} наблюдений. Они исключены из ALE.</p>` : ''}
     ${chart || warning}${refits}
     ${['ice', 'pdp'].includes(mode) && chart ? `<p class="note">Сетка ограничена центральной частью обучения и конечной даты. Опорная выборка — ${plots.predictionRows} наблюдений. График описывает реакцию модели на подстановку.</p>` : ''}
-    ${records?.length ? table([['Значение'], [mode === 'pdp' ? (correction ? labels.pdp : 'Средний прогноз') : 'Эффект', 'num'], ['Наблюдений', 'num'],
+    ${records?.length ? `<details class="details"><summary>Данные графика</summary>${table([['Значение'], [mode === 'pdp' ? (correction ? labels.pdp : 'Средний прогноз') : 'Эффект', 'num'], ['Наблюдений', 'num'],
       ...(mode === 'ale' && numeric ? [['Наклон на единицу признака', 'num'], ['Разброс при повторной выборке', 'num']] : [])],
       records.map((item) => `<tr><td>${typeof item.x === 'number' ? n(item.x) : esc(item.x)}</td><td class="num">${mode === 'pdp' ? fmt(item.value, plotUnit) : delta(item.value, unit)}</td><td class="num">${item.support}</td>
-        ${mode === 'ale' && numeric ? `<td class="num">${delta(item.slope, unit)}</td><td class="num">${item.low == null ? '—' : `${delta(item.low, unit)} – ${delta(item.high, unit)}`}</td>` : ''}</tr>`), 'Данные графика эффекта') : ''}</div>`;
+        ${mode === 'ale' && numeric ? `<td class="num">${delta(item.slope, unit)}</td><td class="num">${item.low == null ? '—' : `${delta(item.low, unit)} – ${delta(item.high, unit)}`}</td>` : ''}</tr>`), 'Данные графика эффекта')}</details>` : ''}</div>`;
 }
 
 export function analysisTab(state) {
@@ -927,7 +927,7 @@ export function analysisTab(state) {
   }
   if (tab === 'cash') return cashFlowDetail(work, unit, state.generating);
   if (tab === 'instruments') return instrumentPanel(work);
-  if (tab === 'contributions') return `<div class="research-contributions">${divergingBars(bridge(work), { unit: changeUnitOf(work), active: state.factor })}</div>` + contributionTable(work);
+  if (tab === 'contributions') return contributionTable(work);
   if (r.mode === 'ml' && ['importance', 'interactions', 'effects'].includes(tab) && r.diagnosticsReady === false) {
     const tools = {
       importance: ['Важность признаков', 'Сравните рост ошибки при перестановке признака со средним модулем вклада SHAP.'],
@@ -1682,7 +1682,8 @@ export function dataPage(state) {
         ['Q1 / медиана / Q3 или категории']], columnRows, 'Профиль колонок')}
     </details></section>`;
   const mapping = `<details class="details data-mapping technical" id="data-setup" ${!work.report || state.mapping ? 'open' : ''}>
-      <summary>Настройка анализа зависимостей</summary>
+      <summary>${integrated ? 'Дополнительный анализ по сделкам' : 'Настройка анализа зависимостей'}</summary>
+      ${integrated ? '<p class="note">Здесь модель изучает отдельные договоры. Для восьми факторов баланса откройте «Факторный анализ».</p>' : ''}
       <header class="panel-head"><p class="note">${candidates.length} потенциальных факторов${factorCount != null ? `, ${factorCount} отобрано` : ''}.</p>
       <span id="mapping-verified" class="result-status verified" ${state.preview ? '' : 'hidden'}>Структура проверена</span></header>
       <form id="mapping-form">

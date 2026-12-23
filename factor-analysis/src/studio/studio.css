@@ -253,7 +253,6 @@ p.note + p.note { margin-top: 6px; }
 .segmented button { min-height: 32px; padding: 5px 11px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: inherit; font-size: 13px; font-weight: 570; text-align: left; transition: background-color var(--fast) ease, color var(--fast) ease; }
 .segmented button:hover, .segmented button[aria-pressed="true"] { color: var(--accent-dark); }
 .segmented button[aria-pressed="true"] { border-color: var(--rule); background: var(--surface); font-weight: 650; box-shadow: var(--sheet-shadow); }
-.fixed-mode { color: var(--ink); font-weight: 640; }
 
 .report-layout { max-width: var(--report-width); margin: 0 auto; }
 .report-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s5); }
