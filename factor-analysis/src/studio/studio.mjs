@@ -29,12 +29,12 @@ installTooltips(document);
 installSelectMenus(document);
 
 const state = {
-  workspace: null, route: 'analysis', tab: 'timeline', factor: null, effect: null, effectPlot: 'ale', scenarioCode: null,
+  workspace: null, route: 'analysis', tab: 'contributions', factor: null, effect: null, scenarioCode: null,
   scenarioDay: null, portfolioDay: null, dealQuery: '', dealFilters: {}, dealSort: 'principal', dealPage: 0, draft: null, answer: null,
-  mapping: null, preview: null, comparison: null, pair: null, pairDeal: null, health: null, generating: false,
+  mapping: null, preview: null, comparison: null, health: null, generating: false,
   chart: 'waterfall', view: 'overview', portfolioTab: 'builder', portfolioJob: null, sourceFormat: 'csv',
   question: '', assistantFactor: null, allowExternal: false, pending: null, assistantMessage: '',
-  assistantContext: null, dialogId: null, turns: [], summary: null, aiMode: 'auto',
+  assistantContext: null, dialogId: null, turns: [], summary: null,
   curveSelection: null,
 };
 const conversations = new Map();
@@ -214,18 +214,15 @@ function swapWorkspace(workspace) {
   }
   state.workspace = workspace;
   state.workspaceError = '';
-  state.tab = workspace?.report?.balance ? 'balance' : 'timeline';
+  state.tab = workspace?.report?.balance ? 'balance' : 'contributions';
   if (workspace?.report?.balance && state.chart === 'timeline') state.chart = 'waterfall';
   state.balanceFilter = null;
-  state.pair = null;
-  state.pairDeal = null;
   state.comparison = null;
   state.view = 'overview';
   state.preview = null;
   state.factor = null;
   state.zeroScale = false;
   state.effect = null;
-  state.effectPlot = 'ale';
   state.answer = null;
   state.mapping = null;
   state.question = '';
@@ -357,12 +354,11 @@ function assistantScope(factor, curve) {
       scope.analysisFocus = { kind: 'effect', item: selected.key };
       title = titleOf(work, selected.key);
     }
-    if (!factor && state.view === 'details' && state.tab === 'interactions' && report.interactions?.length) {
-      const item = state.pair ?? 0;
-      const selected = report.interactions[item];
-      if (selected) {
-        scope.analysisFocus = { kind: 'interaction', item };
-        title = titleOf(work, selected.a) + ' × ' + titleOf(work, selected.b);
+    if (!factor && state.view === 'details' && state.tab === 'interactions') {
+      const first = report.interactions?.find(pair => pair.stable);
+      if (first) {
+        scope.analysisFocus = { kind: 'interaction', item: 0 };
+        title = titleOf(work, first.a) + ' × ' + titleOf(work, first.b);
       }
     }
   } else if (page === 'curves') {
@@ -469,20 +465,13 @@ function refreshAssistant() {
   offline.querySelector('span').textContent = reason;
   offline.querySelector('p').textContent = access === 'forbidden'
     ? 'Политика обработки этих данных допускает только локальный ответ. Внешние запросы для этого набора отключены.'
-    : 'Автоматический режим, быстрый ответ и глубокий анализ доступны при подключении DeepSeek. Сейчас ответы формируются локально.';
+    : 'Сейчас доступны локальные ответы по проверенным расчётам.';
   form.querySelector('#assistant-consent').hidden = Boolean(reason);
   form.elements.allowExternal.disabled = Boolean(reason);
   form.elements.allowExternal.checked = state.allowExternal;
-  const modes = form.querySelector('#assistant-modes');
-  modes.hidden = Boolean(reason) || access === 'restricted' || state.health?.researchModes === false;
   const limit = form.querySelector('#assistant-limits');
-  limit.hidden = Boolean(reason) || !modes.hidden;
-  limit.textContent = access === 'restricted' ? 'Только разрешённые поля. Резюме формируется локально.'
-    : 'Сервер использует единый режим ответа.';
-  for (const button of modes.querySelectorAll('button')) {
-    button.disabled = !state.allowExternal || Boolean(state.pending);
-    button.setAttribute('aria-pressed', String(button.dataset.key === state.aiMode));
-  }
+  limit.hidden = Boolean(reason) || access !== 'restricted';
+  limit.textContent = 'Только разрешённые поля. Резюме формируется локально.';
 }
 
 async function updateHealth() {
@@ -535,8 +524,6 @@ function selectChart(chart, control) {
   syncIndicators(switcher.parentElement);
   const host = document.querySelector('#bridge-chart');
   if (!host) return;
-  const compatible = previousChart !== 'timeline' && chart !== 'timeline';
-  const previous = compatible && motionAllowed() ? captureCharts(host, { matchShapes: true }) : null;
   const choices = [...switcher.querySelectorAll('button')];
   const direction = Math.sign(choices.indexOf(control) - choices.findIndex(item => item.dataset.key === previousChart)) || 1;
   transitionChart(host, () => {
@@ -546,8 +533,7 @@ function selectChart(chart, control) {
     document.querySelector('#overview-chart-title').textContent = reportChartTitles[chart];
     host.innerHTML = analysisChart(state);
     restoreChartViews(host);
-  }, { crossfade: !compatible, direction });
-  if (previous) animateCharts(host, previous);
+  }, { crossfade: true, direction });
 }
 
 function applyComparison(form, rerender) {
@@ -1022,7 +1008,7 @@ async function ask(form, summary = false, regenerate = false) {
     const { key, title, subtitle, reportLabel, access, ...scope } = context;
     const response = await api('/api/explain', { body: { ...scope, question, summary,
       dialogId: parentId, allowExternal: state.allowExternal && !(summary && access === 'restricted'),
-      aiMode: form.querySelector('#assistant-modes').hidden ? 'auto' : state.aiMode, regenerate, progressId }, signal: controller.signal });
+      regenerate, progressId }, signal: controller.signal });
     if (controller.signal.aborted || state.assistantContext?.key !== key) return;
     if (response?.workspaceId !== scope.workspaceId || response.analysisId !== scope.analysisId || response.page !== scope.page) {
       throw new Error('Ответ относится к другому расчёту. Обновите отчёт и повторите вопрос.');
@@ -1282,35 +1268,11 @@ function refreshScenarios(focus) {
 function refreshEffect() {
   const next = fragment(analysisTab(state));
   const selected = main.querySelector('#effect-select');
-  const formPlot = main.querySelector('#effect-plot');
-  const nextPlot = next.querySelector('#effect-plot');
   selected.value = next.querySelector('#effect-select').value;
-  if (formPlot && nextPlot) formPlot.value = nextPlot.value;
-  else if (formPlot) formPlot.closest('label').remove();
-  else if (nextPlot) selected.closest('.effect-controls').append(nextPlot.closest('label'));
   main.querySelector('#effects .note').textContent = next.querySelector('#effects .note').textContent;
   hideChartTooltip();
   main.querySelector('#effect-detail').replaceWith(next.querySelector('#effect-detail'));
   restoreChartViews(main.querySelector('#effect-detail'));
-  syncDockContext();
-}
-
-function refreshInteraction(localOnly = false) {
-  const next = fragment(analysisTab(state));
-  if (localOnly) {
-    main.querySelector('.local-pair .note').textContent = next.querySelector('.local-pair .note').textContent;
-    return;
-  }
-  const selector = main.querySelector('#pair-select');
-  selector.value = next.querySelector('#pair-select').value;
-  const incoming = [...next.querySelectorAll('.heatmap th, .heatmap td')];
-  document.querySelectorAll('.heatmap th, .heatmap td').forEach((cell, index) => {
-    cell.classList.toggle('heat-axis-selected', incoming[index].classList.contains('heat-axis-selected'));
-    const button = cell.querySelector('button');
-    if (button) button.setAttribute('aria-pressed', incoming[index].querySelector('button').getAttribute('aria-pressed'));
-  });
-  main.querySelector('#interaction-detail').replaceWith(next.querySelector('#interaction-detail'));
-  restoreChartViews(main.querySelector('#interaction-detail'));
   syncDockContext();
 }
 
@@ -1368,22 +1330,24 @@ function openFactSource(key, detail, date) {
     return;
   }
   if (drawer.open) drawer.close();
-  if (key === '#interactions' && detail) {
-    state.pair = Number(detail);
-    state.pairDeal = null;
+  if (key === '#structure-study' && detail && state.workspace.report.structureML?.effects?.some(item => item.key === detail)) {
+    state.effect = detail;
+    state.view = 'details';
+    state.tab = 'structure';
+    navigate('analysis', () => reveal(main.querySelector('#effects')));
+    return;
   }
   if (key === '#effects' && detail) {
     state.effect = detail;
-    state.effectPlot = 'ale';
   }
   const targetTab = { '#quality': 'quality', '#importance': 'importance', '#interactions': 'interactions',
-    '#higher-order': 'interactions', '#effects': 'effects', '#cash-details': 'cash',
+    '#effects': 'effects', '#cash-details': 'cash',
     '#deal-attribution': 'instruments', '#balance-detail': 'balance', '#structure-study': 'structure' }[key];
   if (targetTab && Object.hasOwn(reportTabs(state.workspace), targetTab)) state.tab = targetTab;
   state.view = key === '#waterfall' ? 'overview' : ['#analysis-methodology', '#valuation-detail'].includes(key) ? 'method' : 'details';
-  const anchors = ['#waterfall', '#quality', '#interactions', '#higher-order', '#effects', '#cash-details',
+  const anchors = ['#waterfall', '#quality', '#interactions', '#effects', '#cash-details',
     '#valuation-detail', '#analysis-methodology', '#deal-attribution', '#balance-detail', '#structure-study'];
-  const source = key === '#higher-order' && /^\d+$/.test(detail) ? '#triple-' + detail : key;
+  const source = key === '#interactions' && /^\d+$/.test(detail) ? '#interaction-' + detail : key;
   navigate('analysis', () => {
     if (key === '#deal-attribution' && detail) {
       const field = main.querySelector('#deal-attribution-form [name="q"]');
@@ -1434,10 +1398,6 @@ function action(element) {
   if (kind === 'service-status') navigate('data', () => reveal(main.querySelector('#data-services')));
   if (kind === 'change-mode') void changeReportMode(key);
   if (kind === 'new-dialogue') newDialogue();
-  if (kind === 'assistant-mode') {
-    state.aiMode = key;
-    refreshAssistant();
-  }
   if (kind === 'copy-answer') void copyAnswer(Number(key));
   if (kind === 'regenerate-answer') void ask(assistant.querySelector('#explain-form'), false, true);
   if (kind === 'cancel-explanation') stopWaiting('Ожидание отменено.');
@@ -1515,11 +1475,6 @@ function action(element) {
   }
   if (kind === 'diagnostics') void diagnostics();
   if (kind === 'check-mapping') void checkMapping(element.form);
-  if (kind === 'pair') {
-    state.pair = Number(key);
-    state.pairDeal = null;
-    refreshInteraction();
-  }
   if (kind === 'question') {
     if (state.pending) return;
     const form = document.querySelector('#explain-form');
@@ -1637,10 +1592,6 @@ document.addEventListener('change', (event) => {
     state.effect = element.value;
     refreshEffect();
   }
-  if (element.id === 'effect-plot') {
-    state.effectPlot = element.value;
-    refreshEffect();
-  }
   if (element.id === 'scenario-date') {
     state.scenarioDay = element.value;
     refreshScenarios('#scenario-date');
@@ -1653,15 +1604,6 @@ document.addEventListener('change', (event) => {
     state.dealSort = element.value;
     state.dealPage = 0;
     void loadDeals();
-  }
-  if (element.id === 'pair-deal') {
-    state.pairDeal = element.value;
-    refreshInteraction(true);
-  }
-  if (element.id === 'pair-select') {
-    state.pair = Number(element.value);
-    state.pairDeal = null;
-    refreshInteraction();
   }
   if (element.form?.id === 'compare-form') {
     const rerender = ['target', 'aggregation'].includes(element.name);

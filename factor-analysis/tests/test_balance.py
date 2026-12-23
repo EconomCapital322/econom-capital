@@ -266,10 +266,17 @@ class StructuralModelTest(unittest.TestCase):
         self.assertEqual((result['trainingRows'], result['controlRows'], result['excluded']), (72, 24, 12))
         self.assertLess(result['trainedThrough'], result['controlStart'])
         self.assertLess(result['controlThrough'], selected['before'])
-        self.assertEqual(len(result['scores']), 4)
+        self.assertEqual([row['key'] for row in result['scores']], ['median', 'linear', 'extra'])
         self.assertEqual(len(result['benchmarks']), 2)
         self.assertEqual(result['primaryKeys'], list(PRIMARY))
-        self.assertEqual(sum(p['priority'] for p in result['interactions']), 4)
+        from service.reporting import significant_pairs
+        visible = significant_pairs(result)
+        self.assertLessEqual(len(visible), 3)
+        for pair in visible:
+            self.assertTrue({pair['a'], pair['b']} <= set(result['primaryKeys']))
+            self.assertTrue(pair['stable'])
+            self.assertGreater(min(pair['blockGains']), 0)
+        self.assertTrue(all(len(p['blockGains']) == 2 for p in result['interactions']))
         self.assertEqual({r['key'] for r in result['importance']}, set(LABELS))
         local = result['local']
         self.assertEqual(result['modelTarget'], 'fixedChangeMinusPrincipal')

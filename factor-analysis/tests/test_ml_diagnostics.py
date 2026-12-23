@@ -98,20 +98,19 @@ class MLDiagnosticsTest(unittest.TestCase):
         self.assertEqual(deep['stability']['seeds'], [173, 941, 2053])
         self.assertTrue(all('refitMagnitudeDeviation' in item for item in deep['factors']))
 
-    def test_third_order_gain_is_separate_from_a_strong_pair(self):
-        for case in ('three_way', 'pair'):
-            panel, _ = build_panel(case, 160, 9421)
-            report = analyze(panel, BENCHMARK_SETTINGS)
-            findings = report['higherOrder']['triples']
-            with self.subTest(case=case):
-                self.assertEqual(report['higherOrder']['validationDates'], ['2026-07-25', '2026-08-25'])
-                if case == 'three_way':
-                    real = next(item for item in findings if set(item['keys']) == {'x', 'z', 'w'})
-                    self.assertTrue(real['confirmed'], real)
-                    self.assertTrue(all(row['interval'][0] > 0 for row in real['validation']))
-                else:
-                    self.assertTrue(findings)
-                    self.assertFalse(any(item['confirmed'] for item in findings), findings)
+    def test_only_two_models_and_supported_diagnostics_are_calculated(self):
+        from service.attribution import MODELS
+        self.assertEqual(set(MODELS), {'linear', 'extra'})
+        panel, _ = build_panel('pair', 160, 9421)
+        report = analyze(panel, BENCHMARK_SETTINGS)
+        self.assertNotIn('higherOrder', report)
+        self.assertTrue(report['quality'])
+        for fold in report['quality']:
+            self.assertTrue({'linear', 'extra', 'median'} <= fold.keys())
+            self.assertNotIn('forest', fold)
+        self.assertTrue(report['interactions'])
+        for item in report['interactions']:
+            self.assertTrue({'profile', 'local'}.isdisjoint(item))
 
     def test_ale_excludes_extreme_tail_and_detects_regimes(self):
         dirty, _ = build_panel('dirty', 180, 9421)
@@ -184,15 +183,13 @@ class MLDiagnosticsTest(unittest.TestCase):
         self.assertEqual(max(category['importance'], key=lambda row: row['meanAbsShap'])['key'], 'group')
         self.assertEqual(next(item for item in category['effects'] if item['key'] == 'group')['kind'], 'category')
 
-    def test_response_plots_and_refits_respect_support_and_dependencies(self):
+    def test_ale_and_refits_respect_support_and_dependencies(self):
         report = analyze(fixture('u'), {**FIELDS, 'features': ['size', 'rate', 'group']})
         size = next(item for item in report['effects'] if item['key'] == 'size')
-        plots = size['plots']
-        self.assertFalse(plots['dependencies'])
-        self.assertEqual(len(plots['shap']), 120)
-        self.assertEqual(len(plots['ice']), 12)
-        self.assertTrue(all(line[0]['value'] == 0 and len(line) == len(plots['pdp']) for line in plots['ice']))
-        self.assertTrue(all(point['support'] == 120 for point in plots['pdp']))
+        self.assertFalse(size['dependencies'])
+        self.assertNotIn('plots', size)
+        self.assertTrue(size['points'])
+        self.assertTrue(all(point['support'] > 0 for point in size['points']))
         self.assertEqual([item['seed'] for item in size['refitShapes']], report['stability']['seeds'])
         self.assertEqual(set(report['stability']['importanceAcrossDates']['features']), {'size', 'rate', 'group'})
         self.assertTrue(all('slope' in point for point in size['points']))
@@ -203,10 +200,8 @@ class MLDiagnosticsTest(unittest.TestCase):
                           'absoluteResolution': 8 * math.ulp(max(abs(revised['start']), abs(revised['end'])))})
         self.assertEqual(revised['model'], report['model'])
         report = analyze(fixture('mixed'), {**FIELDS, 'features': ['size', 'rate', 'corr_proxy']})
-        plots = next(item['plots'] for item in report['effects'] if item['key'] == 'size')
-        self.assertIn('corr_proxy', plots['dependencies'])
-        self.assertTrue(plots['shap'])
-        self.assertFalse(plots['ice'] or plots['pdp'])
+        size = next(item for item in report['effects'] if item['key'] == 'size')
+        self.assertIn('corr_proxy', size['dependencies'])
 
     def test_drift_and_no_signal_and_manual_exclusions(self):
         result = analyze(fixture('drift'), {**FIELDS, 'forbidden': ['corr_proxy']}, diagnostics=False)
@@ -251,11 +246,13 @@ class MLDiagnosticsTest(unittest.TestCase):
         self.assertEqual(len(grouped['dates']), 8)
         self.assertLess(grouped['trainedThrough'], min(grouped['dates']))
         self.assertLess(max(grouped['dates']), report['before'])
-        self.assertGreater(grouped['value'], 0)
-        self.assertIsNone(next(item['value'] for item in report['importance'] if item['key'] == 'common_level'))
-        plots = next(item['plots'] for item in report['effects'] if item['key'] == 'common_level')
-        self.assertFalse(plots['pdp'])
-        self.assertIn('общий для даты', plots['reason'])
+        self.assertGreater(grouped['meanAbsShap'], 0)
+        shared = next(item for item in report['importance'] if item['key'] == 'common_level')
+        self.assertFalse(shared['folds'])
+        self.assertNotIn('common_level', report['stability']['importanceAcrossDates']['features'])
+        feature = next(item for item in report['effects'] if item['key'] == 'common_level')
+        self.assertFalse(feature['confirmed'])
+        self.assertIn('common_level', report['dateConstant'])
 
 
 if __name__ == '__main__':

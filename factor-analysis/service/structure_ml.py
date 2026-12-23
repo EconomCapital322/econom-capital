@@ -7,16 +7,16 @@ from math import fsum
 
 import numpy as np
 
-from .attribution import (MODEL_VERSIONS, MODELS, SEED, Encoding, Fit, additive_validation, choose,
+from .attribution import (MODEL_VERSIONS, CANDIDATES, SEED, Encoding, Fit, additive_validation, choose,
                           correlation_groups, fit_selected, importance, interaction_matrix, metrics,
                           pick_features, target, training_folds)
-from .effects import SHAPES, effect_curve, response_plots, sampled_shape
+from .effects import SHAPES, effect_curve, sampled_shape
 from .fixtures import FIXTURE_METHOD
-from .structure_sample import (BLOCKS, LABELS, MILLION, PRIMARY, PRIORITY_PAIRS, history_sample, snapshot_observation,
+from .structure_sample import (BLOCKS, LABELS, MILLION, PRIMARY, history_sample, snapshot_observation,
                                synthetic_sample)
 from .valuation import load_snapshot, report_date, verify_snapshot_source
 
-STRUCTURE_VERSION = 3
+STRUCTURE_VERSION = 4
 
 
 def time_blocks(rows, synthetic):
@@ -64,14 +64,14 @@ def fit_candidates(groups, train_days, columns):
     if len(quality) < 2 or encoder.width < 2 or not np.ptp(target(training)):
         return None
     x, y = encoder.transform(training), target(training)
-    fits = {name: fit_selected(name, quality, x, y) for name in MODELS}
+    fits = {name: fit_selected(name, quality, x, y) for name in CANDIDATES}
     return encoder, fits, quality, kinds, audit
 
 
 def local_estimate(model, x, names, selected, refits):
     contributions = model.contributions(x)[0]
     predicted = float(model.predict(x)[0])
-    if model.name in ('forest', 'extra'):
+    if model.name == 'extra':
         baseline = float(np.ravel(model.tree().expected_value)[0])
     else:
         baseline = float(model.predict(model.center[None, :])[0])
@@ -104,26 +104,32 @@ def tree_diagnostics(fit, encoder, training, controls, sample, groups, refits, c
     for name in groups:
         effect = effect_curve(fit, encoder, {'key': name}, sample, contributions, groups, scale, SEED)
         effect['confirmed'] = False
-        effect['plots'] = response_plots(fit, encoder, x, sample, contributions, groups, name, False, SEED)
         shapes = [sampled_shape(model, encoder, name, sample, scale) for model in refits]
         effect['refitShapes'] = [{'shape': shape, 'label': SHAPES[shape]} for shape in shapes]
         effects.append(effect)
 
     additive = additive_validation(encoder, x, y, controls, None)
+    # A stable pair needs predictive evidence beyond separate nonlinear effects.
+    beats_additive = len(additive) == len(controls) and all(v['treeMae'] < v['additiveMae'] for v in additive)
     _, interactions, prediction = interaction_matrix(fit, encoder, test)
     repeats = [interaction_matrix(model, encoder, test)[1] for model in refits]
     errors = abs(prediction - target(sample))
     dependent = {frozenset(pair) for group in correlated for pair in combinations(group, 2)}
     pairs = []
+    cuts = np.cumsum([len(control[2]) for control in controls])[:-1]
+    floor = max(1e-9, .02 * scale)
     for i, j in combinations(range(len(groups)), 2):
         pair = 2 * interactions[:, i, j]
         strength = float(np.mean(abs(pair)))
         repeated = [float(np.mean(abs(2 * matrix[:, i, j]))) for matrix in repeats]
         gain = abs(prediction - pair - target(sample)) - errors
-        pairs.append({'a': groups[i], 'b': groups[j], 'strength': strength, 'holdoutGain': float(np.mean(gain)),
+        gains = [float(np.mean(part)) for part in np.split(gain, cuts)]
+        independent = frozenset((groups[i], groups[j])) not in dependent
+        stable = (beats_additive and independent and min(gains) > 0 and strength >= floor and
+                  all(max(floor, strength / 2) <= value <= 2 * strength for value in repeated))
+        pairs.append({'stable': stable, 'blockGains': gains, 'a': groups[i], 'b': groups[j], 'strength': strength, 'holdoutGain': float(np.mean(gain)),
                       'refitMin': min(repeated), 'refitMax': max(repeated),
-                      'correlated': frozenset((groups[i], groups[j])) in dependent,
-                      'priority': (groups[i], groups[j]) in PRIORITY_PAIRS or (groups[j], groups[i]) in PRIORITY_PAIRS})
+                      'correlated': not independent})
     return {'effects': effects, 'interactions': sorted(pairs, key=lambda row: -row['strength']),
             'additive': additive}
 
@@ -149,7 +155,7 @@ def study(rows, selected, synthetic):
                                   'Учитываются только завершённые до начала сравнения интервалы с обеими сторонами.')
         return result
     train_days, test_days = days[:-2], days[-2:]
-    # All fits, refits, SHAP, permutations and response curves describe the correction only.
+    # All fits, refits, SHAP and ALE describe the correction only.
     groups = {day: [correction_row(r) for r in full[day]] for day in days}
     training = [r for d in train_days for r in groups[d]]
     sample = [r for d in test_days for r in groups[d]]
@@ -162,16 +168,16 @@ def study(rows, selected, synthetic):
     encoder, fits, quality, kinds, audit = fitted
     names = list(encoder.indices)
     chosen = choose(quality)
-    # Select both the explanatory model and the challenger strictly on earlier folds.
-    selection = {name: float(np.mean([fold[name] for fold in quality])) for name in MODELS}
-    tree = min(('forest', 'extra'), key=selection.get)
+    # The tree is diagnostic when Ridge or the reference provides the estimate.
+    selection = {name: float(np.mean([fold[name] for fold in quality])) for name in CANDIDATES}
+    tree = 'extra'
     scores = []
     offsets = {day: np.array([principal_change(r) for r in full[day]]) for day in test_days}
     for name, model in fits.items():
         # Restore the known component before computing full-change totals and R².
         validation = [{'through': day, **metrics(target(full[day]), offsets[day] + prediction)}
                       for day, _, _, prediction, _ in holdouts(model, encoder, groups, test_days)]
-        scores.append({'key': name, 'name': MODELS[name], 'selectionMae': selection[name],
+        scores.append({'key': name, 'name': CANDIDATES[name], 'selectionMae': selection[name],
                        'variant': model.variant, 'tests': validation})
 
     benchmarks = {}
@@ -195,7 +201,11 @@ def study(rows, selected, synthetic):
     local = local_estimate(fit, encoder.transform([selected]), names, selected, refits)
     correlated = correlation_groups(encoder.transform(training), encoder, kinds)
     controls = holdouts(fit, encoder, groups, test_days)
-    global_scores, _ = importance(fit, encoder, controls, names, fit.contributions(encoder.transform(sample)), correlated)
+    values = fit.contributions(encoder.transform(sample))
+    split = len(controls[0][1])
+    global_scores = importance(encoder, values, [
+        (day, x, block, weights) for (day, x, _, _, weights), block in
+        zip(controls, (values[:split], values[split:]), strict=True)])
     diagnostics = tree_diagnostics(fits[tree], encoder, training, holdouts(fits[tree], encoder, groups, test_days),
                                    sample, names, refits if chosen == tree else refit(tree), correlated)
     outside = [key for key in names if not encoder.bounds[key][0] <= float(selected['values'][key]) <= encoder.bounds[key][1]]
@@ -204,10 +214,11 @@ def study(rows, selected, synthetic):
     if limited:
         warnings.append('В одном или обоих контрольных блоках нет вариации признаков — '
                         + ', '.join(LABELS[key] for key in limited)
-                        + '. Важность и взаимодействия для них нельзя оценить на всём контроле.')
+                        + '. Нельзя подтвердить их отдельное влияние и взаимодействия на всём контроле.')
         for pair in diagnostics['interactions']:
             if pair['a'] in limited or pair['b'] in limited:
                 pair['holdoutGain'] = None
+                pair['stable'] = False
     if outside:
         warnings.append('За пределами опоры обучения — ' + ', '.join(LABELS[key] for key in outside) + '.')
     selected_tests = next(s['tests'] for s in scores if s['key'] == chosen)
@@ -232,8 +243,8 @@ def study(rows, selected, synthetic):
     result.update(status='exploratory', modelUnit='₽ / млн', modelTarget='fixedChangeMinusPrincipal',
                   trainingRows=len(training), controlRows=len(sample),
                   trainedThrough=train_days[-1], controlStart=min(r['before'] for r in sample),
-                  controlThrough=test_days[-1], selection=quality, scores=scores, benchmarks=benchmarks, model=MODELS[chosen],
-                  tree=MODELS[tree], local=local, importance=global_scores, featureAudit=audit,
+                  controlThrough=test_days[-1], selection=quality, scores=scores, benchmarks=benchmarks, model=CANDIDATES[chosen],
+                  tree=CANDIDATES[tree], local=local, importance=global_scores, featureAudit=audit,
                   versions=MODEL_VERSIONS, modelSeed=SEED, **diagnostics)
     return result
 

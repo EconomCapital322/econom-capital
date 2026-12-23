@@ -78,24 +78,18 @@ class DeepSeekProvider(LLMProvider):
             raise ProviderError('unconfigured')
         return chat(deepseek_endpoint(), self.model, messages, auth=key, deadline=deadline)
 
-    def mode_model(self, deep):
-        return (os.environ.get('DEEPSEEK_REASONING_MODEL') or 'deepseek-flash') if deep else self.model
-
-    def turn(self, messages, *, deadline, tools=None, deep=False, max_tokens=None):
+    def turn(self, messages, *, deadline, tools=None, max_tokens=None):
         key = os.environ.get('DEEPSEEK_API_KEY', '').strip()
         if not key:
             raise ProviderError('unconfigured')
-        data = {'model': self.mode_model(deep), 'messages': messages, 'max_tokens': max_tokens or (8192 if deep else 3600), 'stream': False,
-                'thinking': {'type': 'enabled' if deep else 'disabled'},
+        data = {'model': self.model, 'messages': messages, 'max_tokens': max_tokens or 4096, 'stream': False,
+                'thinking': {'type': 'disabled'},
                 'response_format': {'type': 'json_object'}}
-        if deep:
-            data['reasoning_effort'] = 'high'
-        else:
-            data['temperature'] = 0
+        data['temperature'] = 0
         if tools:
             data.update(tools=tools, tool_choice='auto')
         choice = completion(deepseek_endpoint(), data, key, deadline, request_limit=155_000,
-                            response_limit=120_000, call_timeout=55 if deep else 30)
+                            response_limit=120_000, call_timeout=30)
         try:
             message = choice['message']
             finish = choice.get('finish_reason')

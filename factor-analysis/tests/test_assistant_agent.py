@@ -10,7 +10,7 @@ from service.llm import DeepSeekProvider, ProviderError
 from test_llm import SETTINGS, model_workspace, workspace
 
 
-NATIVE = {**SETTINGS, 'SPECTRUM_AI_LEGACY': '0'}
+NATIVE = SETTINGS
 
 
 def call(identifier, name, args):
@@ -56,15 +56,15 @@ class AssistantAgentTest(unittest.TestCase):
 
         with patch.object(DeepSeekProvider, 'turn', side_effect=turn):
             response = explain(work, 'Что получается без притока, если заодно глянуть на шок? 🤔',
-                               allow_external=True, cross_section=lambda name: read.get(name, {}), ai_mode='deep')
+                               allow_external=True, cross_section=lambda name: read.get(name, {}))
         self.assertEqual(response['toolTrace'], ['factors', 'scenarios', 'calculate'])
         self.assertEqual(response['presentation']['composition'], 'tool_investigation')
         self.assertIn('-25,01 ₽', response['presentation']['paragraphs'][0])
         self.assertTrue(any(ref['source'] == '#scenario-results' for ref in response['presentation']['paragraphSources'][0]))
         self.assertIn('глянуть на шок? 🤔', messages[0][0][-1]['content'])
-        self.assertEqual(messages[1][0][-2]['reasoning_content'], 'temporary')
+        self.assertNotIn('reasoning_content', messages[1][0][-2])
         self.assertEqual(messages[1][0][-1]['tool_call_id'], 'first')
-        self.assertTrue(messages[1][1]['deep'])
+        self.assertNotIn('deep', messages[1][1])
         self.assertNotIn('tools', messages[-1][1])
         self.assertNotIn('temporary', json.dumps(response, ensure_ascii=False))
 
@@ -149,39 +149,27 @@ class AssistantAgentTest(unittest.TestCase):
         with self.assertRaises(StaleDialog):
             explain(workspace('c' * 32), 'Повтори ответ.', dialog_id=following['dialogId'], allow_external=True)
 
-    def test_auto_escalates_once_with_the_same_budget_and_reader(self):
-        plan = {'content': '{"task":"short"}'}
-        stages = []
-        calls = []
+    def test_single_budget_stops_excess_calls(self):
+        from service.assistant_agent import ResearchBudget
+        budget = ResearchBudget()
+        budget.use_tools(22)
+        with self.assertRaisesRegex(ProviderError, 'tool_limit'):
+            budget.use_tools(1)
+        budget.model_left = 0
+        with self.assertRaisesRegex(ProviderError, 'tool_limit'):
+            budget.turn(None, [], until=budget.deadline)
 
-        def investigate(provider, question, history, reader, **kwargs):
-            calls.append((kwargs['deep'], kwargs['budget'], reader))
-            raise ProviderError('tool_limit')
-
-        with patch.object(DeepSeekProvider, 'turn', return_value=plan), patch(
-                'service.assistant_agent.answer', side_effect=investigate):
-            result = explain(workspace(), 'Итоговое значение?', allow_external=True, ai_mode='auto',
-                             progress=stages.append)
-        self.assertEqual([deep for deep, _, _ in calls], [False, True])
-        self.assertIs(calls[0][1], calls[1][1])
-        self.assertIs(calls[0][2], calls[1][2])
-        self.assertEqual(stages, ['routing', 'escalating'])
-        self.assertTrue(result['escalated'])
-        self.assertEqual(result['researchMode'], 'deep')
-        self.assertIn('не смог сформировать проверенное объяснение', result['empty'])
-
-    def test_auto_does_not_repeat_an_accepted_answer_about_absent_data(self):
-        plan = {'content': '{"task":"short"}'}
+    def test_no_router_or_extra_call_for_absent_data(self):
         proof = {'content': '{"supported":[true],"relevant":[true]}'}
         absent = draft('В открытом отчёте нет информации о просрочке.')
         with patch.object(DeepSeekProvider, 'turn',
-                          side_effect=[plan, section('a', 'factors'), absent, proof]) as turn:
-            result = explain(workspace(), 'Какова доля просрочки?', allow_external=True, ai_mode='auto')
-        self.assertEqual(result['researchMode'], 'fast')
-        self.assertFalse(result['escalated'])
-        self.assertEqual(turn.call_count, 4)
+                          side_effect=[section('a', 'factors'), absent, proof]) as turn:
+            result = explain(workspace(), 'Какова доля просрочки?', allow_external=True)
+        self.assertNotIn('researchMode', result)
+        self.assertNotIn('escalated', result)
+        self.assertEqual(turn.call_count, 3)
 
-    def test_auto_summary_retains_history_and_uses_deep_without_routing(self):
+    def test_summary_retains_history_and_sources_without_routing(self):
         work = workspace()
         earlier = draft('Итоговая оценка {{metric.end}}.', 'metric.end')
         with patch.object(DeepSeekProvider, 'turn', side_effect=[section('a', 'factors'), earlier, verified()]):
@@ -197,11 +185,11 @@ class AssistantAgentTest(unittest.TestCase):
             return next(steps)
 
         with patch.object(DeepSeekProvider, 'turn', side_effect=investigate):
-            result = explain(work, '', allow_external=True, ai_mode='auto', summary=True, dialog_id=history['dialogId'],
+            result = explain(work, '', allow_external=True, summary=True, dialog_id=history['dialogId'],
                              progress=stages.append,
                              cross_section=lambda name: {'scenario.parallel_up': scenario} if name == 'scenarios' else {})
         self.assertEqual(result['mode'], 'llm')
-        self.assertEqual(result['researchMode'], 'deep')
+        self.assertNotIn('aiMode', result)
         self.assertIn({'role': 'user', 'content': 'Сколько составил NPV?'}, transcript[0][0])
         self.assertEqual(stages[:3], ['factors', 'scenarios', 'methodology'])
         self.assertEqual(stages[-2:], ['claims', 'answer'])
@@ -222,10 +210,10 @@ class AssistantAgentTest(unittest.TestCase):
         self.assertEqual(result['presentation']['paragraphs'], [text])
         self.assertFalse(result['presentation']['breakdown'])
 
-    def test_auto_does_not_send_deal_ids(self):
+    def test_does_not_send_deal_ids(self):
         rows = [{'id': 'LOCAL-ONLY-1', 'change': '-19.5'}]
         with patch.object(DeepSeekProvider, 'turn') as turn:
-            result = explain(workspace(), 'Покажи конкретные сделки.', allow_external=True, ai_mode='auto',
+            result = explain(workspace(), 'Покажи конкретные сделки.', allow_external=True,
                              context={'dealRows': rows})
         turn.assert_not_called()
         self.assertEqual(result['access'], 'forbidden')
@@ -296,18 +284,16 @@ class AssistantAgentTest(unittest.TestCase):
         result = reader.execute('calculate', {'operation': 'without_group', 'fact_ids': operands})
         self.assertEqual(result['facts'][0]['operands'], [*operands, 'metric.change'])
 
-    def test_ml_facet_returns_calculated_pdp_ice_and_suppression_reason(self):
+    def test_ml_facet_only_explains_current_methods_even_for_an_archived_report(self):
         work = model_workspace()
-        plots = {'pdp': [{'x': 100, 'value': 1000}, {'x': 300, 'value': 1200}],
-                 'ice': [[{'x': 100, 'value': 0}, {'x': 300, 'value': 100}]], 'predictionRows': 30}
-        work['report']['effects'][0]['plots'] = plots
+        work['report']['effects'][0]['plots'] = {'pdp': [{'value': 7777}]}
         sources = Reader(analysis_sources(work), lambda _: {}).execute(
             'read_section', {'section': 'ml', 'facet': 'effects'})
         text = ' '.join(fact['text'] for fact in sources['facts'])
-        self.assertIn('PDP использует 30 наблюдений', text)
-        self.assertIn('центрированного ICE: 1', text)
-        work['report']['effects'][0]['plots'] = {'pdp': [], 'ice': [], 'reason': 'Нужны наблюдения.'}
-        self.assertIn('PDP и ICE недоступны', analysis_sources(work)['effect.plots.principal']['text'])
+        self.assertIn('ALE', text)
+        self.assertIn('SHAP', text)
+        self.assertNotIn('7777', text)
+        self.assertNotIn('PDP', text)
 
     def test_long_question_access_and_unsafe_tool_arguments(self):
         final = draft('К концу периода вышли на {{metric.end}}.', 'metric.end')

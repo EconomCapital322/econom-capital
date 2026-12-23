@@ -26,7 +26,7 @@ def demo_settings(count=120, monthly=16):
 
 
 def laboratory_csv():
-    lab, _ = build_panel('three_way', 160, 9421)
+    lab, _ = build_panel('pair', 160, 9421)
     names = tuple(column.name for column in lab.columns)
     return csv_bytes([names, *(tuple(row[name] for name in names) for row in lab.rows)])
 

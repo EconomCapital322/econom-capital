@@ -62,14 +62,14 @@ def analyze_panel(source):
     difference = actual[end] - actual[start]
     require(isclose(fsum(difference), result['observedMatchedChange'], abs_tol=1e-5), 'Matched totals')
     scores = {}
-    for model in (*a.MODELS, 'carry'):
+    for model in (*a.CANDIDATES, 'carry'):
         if model == 'carry':
             prediction, info = prior, {}
         else:
             fit = a.fit_selected(model, folds, x, y)
             prediction = fit.predict(xt)
             info = dict(variant=fit.variant, validationMae=float(np.mean([f[model] for f in folds])))
-            if model in ('forest', 'extra'):
+            if model == 'extra':
                 info['seedMae'] = {
                     str(seed): a.metrics(actual, a.Fit(model, x, y, seed, fit.variant).predict(xt))['mae']
                     for seed in (173, 941, a.SEED)}
@@ -111,7 +111,7 @@ def analyze_panel(source):
                   trainedThrough=dates[-7], folds=[f['date'] for f in folds], holdoutPerturbationPassed=True,
                   stability=subset(result['stability'], 'seeds rankCorrelations'),
                   contributions=[subset(x, 'key value signStability') for x in result['factors']],
-                  importance=[subset(x, 'key value meanAbsShap') for x in result['importance']],
+                  importance=[subset(x, 'key meanAbsShap') for x in result['importance']],
                   effects=[subset(x, 'key shape confirmed outsideTrainingRows') for x in result['effects']],
                   pairsTested=len(result['interactions']),
                   stablePairs=sum(bool(x['stable']) for x in result['interactions']),

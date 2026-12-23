@@ -18,7 +18,6 @@ ROOT = Path(sys.argv[1])
 CODE = Path(sys.argv[2])
 ENV_DIR = Path(sys.argv[3])
 TAG = sys.argv[4]
-MODE = sys.argv[5]
 FILTER = re.compile(sys.argv[6] if len(sys.argv) > 6 else '.*')
 WORKERS = int(sys.argv[7]) if len(sys.argv) > 7 else 3
 load_env(ENV_DIR)
@@ -51,8 +50,7 @@ def run_slot(groups):
         env = {**os.environ, 'PYTHONPATH': str(CODE), 'SPECTRUM_DATA_DIR': temp,
                'SPECTRUM_LLM_PROVIDER': 'deepseek', 'SPECTRUM_LLM_ENABLED': '1',
                'SPECTRUM_ALLOW_EXTERNAL_LLM': '1', 'SPECTRUM_AI_BANK_FIELDS': '',
-               'SPECTRUM_AI_LEGACY': '0', 'DEEPSEEK_MODEL': 'deepseek-flash',
-               'DEEPSEEK_REASONING_MODEL': 'deepseek-flash'}
+               'DEEPSEEK_MODEL': 'deepseek-flash'}
         server = subprocess.Popen([sys.executable, '-B', str(Path(__file__).with_name('audit_transport.py')), str(ROOT)],
                                   cwd=CODE, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         try:
@@ -69,7 +67,7 @@ def run_slot(groups):
                     (data / 'current').write_text(item['workspace'])
                     key = f'{TAG}/{item["id"]}'
                     payload = {'workspaceId': item['workspace'], 'analysisId': item['revision'], 'page': item['page'],
-                               'question': item['question'], 'aiMode': MODE, 'allowExternal': item.get('consent', True),
+                               'question': item['question'], 'allowExternal': item.get('consent', True),
                                'dialogId': dialog, **item['params']}
                     request = Request(origin + '/api/explain', json.dumps(payload, ensure_ascii=False).encode(), {
                         'Content-Type': 'application/json', 'X-Spectrum-Audit-Case': key})

@@ -43,10 +43,6 @@ LABELS = {
     'coupon_term': 'Проценты до погашения при постоянном остатке, Δ ₽/млн',
     'maturity_discount': 'Дисконт при возврате долга в конце срока, Δ ₽/млн',
 }
-PRIORITY_PAIRS = (('asset_added', 'asset_rate'), ('asset_removed', 'asset_days'),
-                  ('asset_term', 'liability_term'), ('asset_rate', 'liability_rate'))
-
-
 def exposures(positions, day, opening_df):
     """Contract proxies only. No scheduled payments, calculated PV or closing curve."""
     coupon = discount = Decimal(0)

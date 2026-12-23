@@ -162,7 +162,7 @@ test('balance study keeps warnings visible and does not promote unsupported or a
   const unavailable = render();
   assert.match(unavailable, /Недостаточно данных/);
   assert.match(unavailable, /Мало данных/);
-  assert.match(unavailable, /Отношение средних сроков активов и пассивов · 1,00 → —/);
+  assert.doesNotMatch(unavailable, /Отношение средних сроков/);
   assert.doesNotMatch(unavailable, /Вклад в поправку|Оценка ·/);
 
   Object.assign(study, {
@@ -176,15 +176,17 @@ test('balance study keeps warnings visible and does not promote unsupported or a
     interactions: [
       { a: 'a', b: 'b', strength: 10, holdoutGain: null },
       { a: 'a', b: 'c', strength: 9, holdoutGain: -3 },
-      { a: 'a', b: 'd', strength: 50, holdoutGain: 8 },
+      { a: 'a', b: 'd', strength: 50, holdoutGain: 8, stable: true },
     ],
   });
   const result = render();
-  assert.match(result, /Нет пар основных факторов/);
+  assert.match(result, /Устойчивые взаимодействия основных факторов на контроле не подтверждены/);
   assert.doesNotMatch(result, /Ведущие пары|% от модуля факта|NaN|undefined/);
   assert.ok(result.indexOf('только в рублях') < result.indexOf('<details'));
-  assert.ok(result.indexOf('Ставка × Доля') > result.indexOf('id="study-context"'));
-  assert.equal(result.match(/ × /g).length, 3);
+  assert.doesNotMatch(result, / × /);
+  study.interactions[0] = { a: 'a', b: 'b', stable: true, strength: 10, holdoutGain: 2 };
+  assert.match(render(), /Ставка × Срок/);
+  assert.doesNotMatch(render(), /Ставка × Доля/);
 });
 
 test('overview distinguishes offsets, uploaded observations and unexplained ML changes', () => {

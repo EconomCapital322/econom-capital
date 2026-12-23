@@ -194,7 +194,7 @@ class PipelineTest(unittest.TestCase):
                 updated = server.analysis_task(request, diagnostics=True)['report']
                 self.assertEqual(sampler.call_args.args[-1], load_snapshot(folder, report['before']).dfs['base'])
                 self.assertEqual(updated['structureML']['curveComparison']['policy'], 'selectedOpening')
-                self.assertEqual(updated['structureML']['methodVersion'], 3)
+                self.assertEqual(updated['structureML']['methodVersion'], 4)
                 self.assertEqual(updated['structureML']['curveComparison']['runId'], report['sources'][0]['runId'])
                 server.available_backup()
                 again = server.analysis_task({**request, 'analysisId': updated['analysisId']}, diagnostics=True)
@@ -273,6 +273,13 @@ class PipelineTest(unittest.TestCase):
         with patch.dict(os.environ, {'SPECTRUM_LLM_ENABLED': '0'}):
             answer = explain(studied, 'Что означает поправка в модели баланса?')
             self.assertIn('model.balance.result', {item['id'] for item in answer['facts']})
+            curves = explain(studied, 'Какие нелинейные зависимости выявила модель структуры баланса?')
+            found = [fact for fact in curves['facts'] if fact['id'].startswith('model.balance.ale_')]
+            self.assertTrue(found)
+            self.assertTrue(all(fact['source'] == '#structure-study' and 'не подтверждена' in fact['text']
+                                for fact in found))
+            if any(row['treeMae'] >= row['additiveMae'] for row in result['additive']):
+                self.assertFalse(any(row['stable'] for row in result['interactions']))
 
     def test_history_hashes_detect_a_changed_calculator_file_and_support_legacy_manifest(self):
         work = self.workspace

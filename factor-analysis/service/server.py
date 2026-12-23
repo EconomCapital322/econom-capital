@@ -35,8 +35,8 @@ from .config import load_env
 from .cash_details import balance_report, calculate_cash_details
 from .explanations import QUESTION_LIMIT, StaleDialog, analysis_sources, asks_for_deals, balance_filters, explain
 from .history import MAX_ARCHIVE, pack, revalue, unpack
-from .llm import flag, provider, model_endpoint
-from .reporting import csv_bytes, export, safe_dataset
+from .llm import provider, model_endpoint
+from .reporting import csv_bytes, export, safe_dataset, significant_pairs
 from .structure_ml import STRUCTURE_VERSION, analyze_structure
 from .integration import (CODES, FEATURES, LABELS, ROOT, SCENARIOS, TARGETS, CurvesClient, core_path,
                           curves_url, market_curve_run, portfolio_history, read_rows, selected_curve_ref, validated_snapshot_curves)
@@ -197,8 +197,8 @@ def assistant_context(workspace, folder, request, page):
         report = workspace['report']
         if kind == 'effect' and isinstance(item, str) and any(row['key'] == item for row in report.get('effects', [])):
             key = 'effect.' + stable_key(item)
-        elif kind == 'interaction' and type(item) is int and 0 <= item < len(report['interactions']):
-            pair = report['interactions'][item]
+        elif kind == 'interaction' and type(item) is int and 0 <= item < len(significant_pairs(report)):
+            pair = significant_pairs(report)[item]
             key = pair_key(pair['a'], pair['b'])
         else:
             raise ValueError('Выбранная детализация отсутствует в текущей ревизии.')
@@ -679,7 +679,6 @@ def services():
     if selected.name == "deepseek" and status == "available":
         status = "configured"
     return {"calculator": calculator, "curves": live_ok(curves_url().rstrip("/") + "/openapi.json"),
-            "researchModes": selected.name == "deepseek" and status == "configured" and not flag("SPECTRUM_AI_LEGACY"),
             "llm": status in ("available", "configured"), "ai": {"provider": selected.name, "status": status}}
 
 
@@ -873,7 +872,7 @@ class Handler(BaseHTTPRequestHandler):
                     rendered = explain(
                         workspace, question, allow_external=request.get('allowExternal') is True,
                         focus_factor=request.get('focusFactor'), page=page, context=context,
-                        dialog_id=request.get('dialogId'), summary=summary, ai_mode=request.get('aiMode', 'fast'),
+                        dialog_id=request.get('dialogId'), summary=summary,
                         regenerate=request.get('regenerate') is True, progress=progress,
                         cross_section=assistant_section_reader(workspace, folder, request, page, context)
                         if request.get('allowExternal') is True else None)

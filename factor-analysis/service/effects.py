@@ -130,37 +130,6 @@ def effect_curve(model, encoding, feature, sample, attributed, groups, scale, se
     return result
 
 
-def interaction_plot(pair, panel_rows, key_a, key_b, kinds):
-    """Summarize observed pair contributions across observed feature ranges."""
-    def bands(values, split, kind):
-        if kind == 'numeric':
-            nums = [number(raw) for raw in values]
-            good = sorted({value for value in nums if value is not None})
-            if not good:
-                return [-1] * len(nums), {}
-            if len(good) <= split:
-                positions = {value: i for i, value in enumerate(good)}
-                return [positions.get(value, -1) for value in nums], {i: (value, value) for i, value in enumerate(good)}
-            good = [value for value in nums if value is not None]
-            edges = np.unique(np.quantile(good, np.linspace(0, 1, split + 1)))
-            groups = [int(np.searchsorted(edges[1:-1], value, side='left')) if value is not None else -1 for value in nums]
-            ranges = {i: (float(lo), float(hi)) for i, (lo, hi) in enumerate(zip(edges[:-1], edges[1:]))}
-            return groups, ranges
-        labels = [label for label, _ in Counter(values).most_common(split)]
-        return [labels.index(raw) if raw in labels else -1 for raw in values], dict(enumerate(labels))
-
-    a, ranges_a = bands([row['values'][key_a] for row in panel_rows], 5, kinds[key_a])
-    b, ranges_b = bands([row['values'][key_b] for row in panel_rows], 3, kinds[key_b])
-    support = defaultdict(list)
-    for first, second, value in zip(a, b, pair, strict=True):
-        if first >= 0 and second >= 0:
-            support[int(second), int(first)].append(float(value))
-    return [{'group': ranges_b[group], 'points': [
-        {'range': value_range, 'value': float(np.mean(support[group, i])), 'support': len(support[group, i])}
-        for i, value_range in ranges_a.items() if len(support[group, i]) >= 5]}
-        for group in ranges_b if any(len(support[group, i]) >= 5 for i in ranges_a)]
-
-
 def sampled_shape(model, encoding, name, sample, scale):
     indices = encoding.indices.get(name)
     if indices is None or len(indices) != 1:
@@ -205,48 +174,4 @@ def training_dependencies(matrix, encoding, column, name):
                       for level in np.unique(levels) if len(selected := current[levels == level]) >= 8)
         if between / (len(current) * variation) >= .65:
             result.append(other)
-    return result
-
-
-def response_plots(model, encoding, training, sample, attributed, groups, name, date_constant, seed):
-    column = encoding.indices[name][0]
-    valid = np.array([number(row['values'][name]) is not None for row in sample])
-    if not any(valid):
-        return {'shap': [], 'ice': [], 'pdp': [], 'reason': 'Нет наблюдений с числовым значением.'}
-    data = encoding.transform(sample)[valid]
-    x = data[:, column]
-    phi = attributed[valid, groups.index(name)]
-    ordered = np.argsort(x, kind='stable')
-    display = ordered[np.linspace(0, len(x) - 1, min(160, len(x))).astype(int)]
-    result = {'shap': [{'x': float(x[i]), 'value': float(phi[i])} for i in display],
-              'ice': [], 'pdp': [], 'reason': None, 'dependencies': [], 'predictionRows': 0}
-    if date_constant:
-        result['reason'] = 'Признак общий для даты. Допустимы наблюдаемые вклады SHAP и отдельная проверка по датам.'
-        return result
-    dependencies = training_dependencies(training, encoding, column, name)
-    if dependencies:
-        result.update(dependencies=dependencies, reason='Сильная зависимость признаков в обучении. Используйте ALE и наблюдаемые вклады SHAP.')
-        return result
-    if len(x) < 25:
-        result['reason'] = 'Нужно минимум 25 наблюдений на конечную дату.'
-        return result
-    lo, hi = np.quantile(training[:, column], [.05, .95])
-    grid = np.unique(np.quantile(x, np.linspace(.05, .95, 12)))
-    grid = grid[(grid >= lo) & (grid <= hi)]
-    if len(grid) < 4:
-        result['reason'] = 'Для ICE и PDP мало общих значений в обучающем и проверочном диапазонах.'
-        return result
-    rng = np.random.default_rng(seed)
-    cohort = rng.choice(len(x), min(128, len(x)), replace=False)
-    selected = data[cohort]
-    matrix = np.tile(selected, (len(grid), 1))
-    matrix[:, column] = np.repeat(grid, len(selected))
-    predictions = model.predict(matrix).reshape(len(grid), len(selected))
-    lines = rng.choice(len(selected), min(12, len(selected)), replace=False)
-    result.update(
-        ice=[[{'x': float(point), 'value': float(predictions[i, row] - predictions[0, row])}
-              for i, point in enumerate(grid)] for row in lines],
-        pdp=[{'x': float(point), 'value': float(np.mean(predictions[i])), 'support': len(selected)} for i, point in enumerate(grid)],
-        predictionRows=len(selected),
-    )
     return result

@@ -11,13 +11,14 @@ from threading import BoundedSemaphore, Lock
 from time import monotonic
 from uuid import uuid4
 
+from .reporting import significant_pairs
 from .assistant_agent import Reader, research as investigated_answer
 from .assistant_context import amount, analysis_evidence, day, evidence, number
 from .assistant_narrative import decimal, presentation, relationships
 from .assistant_privacy import policy, provider_fact, screen_question, select_permissions, synthetic_question
 from .assistant_protocol import SYSTEM, claims, operation, parse_object, rendered_fact
 from .integration import LABELS
-from .llm import ProviderError, flag, provider, timeout
+from .llm import ProviderError, provider, timeout
 from .reporting import composition_labels, format_number, is_csv_report
 
 CACHE = OrderedDict()
@@ -125,17 +126,18 @@ def fact_library(report, labels, unit):
                 if key == 'representation_gap' else
                 f"Расчётный вклад «{item['label']}» составил {value}. Источник вклада — изменение веса или знаменателя.")
         facts['structure_' + key] = {'title': item['label'], 'source': '#waterfall', 'detail': 'structure:' + key, 'text': text}
-    for i, item in enumerate(report["interactions"]):
+    pairs = significant_pairs(report)
+    for i, item in enumerate(pairs):
         left, right = (labels.get(item[axis], item[axis]) for axis in ('a', 'b'))
         facts[f"pair_{i}"] = {
             "title": f"{left} × {right}", "source": "#interactions", "detail": str(i),
             "text": f"Средний абсолютный совместный вклад «{left}» и «{right}» на конечную дату "
                     f"составил {amount(item['strength'], suffix=model_unit)} по {item['rows']} наблюдениям.",
         }
-    if not report["interactions"]:
+    if not pairs:
         facts["no_pair"] = {
             "title": "Взаимодействия", "source": "#interactions",
-            "text": "Для оценки взаимодействий нужно достаточно общих ID и минимум два изменчивых признака.",
+            "text": "Устойчивые парные эффекты не подтверждены. Проверьте общие ID, вариацию факторов и качество на отложенных датах.",
         }
     validation = report.get("validation")
     if exact:
@@ -375,6 +377,11 @@ def balance_filters(text):
 def balance_question(facts, text, report):
     if 'balance.method' not in facts:
         return None
+    if ('баланс' in text or 'структур' in text) and any(word in text for word in ('нелинейн', 'зависимост', 'ale')):
+        curves = first_keys(facts, 'model.balance.ale_')
+        if curves:
+            named = [key for key in curves if matches_name(facts[key]['title'], text)]
+            return (named or curves)[:1], (named or curves)[1:3], ['model.balance.limits']
     if (any(word in text for word in ('модел', 'ml', 'взаимодейств', 'поправк', 'необъяснён', 'необъяснен'))
             and ('баланс' in text or 'структур' in text)
             or 'фиксированн' in text and 'крив' in text):
@@ -475,12 +482,7 @@ def question_facts(facts, old, report, question, focus_key, history, page, selec
         signs = (-1, 1) if report['change'] < 0 else (1, -1)
         main = ['metric.change', *strongest(facts, 'contribution', signs=signs)[:1]]
     factors = [key for key in first_keys(facts, 'factor.', 'structure.') if number(facts[key]['value'])]
-    if 'тройн' in lowered or 'трёх' in lowered or 'трех' in lowered:
-        found = first_keys(facts, 'higher_order.')
-        main = (sorted(found, key=lambda key: not facts[key]['meta']['confirmed']) or
-                first_keys(facts, 'limitation.higher_order'))[:1]
-        ordered = found
-    elif intent == 'interaction' and selected not in facts and not focus_key:
+    if intent == 'interaction' and selected not in facts and not focus_key:
         candidates = [key for key in ordered if key.startswith('interaction.')]
         confirmed = [key for key in candidates if facts[key]['meta'].get('stable') is not False]
         if confirmed and not any(matches_name(facts[key]['title'], lowered) for key in candidates):
@@ -705,12 +707,10 @@ def analysis_sources(workspace):
 
 
 def explain(workspace, question, *, allow_external=False, focus_factor=None, page='analysis',
-            context=None, dialog_id=None, summary=False, ai_mode='fast', cross_section=None, regenerate=False,
+            context=None, dialog_id=None, summary=False, cross_section=None, regenerate=False,
             progress=None):
     if not isinstance(question, str) or len(question) > QUESTION_LIMIT:
         raise ValueError(f'Вопрос должен содержать до {QUESTION_LIMIT} символов.')
-    if ai_mode not in ('auto', 'fast', 'deep'):
-        raise ValueError('Выберите автоматический, быстрый или глубокий режим.')
     if not isinstance(page, str) or page not in PAGE_TITLES or summary and page != 'analysis':
         raise ValueError('Выберите область объяснения.')
     report = workspace.get('report') or {}
@@ -794,7 +794,7 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
     access, allowed = (('forbidden', frozenset()) if private
                        else policy(workspace, public=context.get('public', False)))
     native = (selected.name == 'deepseek' and access == 'aggregate' and not private
-              and not flag('SPECTRUM_AI_LEGACY'))
+              and callable(getattr(selected, 'turn', None)))
     screened = synthetic_question(question) if native else screen_question(question)
     view, aliases = select_permissions(facts, access, allowed)
     required = [*main, *details] if summary else main
@@ -827,7 +827,7 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
                         dialogue, reader, page=page,
                         as_of=context.get('asOf') or report.get('after'), mode=report.get('mode', page),
                         metric=trusted_facts.get('metric.change', {}).get('meta', {}).get('metric') or report.get('target'),
-                        ai_mode=ai_mode, summary=summary, previous_facts=previous_facts)
+                        summary=summary, previous_facts=previous_facts)
                     facts.update(investigated.facts)
                     order = {'answer': investigated.answer, 'evidence': [], 'limits': []}
                     mentioned = [row['id'] for row in investigated.answer]
@@ -910,13 +910,12 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
     share_history = native and status not in ('forbidden', 'protected_question') and allow_external and screened and display
     previous_text = '\n\n'.join(display['paragraphs'])[:5000] if share_history else ''
     return {'mode': 'llm' if applied else 'facts', 'status': status, 'provider': selected.name, 'analysisId': revision,
-            'model': selected.mode_model(reader.depth == 'deep') if investigated is not None else selected.model if applied else None, 'facts': [fact for section in sections for fact in section['facts']],
+            'model': selected.model if applied else None, 'facts': [fact for section in sections for fact in section['facts']],
             'sections': sections, 'presentation': display,
             'empty': empty, 'kind': kind, 'page': page, 'workspaceId': workspace.get('id'),
             'dialogId': None if summary else continue_dialog(scope_id, history, mentioned, anchor,
                 screened if share_history else '', previous_text),
-            'aiMode': ai_mode, 'researchMode': reader.depth if reader is not None else None,
-            'escalated': reader.escalated if reader is not None else False, 'partial': bool(partial),
+            'partial': bool(partial),
             'toolTrace': list(reader.trace) if reader is not None else [],
             'toolRounds': reader.rounds if reader is not None else 0,
             'access': access, 'discardedClaims': discarded}

@@ -121,37 +121,26 @@ function factorTable(study, keys, caption, table) {
   const importance = new Map(study.importance.map(item => [item.key, item]));
   const factors = new Map(local.factors.map(item => [item.key, item]));
   const contribution = local.correction == null ? 'Вклад в прогноз, ₽' : 'Вклад в поправку, ₽';
-  return table([['Фактор'], ...['Значение', contribution, 'Средний |SHAP|', 'Рост MAE', 'Знак совпал'].map(numberHead)],
+  return table([['Фактор'], ...['Значение', contribution, 'Средний |SHAP|', 'Знак совпал'].map(numberHead)],
     keys.map(key => {
       const item = factors.get(key);
       const global = importance.get(key);
       const input = key.endsWith('_rate') ? formatRate(item?.input) : exact(item?.input);
       return `<tr><th scope="row">${esc(labels[key] ?? key)}</th>${cell(input)}${cell(signed(item?.value))}
-        ${cell(exact(global?.meanAbsShap))}${cell(signed(global?.value))}
+        ${cell(exact(global?.meanAbsShap))}
         ${cell(item && local.refits ? item.signMatches + ' из ' + local.refits : '—')}</tr>`;
     }), caption);
 }
 
-function pairTable(study, pairs, caption, table) {
-  return table([['Пара'], ...['Сила связи', 'При переобучении', 'Изменение MAE без пары'].map(numberHead)],
-    pairs.map(item => `<tr><th scope="row">${esc(study.labels[item.a])} × ${esc(study.labels[item.b])}
-    ${item.priority ? ' · Задана заранее' : ''}${item.correlated ? ' · сильная корреляция' : ''}</th>${cell(exact(item.strength))}
-    ${cell(exact(item.refitMin) + ' – ' + exact(item.refitMax))}${cell(signed(item.holdoutGain))}</tr>`), caption);
-}
-
-function primaryPairs(study, pairs, table) {
-  // Rank only comparable pairs. Removing an informative interaction increases held-out error.
-  const leading = pairs.filter(p => p.holdoutGain > 0 && p.strength > 0)
-    .sort((a, b) => b.strength - a.strength).slice(0, 3);
-  const other = pairs.filter(p => !leading.includes(p));
+function primaryPairs(study, table) {
+  const keys = new Set(study.primaryKeys);
+  const pairs = study.interactions.filter(p => p.stable && keys.has(p.a) && keys.has(p.b)).slice(0, 3);
   return `<h3>Взаимодействия основных факторов</h3>
-    <p class="note">TreeSHAP · ${esc(study.tree)}. Выделяем до трёх пар, без которых выросла ошибка на контроле.
-      Сила связи — средний модуль парного эффекта. Единица измерения для всех столбцов — ₽ на 1 млн ₽.
-      Эти связи не доказывают причинность. Прибавлять их к вкладам нельзя.</p>
-    ${leading.length ? pairTable(study, leading, 'Ведущие пары основных факторов', table)
-      : '<p class="status warn">Нет пар основных факторов, для которых исключение парного эффекта показало рост ошибки на контроле.</p>'}
-    ${other.length ? `<details class="details"><summary>Остальные пары основных факторов · ${n(other.length)}</summary>
-      ${pairTable(study, other, 'Остальные пары основных факторов', table)}</details>` : ''}`;
+    ${pairs.length ? table([['Пара'], numberHead('Сила связи'), numberHead('Рост MAE без пары')],
+      pairs.map(p => `<tr><th scope="row">${esc(study.labels[p.a])} × ${esc(study.labels[p.b])}</th>
+      ${cell(exact(p.strength))}${cell(signed(p.holdoutGain))}</tr>`), 'Ведущие пары основных факторов')
+      : '<p class="note">Устойчивые взаимодействия основных факторов на контроле не подтверждены.</p>'}
+    <p class="note">Проверка по ${esc(study.tree)} в ₽ на 1 млн ₽. Парные эффекты не прибавляются к вкладам.</p>`;
 }
 
 function qualityPanel(study, table) {
@@ -172,31 +161,19 @@ function amounts(rows, className) {
     `<div><dt>${label}</dt><dd>${signed(amount, ' ₽')}${note ? ` <small>${note}</small>` : ''}</dd></div>`).join('')}</dl>`;
 }
 
-function termRatio(study) {
-  const ratio = study.termRatio;
-  return ratio ? `<p class="note">Отношение средних сроков активов и пассивов · ${exact(ratio.start)} → ${exact(ratio.end)}.</p>` : '';
-}
-
 function modelResearch(study, table, effects, source) {
   const { local } = study;
   const primary = new Set(study.primaryKeys ?? local.factors.map(item => item.key));
   const helpers = local.factors.map(item => item.key).filter(key => !primary.has(key));
-  const mainPair = pair => primary.has(pair.a) && primary.has(pair.b);
-  // Keep the pre-specified comparisons easy to find in the collapsed tables.
-  const pairs = [...study.interactions].sort((a, b) => Number(!!b.priority) - Number(!!a.priority));
-  const auxiliaryPairs = pairs.filter(pair => !mainPair(pair));
   const correction = local.correction != null;
   return `<h3>Основные факторы баланса</h3>
     <p class="note">${correction ? 'Вклад в поправку за период указан в рублях. Полная поправка учитывает и вспомогательные признаки.' : 'Вклад в прогноз за период указан в рублях.'}
-      Средний |SHAP| и рост ошибки (MAE) при перестановке показывают важность на контроле в ₽ на 1 млн ₽.
+      Средний |SHAP| показывает важность на контроле в ₽ на 1 млн ₽.
       Знак проверен при повторном обучении.</p>
     ${factorTable(study, [...primary], 'Основные факторы баланса', table)}
     <p class="note">Объём сделок дан в процентах от начальных остатков обеих сторон. Прочерк означает, что оценка недоступна.</p>
-    ${primaryPairs(study, pairs.filter(mainPair), table)}
+    ${primaryPairs(study, table)}
     <details class="details" id="study-dependencies"><summary>Зависимости и нелинейность · ${esc(study.tree)}</summary>
-      <p class="note">Проверяем, описывает ли дерево ${correction ? 'поправку' : 'изменение NPV'} точнее аддитивной модели.
-        MAE в ₽ на 1 млн ₽ по контрольным блокам (дерево / аддитивная модель) — ${study.additive.map(row =>
-          exact(row.treeMae) + ' / ' + exact(row.additiveMae)).join(' · ')}. Меньше — точнее.</p>
       ${effects}
     </details>
     ${qualityPanel(study, table)}
@@ -206,13 +183,9 @@ function modelResearch(study, table, effects, source) {
         В неё входят базовая поправка ${signed(local.correctionBaseline, ' ₽')} и вклады всех признаков.</p>
         ${amounts([['Изменение чистого остатка', local.principal], ['Поправка модели', local.correction]], 'study-bridge')}`
         : `<p>Базовый прогноз ${signed(local.baseline, ' ₽')} и вклады всех признаков дают оценку изменения NPV.</p>`}
-      <p>Переоценка конечных потоков ${signed(study.repricing, ' ₽')} вместе с изменением при начальной кривой даёт полное изменение NPV ${signed(study.actualChange, ' ₽')}.</p>
-      ${termRatio(study)}
       ${helpers.length ? factorTable(study, helpers, 'Вспомогательные признаки', table) : ''}
       ${correction ? `<p class="note">Движение общих договоров учитывает погашения. Проценты приближённо равны произведению остатка, ставки и срока в годах.
         Дисконт рассчитан при условии возврата долга в конце срока. Эти признаки уже учтены в поправке.</p>` : ''}
-      ${auxiliaryPairs.length ? `<details class="details"><summary>Пары со вспомогательными признаками · ${n(auxiliaryPairs.length)}</summary>
-        ${pairTable(study, auxiliaryPairs, 'Пары со вспомогательными признаками', table)}</details>` : ''}
     </details>`;
 }
 
@@ -231,12 +204,12 @@ export function structurePanel(work, table, busy, effects) {
   const { local } = study;
   const relative = local?.residualPercent == null ? '' : exact(local.residualPercent) + '% от модуля факта';
   const totals = local ? [['Факт при начальной кривой', study.fixedChange], ['Оценка · ' + esc(study.model), local.prediction],
-    ['Необъяснённый остаток', local.residual, relative]] : [['При начальной кривой', study.fixedChange],
+    ['Необъяснённый остаток', local.residual, relative], ['Переоценка по новой кривой', study.repricing]] : [['При начальной кривой', study.fixedChange],
     ['Переоценка конечных потоков', study.repricing], ['Фактическое изменение NPV', study.actualChange]];
   return `<section id="structure-study" class="balance-study">
     ${local ? '' : `<h2>Недостаточно данных</h2><p>${source} Пригодных наблюдений — ${study.observations}. Исключено — ${study.excluded ?? 0}.</p>`}
     ${amounts(totals, 'study-totals')}
     ${study.warnings.length ? `<div class="status warn">${study.warnings.map(text => `<p>${esc(text)}</p>`).join('')}</div>` : ''}
-    ${local ? modelResearch(study, table, effects, source) : termRatio(study)}
+    ${local ? modelResearch(study, table, effects, source) : ''}
   </section>`;
 }

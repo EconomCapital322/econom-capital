@@ -10,6 +10,13 @@ from .balance import SIDES
 from .panel import number
 
 
+def significant_pairs(report):
+    """Keep the strongest validated pairs, restricted to the eight balance factors when applicable."""
+    keys = report.get('primaryKeys')
+    return [p for p in report.get('interactions', []) if p.get('stable')
+            and (keys is None or p['a'] in keys and p['b'] in keys)][:3]
+
+
 def format_number(value, precision=2):
     """Keep the sign of a nonzero change below display precision, as in the charts."""
     number = Decimal(str(value))
@@ -221,25 +228,14 @@ def html_report(report, ai):
     blocks.append('<h2>Взаимодействия</h2>')
     if exact:
         blocks.append(f'<p>Совместный эффект потоков и весов {fmt(report["joint"])}. Он уже распределён между обоими вкладами.</p>')
-    elif pairs := report.get('interactions'):
+    elif pairs := significant_pairs(report):
         blocks.append(html_table(['Первый фактор', 'Второй фактор', 'Сила в начале', 'Сила в конце', f'Изменение, {model_unit}', 'Наблюдений'],
             [(labels.get(p['a'], p['a']), labels.get(p['b'], p['b']), fmt(p['strengthBefore']), fmt(p['strength']),
               fmt(p['change']), p['rows']) for p in pairs]))
     elif report.get('diagnosticsReady') is False:
         blocks.append('<p>Детализация взаимодействий ещё не рассчитана.</p>')
     else:
-        blocks.append('<p>Оценённых взаимодействий в отчёте нет.</p>')
-    if triples := report.get('higherOrder', {}).get('triples'):
-        if report.get('validationLoss') == 'weighted_mae':
-            blocks.append('<p>В проверке троек обучение и MAE используют равные веса строк.</p>')
-        blocks.extend(['<h2>Тройные взаимодействия</h2>',
-                       '<p>Выигрыш в прогнозе измерен на сопоставимых контрольных строках для выбранных факторов и формы модели.</p>',
-                       html_table(['Комбинация', 'Дата', 'Строк', 'MAE без пар', 'MAE с парами', 'MAE с тройкой',
-                                   'Нижняя граница выигрыша', 'Последовательно подтверждено'],
-                                  [(' × '.join(labels.get(name, name) for name in triple['keys']), row['date'], row['rows'],
-                                    fmt(row.get('additiveMae')), fmt(row.get('pairMae')), fmt(row.get('tripleMae')),
-                                    fmt(row.get('interval', [None])[0]), 'Да' if triple['confirmed'] else 'Нет')
-                                   for triple in triples for row in triple['validation']])])
+        blocks.append('<p>Устойчивых парных эффектов не выявлено.</p>')
     if validation := report.get('validationPeriods', report.get('validation')):
         weighted = report.get('validationLoss') == 'weighted_mae'
         loss = 'Взвешенная MAE' if weighted else 'MAE'
@@ -312,7 +308,7 @@ def export(report, filename, ai=None):
                   'changeLow', 'changeHigh', 'changeStable', 'holdoutGain')
         unit = report.get('modelUnit', report.get('unit', ''))
         return csv_bytes([(*fields, 'unit'), *[(*(item.get(key) for key in fields), unit)
-                                               for item in report['interactions']]]), 'text/csv'
+                                               for item in significant_pairs(report)]]), 'text/csv'
     fields = ('date', 'mae', 'rmse', 'r2', 'rows', 'bias', 'aggregateError', 'observedTotal', 'predictedTotal')
     if filename == 'quality.csv':
         validation = report.get('validationPeriods', report.get('validation', []))
