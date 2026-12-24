@@ -33,7 +33,7 @@ class StressClaimsTest(TestCase):
         review = {'content': '{"supported":[true,true],"relevant":[true,true]}'}
         with patch.object(DeepSeekProvider, 'turn', return_value=review):
             rejected = reviewed(DeepSeekProvider(), {'question': old['question']}, paragraphs, reader,
-                                ResearchBudget('fast'), [], None)
+                                ResearchBudget(), [], None)
         self.assertEqual(rejected, [1, 2])
 
     def test_published_claims_fail_even_if_semantic_verifier_approves_them(self):
@@ -61,7 +61,7 @@ class StressClaimsTest(TestCase):
                 reviewer_json = {'supported': [True], 'relevant': [True],
                                  'claims': [{**claim, 'quote': phrase, 'paragraph': 1} for claim in claims]}
                 with patch.object(DeepSeekProvider, 'turn', return_value={'content': json.dumps(reviewer_json)}):
-                    result = reviewed(DeepSeekProvider(), {}, candidate_answer, reader, ResearchBudget('fast'), [], None)
+                    result = reviewed(DeepSeekProvider(), {}, candidate_answer, reader, ResearchBudget(), [], None)
                 self.assertEqual(result, [1])
                 self.assertEqual(reader.partial, [])
 
@@ -138,7 +138,7 @@ class StressClaimsTest(TestCase):
         ]
         proof = {'content': json.dumps({'supported': [True], 'relevant': [True], 'claims': claims})}
         with patch.object(DeepSeekProvider, 'turn', return_value=proof):
-            self.assertEqual(reviewed(DeepSeekProvider(), {}, paragraphs, reader, ResearchBudget('fast'), [], None), [])
+            self.assertEqual(reviewed(DeepSeekProvider(), {}, paragraphs, reader, ResearchBudget(), [], None), [])
         self.assertEqual(reader.partial, paragraphs)
 
     def test_deal_count_is_separate_from_amounts_and_sources_are_date_bound(self):

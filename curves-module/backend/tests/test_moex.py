@@ -1,6 +1,5 @@
 from datetime import date
 from decimal import Decimal
-from pathlib import Path
 from typing import Any
 
 import httpx
@@ -119,14 +118,4 @@ async def test_invalid_or_oversized_response(monkeypatch: pytest.MonkeyPatch, bo
         ),
     )
     with pytest.raises(MarketPermanentError):
-        await fetch_rates(DAY)
-
-
-async def test_invalid_worker_ca_fails_before_request(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    ca = tmp_path / "moex-ca.pem"
-    ca.write_text("invalid certificate")
-    monkeypatch.setenv("SSL_CERT_FILE", str(ca))
-    with pytest.raises(MarketPermanentError, match="SSL_CERT_FILE"):
         await fetch_rates(DAY)

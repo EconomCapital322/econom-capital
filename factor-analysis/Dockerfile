@@ -22,6 +22,7 @@ COPY --from=curves-ui /app/curves-ui/dist-spectrum /app/curve-ui
 COPY calculator/cf-normalizer/src /app/calculator/cf-normalizer/src
 COPY calculator/examples/independent-subsidy.csv /app/calculator/examples/independent-subsidy.csv
 COPY calculator/data/input/key_rate.csv /app/calculator/data/input/key_rate.csv
+COPY curves-module/backend/examples/moex-excel-grid-spec.json /app/curves-module/backend/examples/
 COPY factor-analysis/service ./service
 COPY factor-analysis/src ./src
 COPY factor-analysis/examples ./examples

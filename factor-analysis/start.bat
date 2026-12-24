@@ -74,7 +74,7 @@ if "!PYTHON_EXE!"=="" (
 )
 
 rem Проверка установленных пакетов
-"!PYTHON_EXE!" -c "import sklearn, shap" >nul 2>&1
+"!PYTHON_EXE!" -c "import sklearn, shap, simplejson" >nul 2>&1
 if errorlevel 1 (
     echo Установка зависимостей из requirements.txt...
     if not "!UV_EXE!"=="" (

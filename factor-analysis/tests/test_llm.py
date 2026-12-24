@@ -8,7 +8,8 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from service import server
-from service.explanations import CACHE, DIALOGS, StaleDialog, explain, scope as legacy_scope
+from service.assistant_context import analysis_evidence
+from service.explanations import CACHE, DIALOGS, StaleDialog, explain, fact_library, scope as legacy_scope
 from service.deepseek_smoke import main as smoke_test
 from service.integration import LABELS
 from service.llm import NoRedirect, ProviderError, chat, provider
@@ -17,7 +18,7 @@ from service.reporting import csv_bytes, export
 
 SETTINGS = {'DEEPSEEK_API_KEY': 'fake-key-for-tests', 'DEEPSEEK_MODEL': 'deepseek-flash',
             'DEEPSEEK_BASE_URL': 'https://api.deepseek.com', 'SPECTRUM_LLM_ENABLED': '1',
-            'SPECTRUM_LLM_PROVIDER': 'deepseek', 'SPECTRUM_ALLOW_EXTERNAL_LLM': 'true', 'SPECTRUM_AI_LEGACY': '1'}
+            'SPECTRUM_LLM_PROVIDER': 'deepseek', 'SPECTRUM_ALLOW_EXTERNAL_LLM': 'true'}
 def claim(kind, keys, text):
     return {'kind': kind, 'fact_ids': keys, 'text': text}
 
@@ -62,14 +63,35 @@ def model_workspace():
                   'support': 31, 'range': [100, 800], 'turningRange': [350, 500], 'stability': .8,
                   'refitShapes': [{'shape': 'u'}, {'shape': 'unconfirmed'}]}],
         interactions=[{'a': 'principal', 'b': 'contract_rate', 'strength': 3, 'rows': 20,
-                       'change': -2, 'stable': False}])
+                       'change': -2, 'stable': True, 'changeStable': True}])
     return work
 
 
 class ExplanationTest(unittest.TestCase):
     def setUp(self):
+        # A completion-only provider exercises the same structured contract as restricted access.
+        provider = patch('service.llm.DeepSeekProvider.turn', None)
+        provider.start()
+        self.addCleanup(provider.stop)
         CACHE.clear()
         DIALOGS.clear()
+
+    def test_composition_distinguishes_table_rows_from_uploaded_deals(self):
+        report = model_workspace()['report']
+        report.update(dataSource='external', method='matched-model-attribution-v2')
+        for sources, noun, unit in [
+            ([{'filename': 'banks.csv'}], 'наблюдения', 'наблюдений'),
+            ([{'date': report['before']}, {'date': report['after']}], 'сделки', 'сделок'),
+        ]:
+            report['sources'] = sources
+            facts = fact_library(report, LABELS, ' ₽')
+            evidence = analysis_evidence(report, facts, LABELS, '₽')
+            self.assertEqual(evidence['composition.matched']['unit'], unit)
+            csv = export(report, 'factors.csv')[0].decode('utf-8-sig')
+            for key, prefix in [('added', 'Новые'), ('removed', 'Выбывшие')]:
+                label = prefix + ' ' + noun
+                self.assertEqual(evidence['composition.' + key]['title'], label)
+                self.assertIn(label, csv)
 
     def test_summary_renders_revision_amounts_and_machine_learning_residual(self):
         for work in (workspace(), model_workspace()):
@@ -210,15 +232,13 @@ class ExplanationTest(unittest.TestCase):
         self.assertEqual(row['value'], '−4,24 ₽')
         self.assertEqual(row['source']['detail'], 'private-deal')
 
-    def test_weighted_report_keeps_unweighted_triple_scope_in_the_local_answer(self):
+    def test_unstable_pairs_are_not_advertised_even_in_archived_reports(self):
         work = model_workspace()
-        work['report'].update(validationLoss='weighted_mae', higherOrder={
-            'status': 'evaluated', 'triples': [{'keys': ['principal', 'contract_rate', 'term_years'],
-                'confirmed': True, 'validation': [{'date': '2026-02-28', 'gain': 2}]}]})
-        with patch.dict(os.environ, {'SPECTRUM_LLM_ENABLED': '0'}):
-            answer = explain(work, 'Есть ли тройные взаимодействия?')
-        fact = next(item for item in answer['facts'] if item['id'].startswith('higher_order.'))
-        self.assertIn('равные веса строк', fact['text'])
+        work['report']['interactions'][0]['stable'] = False
+        with patch.dict(os.environ, {'SPECTRUM_LLM_ENABLED': '0'}, clear=True):
+            answer = explain(work, 'Какие факторы взаимодействуют?')
+        self.assertFalse(any(f['id'].startswith('interaction.') for f in answer['facts']))
+        self.assertIn('limitation.interactions', [f['id'] for f in answer['facts']])
 
     def test_validated_prose_and_question_beyond_legacy_keyword_routing(self):
         self.assertEqual(legacy_scope({}, 'Что потянуло итог вверх?')[2], 'out_of_scope')
@@ -299,7 +319,7 @@ class ExplanationTest(unittest.TestCase):
                          'Средний подписанный вклад пары {{label}} уменьшился на {{size}} на сделку.')
         for question, line, disclaimer in (
             ('Какой порог у остатка долга?', shapes, 'Тип зависимости не подтверждён'),
-            ('Как взаимодействуют факторы?', movement, 'Направление изменения взаимодействия не подтвердилось.'),
+            ('Как взаимодействуют факторы?', movement, 'Подтверждённых парных взаимодействий'),
         ):
             with self.subTest(question=question), patch.dict(os.environ, SETTINGS, clear=True), \
                     patch('service.llm.chat', return_value=json.dumps({'answer': [line]})):
@@ -488,7 +508,7 @@ class ExplanationTest(unittest.TestCase):
         with patch.dict(os.environ, SETTINGS, clear=True), patch.object(server, 'live_ok', return_value=False):
             result = server.services()
         self.assertEqual(result['ai'], {'provider': 'deepseek', 'status': 'configured'})
-        self.assertFalse(result['researchModes'])
+        self.assertNotIn('researchModes', result)
         self.assertNotIn(SETTINGS['DEEPSEEK_API_KEY'], json.dumps(result))
 
     def test_workspace_access_follows_server_policy_without_changing_the_saved_revision(self):

@@ -212,29 +212,6 @@ export function bars(items, { unit = '', label = 'Вклады факторов'
   return `<div class="contribution-chart bar-chart"${motionKey ? ` data-chart-scope="${esc(motionKey)}"` : ''} role="group" aria-label="${esc(label)}" style="--zero:${zero}%">${rows}</div>`;
 }
 
-export function divergingBars(items, { active, unit = '' } = {}) {
-  const rows = items.filter((item) => Number.isFinite(item.value)).sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
-  if (!rows.length) return '<p class="note">За этот период вклады не рассчитаны.</p>';
-  const limit = Math.max(...rows.map((item) => Math.abs(item.value)));
-  const max = limit ? nice(limit, 1e-12) : 1;
-  const tick = short(max, unit);
-  return `<div class="contribution-chart" role="group" aria-label="Вклады факторов относительно нуля">
-    <div class="contribution-axis" aria-hidden="true"><span>Компонент</span><span><b>${limit ? '−' + esc(tick) : ''}</b><b>0</b><b>${limit ? '+' + esc(tick) : ''}</b></span><span>Вклад</span></div>
-    ${rows.map((item) => {
-      const amount = item.gap?.label ?? signed(item.value, unit);
-      const start = item.value < 0 ? 50 - 50 * Math.abs(item.value) / max : 50;
-      const width = 50 * Math.abs(item.value) / max;
-      const color = item.gap || !item.value ? 'neutral' : tone(item.value);
-      return `<button type="button" class="contribution-row ${color}" data-action="factor" data-key="${esc(item.key)}"
-        aria-pressed="${active === item.key}" data-tip-title="${esc(item.label)}" data-tip-value="${esc(item.gap?.hint || amount)}">
-        <span class="contribution-name">${esc(item.chartLabel ?? item.label)}</span>
-        <span class="contribution-track" aria-hidden="true"><i data-morph-key="${esc(item.key)}" style="--start:${start}%;--width:${width}%"></i></span>
-        <strong class="contribution-value">${esc(amount)}</strong>
-      </button>`;
-    }).join('')}
-  </div>`;
-}
-
 const chartIcon = (id) => `<svg class="icon" aria-hidden="true"><use href="#icon-${id}"/></svg>`;
 export const expandChart = (target = '') => `<button type="button" class="icon-button chart-expand" data-chart-command="expand"
   ${target ? `data-chart-target="${target}"` : ''} aria-label="Развернуть график" title="Развернуть график">${chartIcon('expand')}</button>`;

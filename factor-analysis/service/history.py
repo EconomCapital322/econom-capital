@@ -16,6 +16,7 @@ from .valuation import FILES, METHOD, load_snapshot, report_date, verify_snapsho
 PROJECTION = 'curves/cbkey1m.csv'
 MAX_ARCHIVE = 16_000_000
 MAX_EXPANDED = 96_000_000
+MAX_DATES = 240
 FORMAT = 'spectrum-snapshots-v1'
 DAY = re.compile(r'\d{4}-\d{2}-\d{2}')
 
@@ -69,11 +70,11 @@ def unpack(raw, folder, update):
             entries = defaultdict(set)
             seen = set()
             members = archive.infolist()
-            if len(members) > 12 * (len(FILES) + 3) + 1:
+            if len(members) > MAX_DATES * (len(FILES) + 3) + 1:
                 raise ValueError('В ZIP слишком много файлов или каталогов.')
             files = [entry for entry in members if not entry.is_dir()]
-            if len(files) > 12 * (len(FILES) + 1) + 1 or sum(entry.file_size for entry in files) > MAX_EXPANDED:
-                raise ValueError('В ZIP допускается не более 12 дат и 96 МБ распакованных данных.')
+            if len(files) > MAX_DATES * (len(FILES) + 1) + 1 or sum(entry.file_size for entry in files) > MAX_EXPANDED:
+                raise ValueError(f'В ZIP допускается не более {MAX_DATES} дат и 96 МБ распакованных данных.')
             for member in files:
                 name = member.filename
                 if name in seen or member.flag_bits & 1:
@@ -86,7 +87,7 @@ def unpack(raw, folder, update):
                     raise ValueError('Структура ZIP должна содержать отчётные даты и только совместимые файлы.')
                 report_date(day)
                 entries[day].add(relative)
-            if not 2 <= len(entries) <= 12 or any(paths - {PROJECTION} != set(FILES) for paths in entries.values()):
+            if not 2 <= len(entries) <= MAX_DATES or any(paths - {PROJECTION} != set(FILES) for paths in entries.values()):
                 raise ValueError('В ZIP нужны два или более полных снимка. Посмотрите пример в README.')
             manifest = json.loads(archive.read('manifest.json')) if 'manifest.json' in seen else {}
             if not isinstance(manifest, dict) or (manifest and (manifest.get('format') != FORMAT or manifest.get('method') != METHOD)):

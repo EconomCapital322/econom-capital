@@ -23,7 +23,7 @@ def workspace(case):
 
 
 def run(*, live=False):
-    pair, curves, triple = (workspace(case) for case in ('pair', 'u', 'three_way'))
+    pair, curves = (workspace(case) for case in ('pair', 'u'))
     valuation = {
         'id': 'audit-valuation', 'source': 'integrated', 'portfolioSource': 'synthetic',
         'report': {'analysisId': 'audit-valuation', 'mode': 'valuation', 'target': 'npv', 'unit': '₽',
@@ -40,7 +40,6 @@ def run(*, live=False):
         (valuation, 'Какие факторы компенсируют друг друга?', ('comparison.offset',), '#waterfall', 'в разные стороны'),
         (curves, 'Какие зависимости являются нелинейными?', ('effect.',), '#effects', ''),
         (pair, 'Какие факторы взаимодействуют?', ('interaction.',), '#interactions', ''),
-        (triple, 'Есть ли тройные взаимодействия?', ('higher_order.',), '#higher-order', 'Улучшение'),
         (pair, 'Почему модели нельзя полностью доверять?', ('model.quality',), '#quality', ''),
         (pair, 'Как изменились результаты между периодами?', ('metric.change',), '#waterfall', ''),
         (pair, 'Почему сумма вкладов отличается от наблюдаемого изменения?', ('model.residual',), '#waterfall', ''),

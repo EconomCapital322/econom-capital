@@ -1,7 +1,7 @@
 """Exact portfolio bridges over signed relative-bucket cash flows."""
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, InvalidOperation, localcontext
 from functools import lru_cache
@@ -9,6 +9,7 @@ from hashlib import file_digest, sha256
 import json
 from pathlib import Path
 
+from .balance import position
 from .integration import CODES, SCENARIOS, VALUATION_PRECISION, curve_metadata, read_rows, validated_snapshot_curves
 from normalizer.discounting import LABELS as BUCKETS, bucket_for
 
@@ -29,6 +30,7 @@ class Snapshot:
     dfs: dict
     actual: dict
     source: dict
+    positions: dict = field(default_factory=dict)
 
 
 def money(raw):
@@ -69,13 +71,14 @@ def read_snapshot(folder, text, signature):
         dfs = {curve['curveCode']: {point['bucketLabel']: Decimal(point['discountFactor']) for point in curve['points']}
                for curve in curve_result['curves']}
         require(all(tuple(weights) == BUCKETS for weights in dfs.values()), 'В выгрузке кривых отсутствуют бакеты согласованной сетки.')
-        sides = {}
+        sides, positions = {}, {}
         for row in read_rows(folder / FILES[0], ';'):
             key, side = row['deal_id'], row['side']
             require(bool(key) and key not in sides, 'Во входе калькулятора пустой или повторный ID сделки.')
             require(row['currency_id'] == 'RUB' and row['report_dttm'] == text and side in ('ASSET', 'LIABILITY'),
                     'Дата, валюта или сторона сделки не соответствует снимку.')
             sides[key] = side
+            positions[key] = position(row, day)
         rows = read_rows(folder / FILES[2])
         counts = {row['instrument_id']: int(row['flow_count']) for row in rows}
         require(bool(sides) and len(counts) == len(rows) and set(counts) == set(sides),
@@ -114,7 +117,7 @@ def read_snapshot(folder, text, signature):
             'date': text, 'runId': curve_result['runId'], 'sha256': digests[FILES[-1]], 'fileSha256': digests,
             'method': METHOD, 'files': list(FILES),
             **curve_metadata(curve_result),
-        })
+        }, positions)
     except (KeyError, AttributeError, TypeError, UnicodeError, InvalidOperation) as error:
         raise ValueError('Некорректные колонки выгрузки расчёта. Проверьте формат истории.') from error
 
@@ -255,6 +258,10 @@ def instrument_bridge(first, last, scenario):
             rows.append({'id': key, 'side': side, 'group': group, 'start': old, 'end': new, 'change': change,
                          'cash': cash, 'discount': discount, 'composition': composition, 'joint': joint,
                          'reconciliation': change - cash - discount - composition})
+            for suffix, snapshot in (('Before', first), ('After', last)):
+                terms = snapshot.positions.get(key)
+                for field_name in ('balance', 'rate', 'days'):
+                    rows[-1][field_name + suffix] = getattr(terms, field_name, None)
     return rows
 
 

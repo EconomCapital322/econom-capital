@@ -176,5 +176,5 @@ const Portfolio = (() => {
     ];
   }
 
-  return { defaults, presets, paymentTypes, rateTypes, termProfiles, isDate, addMonths, validate, generate, statistics, selectDeals, exportRows };
+  return { defaults, presets, paymentTypes, rateTypes, termProfiles, isDate, addMonths, validate, seededRandom, generate, statistics, selectDeals, exportRows };
 })();

@@ -30,7 +30,7 @@ def measure(rows):
         start = perf_counter()
         fast = analyze(parsed, SETTINGS, selection_folds=quick['quality'])
         settings['fullReuseSeconds'] = perf_counter() - start
-        if deep['factors'] != fast['factors'] or deep.get('higherOrder') != fast.get('higherOrder'):
+        if deep['factors'] != fast['factors']:
             raise RuntimeError('The repeated search changed the analytical results.')
     start = perf_counter()
     body, _ = export({**deep, 'analysisId': 'profile', 'workspaceId': 'profile'}, 'analysis.json')
