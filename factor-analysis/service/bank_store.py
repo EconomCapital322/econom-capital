@@ -3,6 +3,8 @@ from collections import Counter, defaultdict
 from contextlib import closing, ExitStack
 import csv
 from datetime import date
+from bisect import bisect_left
+from heapq import heappush, heapreplace
 from decimal import Context, Decimal, localcontext
 from functools import lru_cache
 from itertools import zip_longest
@@ -149,6 +151,8 @@ def create(output, folder, manifest, flows_only, progress):
     count = manifest["deals_ok"]
     offset = 0
     summaries, prices = [], []
+    sides = Counter()
+    components = defaultdict(lambda: defaultdict(Decimal))
     monthly = defaultdict(Decimal)
     monthly_pv = defaultdict(Decimal)
     valuation = Context(prec=34)
@@ -171,6 +175,7 @@ def create(output, folder, manifest, flows_only, progress):
             if not contract or not row or contract[0] != row["instrument_id"]:
                 raise ValueError("Состав и порядок сделок не совпадают с расчётом ядра.")
             key, day, side = contract
+            sides[side] += 1
             if not pos:
                 report = day
                 curves = {} if flows_only else grid(folder, day)
@@ -194,6 +199,7 @@ def create(output, folder, manifest, flows_only, progress):
                     validate_discount_amount(value, kind)
                 cf = value * sign
                 monthly[month] += cf
+                components[month][kind] += cf
                 # Match the CLI's amount precision, per-payment DF and order of addition.
                 # Only monthly and portfolio presentation totals use the wider accumulator.
                 for code, points in curves.items():
@@ -218,6 +224,8 @@ def create(output, folder, manifest, flows_only, progress):
         months = {code: [[month, str(monthly[month]), str(monthly_pv[code, month])] for month in sorted(monthly)]
                   for code in curves or ["base"]}
         meta = dict(count=count, report=report, flows=offset, months=months, comparison=comparison(portfolio),
+                    sides=sides, components={m: {k: str(v) for k, v in parts.items()}
+                                              for m, parts in components.items()},
                     groupSize=GROUP,
                     flowsOnly=flows_only, scenarioMode=None if flows_only else "discount_only")
     warnings = Counter()
@@ -288,6 +296,7 @@ def detail(folder, entry, meta, scenario, curves, query):
     classify = classifier(meta["report"], bool(curves))
     series = defaultdict(lambda: [Decimal(0), Decimal(0)])
     groups = {}
+    reductions = defaultdict(Decimal)
     totals = defaultdict(Decimal)
     valuation = Context(prec=34)
     with localcontext() as ctx:
@@ -299,6 +308,8 @@ def detail(folder, entry, meta, scenario, curves, query):
             cf = cash_amount(row["amount"]) * (-1 if side == "LIABILITY" else 1)
             pv = valuation.multiply(cf, curves[scenario][label]["discountFactor"]) if curves else Decimal(0)
             if not page_only:
+                if row["cash_flow_type"] in ("CLOSE", "PRINCIPAL", "PREPAYMENT", "CAPITALIZATION"):
+                    reductions[month] += cash_amount(row["amount"])
                 series[month][0] += cf
                 series[month][1] += pv
                 for code, points in curves.items():
@@ -311,8 +322,141 @@ def detail(folder, entry, meta, scenario, curves, query):
         result = dict(paymentPage=page, paymentPages=pages,
                       buckets=[[label, str(cf), str(pv), rows] for label, (cf, pv, rows) in groups.items()])
         if not page_only:
-            result.update(months=month_rows(series), comparison=comparison(totals))
+            summary = next(slice_rows(folder / "deal_summary.parquet", entry[0], 1))
+            balance = summary["opening_principal"]
+            balances = [[meta["report"], str(balance)]]
+            for month in sorted(series):
+                balance -= reductions[month]
+                balances.append([month, str(balance)])
+            result.update(months=month_rows(series), comparison=comparison(totals), side=side,
+                          subsidy=str(summary["total_subsidy"] or 0), balances=balances)
         return result
+
+
+@lru_cache(maxsize=4)
+def legacy_components(folder, report, mtime_ns):
+    """Recover the breakdown for immutable runs saved before component summaries."""
+    totals = defaultdict(lambda: defaultdict(Decimal))
+    classify = classifier(report, False)
+    with closing(lookup(folder)) as index, localcontext() as ctx:
+        ctx.prec = 34
+        counts = dict(index.execute("SELECT side, count(*) FROM deals GROUP BY side"))
+        sides = iter(index.execute("SELECT id, side FROM deals WHERE n > 0 ORDER BY pos"))
+        previous = None
+        for ident, day, value, kind in flow_rows(folder / "cashflows.parquet"):
+            if ident != previous:
+                key, side = next(sides)
+                if key != str(ident):
+                    raise ValueError("Повреждён индекс платежей.")
+                previous = ident
+            month, _ = classify(day)
+            totals[month][kind] += cash_amount(value) * (-1 if side == "LIABILITY" else 1)
+    return counts, {m: {k: str(v) for k, v in parts.items()} for m, parts in totals.items()}
+
+
+def _ranking(heap, key, amount):
+    item = (abs(amount), key, amount)
+    if len(heap) < 10:
+        heappush(heap, item)
+    elif item > heap[0]:
+        heapreplace(heap, item)
+
+
+def _leaders(heap):
+    return [[key, str(amount)] for _, key, amount in sorted(heap, reverse=True)]
+
+
+@lru_cache(maxsize=8)
+def concentration(folder, scenario, stamp):
+    totals = defaultdict(Decimal)
+    leaders = defaultdict(list)
+    with pq.ParquetFile(folder / "discounted_deal_summary.parquet") as reader, localcontext() as ctx:
+        ctx.prec = 50
+        for batch in reader.iter_batches(BATCH):
+            for row in batch.to_pylist():
+                if row["curveCode"] != scenario:
+                    continue
+                side, pv = row["side"], Decimal(row["present_value"])
+                totals[side] += abs(pv)
+                _ranking(leaders[side], str(row["instrument_id"]), pv)
+    return {side: dict(total=str(total), rows=_leaders(leaders[side])) for side, total in totals.items()}
+
+
+def _columns(path, columns):
+    with pq.ParquetFile(path) as reader:
+        for batch in reader.iter_batches(BATCH, columns=columns):
+            yield from zip(*(batch.column(name).to_pylist() for name in columns))
+
+
+@lru_cache(maxsize=4)
+def portfolio_analytics(folder, report, flows_only, stamp):
+    """Run once per immutable snapshot. Keep only monthly totals and top ten IDs per bucket."""
+    start = date.fromisoformat(report)
+    limits = boundaries(start)
+    ends = [limits[i] for i in (1, 2, 3, 5, 8)]
+    labels = ["До 1 мес.", "1–3 мес.", "3–6 мес.", "6–12 мес.", "1–3 года", "Свыше 3 лет"]
+    months = [defaultdict(lambda: [Decimal(0), Decimal(0)]) for _ in labels]
+    leaders = [[] for _ in labels]
+    weighted = defaultdict(Decimal)
+    weights = defaultdict(Decimal)
+    missing = Counter()
+    principal = days = delta = Decimal(0)
+    with localcontext() as ctx, closing(lookup(folder)) as index, ExitStack() as stack:
+        ctx.prec = 50
+        shifts = {}
+        if not flows_only:
+            for label, point in grid(folder, report)["base"].items():
+                df = point["discountFactor"]
+                shifts[label] = df * ((-Decimal(str(point["tenorYears"])) / 10000).exp() - 1)
+        flows = stack.enter_context(closing(_columns(folder / "cashflows.parquet",
+            ["instrument_id", "payment_date", "amount", "cash_flow_type", "rate_used"])))
+        summaries = stack.enter_context(closing(_columns(folder / "deal_summary.parquet",
+            ["instrument_id", "opening_principal"])))
+        deals = index.execute("SELECT id, side, n FROM deals ORDER BY pos")
+        for (key, side, length), (ident, balance) in zip(deals, summaries, strict=True):
+            if str(ident) != key:
+                raise ValueError("Повреждён индекс сделок.")
+            sign = 1 if side == "ASSET" else -1
+            by_bucket = defaultdict(Decimal)
+            first = None
+            for _ in range(length):
+                current, day, value, kind, rate = next(flows)
+                if current != ident:
+                    raise ValueError("Повреждён индекс платежей.")
+                amount = cash_amount(value)
+                cf = sign * amount
+                if shifts:
+                    delta += cf * shifts[LABELS[bisect_left(limits, day)]]
+                if kind == "INTEREST" and rate is not None and (first is None or day < first[0]):
+                    first = day, Decimal(str(rate))
+                if kind in ("PRINCIPAL", "PREPAYMENT", "CLOSE") and amount > 0:
+                    principal += amount
+                    days += amount * (day - start).days
+                bucket = bisect_left(ends, day)
+                months[bucket][day.isoformat()[:7]][int(cf < 0)] += cf
+                by_bucket[bucket] += cf
+            if balance and balance > 0:
+                if first is None:
+                    missing[side] += 1
+                else:
+                    weights[side] += balance
+                    weighted[side] += balance * first[1]
+            for bucket, net in by_bucket.items():
+                if net:
+                    _ranking(leaders[bucket], key, net)
+        rates = {side: str(100 * weighted[side] / weight) for side, weight in weights.items() if weight}
+        buckets = []
+        cumulative = Decimal(0)
+        for label, series, heap in zip(labels, months, leaders):
+            incoming = sum(v[0] for v in series.values())
+            outgoing = sum(v[1] for v in series.values())
+            net = incoming + outgoing
+            cumulative += net
+            buckets.append(dict(label=label, incoming=str(incoming), outgoing=str(outgoing),
+                                net=str(net), cumulative=str(cumulative), leaders=_leaders(heap),
+                                months=[[m, str(a), str(b)] for m, (a, b) in sorted(series.items())]))
+        return dict(pv01=None if flows_only else str(delta), wal=str(days / (365 * principal)) if principal else None,
+                    rates=rates, missingRates=sum(missing.values()), buckets=buckets)
 
 
 def preview(folder, query):
@@ -324,6 +468,10 @@ def preview(folder, query):
     if not all(isinstance(s, str) and re.fullmatch(r"-?\d{0,19}", s) for s in (deal, search)):
         raise ValueError("Укажите числовой ID сделки.")
     curves = {} if meta["flowsOnly"] else grid(folder, meta["report"])
+    if curves:
+        meta["rates"] = {code: [[label, str(pt["tenorYears"]), str(pt["ratePercent"]),
+                                 str(pt["discountFactor"])] for label, pt in points.items()]
+                         for code, points in curves.items()}
     with closing(lookup(folder)) as index:
         if deal:
             entry = index.execute("SELECT pos, first_flow, n, side FROM deals WHERE id=?", (deal,)).fetchone()
@@ -336,16 +484,39 @@ def preview(folder, query):
             positions = [entry[0]]
             total = page = pages = 1
         else:
+            if "components" not in meta and query.get("tab", "overview") == "overview":
+                meta["sides"], meta["components"] = legacy_components(
+                    folder, meta["report"], (folder / "cashflows.parquet").stat().st_mtime_ns)
+            side = query.get("side", "")
+            if side not in ("", "ASSET", "LIABILITY"):
+                raise ValueError("Неизвестная сторона сделки.")
+            where, params = [], []
+            if side:
+                where.append("side = ?")
+                params.append(side)
             total = meta["count"]
             if search:
-                total = index.execute("SELECT count(*) FROM deals WHERE instr(id, ?)", (search,)).fetchone()[0]
+                where.append("instr(id, ?)")
+                params.append(search)
+            if where:
+                clause = " WHERE " + " AND ".join(where)
+                total = index.execute("SELECT count(*) FROM deals" + clause, params).fetchone()[0]
             page, pages = page_number(query.get("page", 1), total, PAGE)
             first = (page - 1) * PAGE
             positions = range(first, min(first + PAGE, total))
-            if search:
+            if where:
                 positions = [r[0] for r in index.execute(
-                    "SELECT pos FROM deals WHERE instr(id, ?) ORDER BY pos LIMIT ? OFFSET ?", (search, PAGE, first))]
+                    "SELECT pos FROM deals" + clause + " ORDER BY pos LIMIT ? OFFSET ?", (*params, PAGE, first))]
             meta.update(months=meta["months"][scenario], buckets=[])
+    if not deal and query.get("tab") in ("overview", "gap"):
+        stamp = (folder / "cashflows.parquet").stat().st_mtime_ns
+        analytics = portfolio_analytics(folder, meta["report"], meta["flowsOnly"], stamp)
+        if query["tab"] == "gap":
+            meta["liquidity"] = analytics["buckets"]
+        else:
+            meta["indicators"] = {k: v for k, v in analytics.items() if k != "buckets"}
+            if curves:
+                meta["concentration"] = concentration(folder, scenario, stamp)
     rows = deal_rows(folder, positions, scenario, curves, meta.pop("groupSize"))
     return dict(meta, deals=rows, ids=[r[0] for r in rows], total=total, page=page, pages=pages)
 

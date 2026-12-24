@@ -1116,11 +1116,163 @@ dialog[data-closing]::backdrop { opacity: 0; transition: opacity var(--motion-ex
 }
 .bank-downloads { align-items: center; margin-block: 10px; }
 .bank-downloads strong { margin-right: auto; }
-.bank-notices { padding: 10px 14px; border: 1px solid var(--control-line); border-radius: 12px; overflow-wrap: anywhere; }
-.bank-notices summary { cursor: pointer; font-weight: 600; }
-.bank-notices li + li { margin-block-start: 6px; }
 .bank-pager { margin-block: 10px; }
 @container bank (max-width: 650px) {
   .bank-downloads strong { width: 100%; }
   .bank-downloads .button { width: auto; flex: 1; }
+}
+
+/* Single-date portfolio workspace */
+.bank-calculator {
+  --bc0: #159ee9; --bc1: #5854db; --bc2: #11ae89; --bc3: #e89828;
+  font-variant-numeric: tabular-nums;
+}
+.bank-calculator [hidden] {display:none!important}
+.bc-grid {display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:18px}
+.bc-overview {grid-template-columns:minmax(0,2fr) minmax(260px,1fr)}
+.bc-grid > *, .bc-tools > *, .bc-start {min-width:0}
+.bc-card,.bc-metrics {padding:clamp(14px,2vw,26px);background:var(--surface);border:1px solid var(--control-line);border-radius:18px}
+.bc-card h3,.bc-card h2,.bc-tools :is(h2,h3) {margin:0 auto 0 0}
+.bc-card h3 {font-size:19px}
+.bc-start aside {display:grid;gap:14px;align-content:start}
+.bc-start ol {padding-left:22px;line-height:2;color:var(--ink)}
+.bc-start li::marker {color:var(--accent);font-weight:600}
+.bc-drop {display:grid;place-items:center;gap:16px;margin:20px 0;padding:40px 10px 24px;border:1.5px dashed var(--bc0);border-radius:16px;background:color-mix(in srgb,var(--bc0) 5%,transparent);text-align:center}
+.bc-drop.dragging {background:color-mix(in srgb,var(--bc0) 20%,transparent)}
+.bc-paper {display:grid;place-items:center;width:78px;height:96px;font-size:23px;font-weight:700;color:white;border-radius:12px;background:linear-gradient(140deg,#91dcff,#008adf);box-shadow:0 12px 26px #008cdc27;transform:rotate(-7deg);margin-bottom:10px}
+.bc-drop strong {font-size:clamp(18px,2vw,26px)}
+.bc-drop .file-field {max-width:100%}
+.bc-drop #bankfile-label {display:none}
+.bc-drop .file-picker {flex-direction:column;border:none;background:transparent}
+.bc-drop .file-pick-label {background:var(--surface);border:1px solid var(--control-line);padding:10px 20px;border-radius:10px}
+.bc-tools,.bc-tabs,.bc-legend,.bc-side,.bc-history {display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+.bc-tools {justify-content:space-between}
+.bank-calculator button:is(.bc-history,.bc-side,.bank-deal),.bc-tabs button {font:inherit;color:inherit;background:transparent;border:0;cursor:pointer}
+.bank-calculator button:is(.bc-history,.bc-side) {width:100%;text-align:left;justify-content:space-between;padding:15px 0;border-bottom:1px solid var(--rule);overflow-wrap:anywhere}
+.bc-history small,#bank-results>small {color:var(--muted);overflow-wrap:anywhere}
+.bc-metrics {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:15px}
+.bc-metrics div {color:var(--muted);font-size:14px}
+.bc-metrics strong {display:block;font-size:clamp(17px,1.65vw,27px);letter-spacing:-.03em;color:var(--ink);margin-top:7px;overflow-wrap:anywhere}
+.bc-tabs {gap:4px;scroll-margin-top:100px}
+.bc-tabs button {padding:12px 14px;border-radius:10px;font-weight:550;font-size:14px}
+.bc-tabs button[aria-pressed=true],.bank-calculator button:is(.bank-deal,.bc-side,.bc-history):hover,.bc-tabs button:hover {background:color-mix(in srgb,var(--bc0) 10%,transparent);color:var(--accent)}
+.bc-legend {font-size:13px;margin:16px 0}
+.bc-legend span:before,.bc-side:before {display:inline-block;content:'';width:10px;height:10px;border-radius:3px;margin-right:6px;background:var(--dot,var(--bc0))}
+.bc-side:last-child:before {background:var(--bc1)}
+.bc-side b {margin-left:auto}
+.bc-ring {border-radius:50%;width:145px;aspect-ratio:1;margin:20px auto;background:conic-gradient(var(--bc0) var(--share),var(--bc1) 0);display:grid;place-items:center}
+.bc-ring strong {display:grid;place-items:center;background:var(--surface);width:73%;aspect-ratio:1;border-radius:50%;font-size:20px}
+.pay-card {container-type:inline-size}
+.pay-card select {width:auto}
+.pay-plot {position:relative;display:flex;height:202px;margin:16px 6px 38px 44px}
+.pay-tick {position:absolute;width:100%;border-top:1px dashed var(--rule);height:0;line-height:0;text-indent:-43px;color:var(--muted);font-size:11px}
+.pay-col {position:relative;flex:1;display:flex;justify-content:center}
+.pay-col i {position:absolute;width:70%;max-width:70px}
+.pay-col small {position:absolute;top:calc(100% + 6px);font-size:12px;white-space:nowrap}
+.pay-col:is(:hover,:focus) {background:color-mix(in srgb,var(--bc0) 7%,transparent);z-index:2}
+.pay-tip {display:none;pointer-events:none;position:absolute;top:0;left:0;white-space:pre-line;background:var(--surface);padding:10px;border:1px solid var(--rule);border-radius:10px;font-size:12px;line-height:1.6;width:max-content;max-width:min(235px,75cqw);box-shadow:0 6px 25px #1232}
+.pay-col:nth-last-child(-n+2) .pay-tip,.pay-plot:has(.pay-col:nth-last-child(12)) .pay-col:nth-last-child(-n+6) .pay-tip {right:0;left:auto}
+.pay-col:is(:hover,:focus) .pay-tip {display:block}
+@container (max-width:440px) {
+  .pay-plot:has(.pay-col:nth-last-child(12)) .pay-col small {writing-mode:vertical-rl;font-size:11px}
+}
+
+.bc-list {overflow:auto;max-height:62vh;margin-top:18px}
+.bc-row {display:flex;width:100%;min-width:650px;align-items:center;text-align:right}
+.bc-row>* {flex:1 1 0;padding:13px 5px}
+.bc-row>:first-child {text-align:left;color:var(--accent);overflow-wrap:anywhere}
+.bc-head {position:sticky;top:0;background:var(--surface);font-size:13px;font-weight:600}
+.bank-calculator button.bank-deal {border-top:1px solid var(--rule);font-size:14px}
+.bc-columns {position:relative}
+.bc-columns div {display:grid;gap:10px;position:absolute;z-index:2;right:0;background:var(--surface);padding:16px;border:1px solid var(--rule);border-radius:10px}
+.bc-card .line-chart {min-width:0}
+.bank-calculator .bank-pager {margin-top:12px}
+@container bank (max-width:850px) {
+  .bc-grid {grid-template-columns:minmax(0,1fr)}
+  .bc-metrics {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .bc-tools .field,.bc-tools select {max-width:100%}
+  .bc-tabs button {padding:9px;font-size:13px}
+  .bc-columns div {position:static}
+}
+@container bank (max-width:480px) {
+  .bc-metrics {gap:10px;padding:12px}
+  .bc-metrics strong {font-size:15px;margin-top:3px;white-space:normal}
+  .bc-metrics div {font-size:12px}
+  .bc-tools .field {width:100%}
+  .bc-card {padding:10px}
+  .bc-drop {padding-inline:4px}
+}
+
+.econ-summary,.econ-ranking,.econ-gap {margin-block:16px;min-width:0}
+.econ-kpis {display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:12px;margin-bottom:16px}
+.econ-kpis>div {padding:16px;border:1px solid var(--control-line);border-radius:14px;font-weight:600}
+.econ-kpis strong {display:block;font-size:clamp(20px,2vw,32px);margin:8px 0;font-variant-numeric:tabular-nums}
+.econ-summary small,.econ-ranking h4 {color:var(--muted)}
+.econ-track,.econ-track i,.econ-rank-line i {display:block;height:10px;border-radius:10px;background:var(--control-line)}
+.econ-track i,.econ-rank-line i {background:var(--bc0)}
+.econ-rank-line,.econ-detail button {width:100%;padding:11px 6px;display:grid;grid-template-columns:1fr 2fr 3fr;gap:10px;text-align:right;border:none;border-bottom:1px solid var(--rule);background:none;color:inherit;font:inherit;font-variant-numeric:tabular-nums}
+.econ-rank-line>:first-child {text-align:left}
+.econ-rank-line b,.econ-detail b,.econ-gap td button {color:var(--accent)}
+.econ-rank-line>:last-child {display:flex;align-items:center;justify-content:space-between}
+.econ-ranking button,.econ-gap [data-gap],.econ-detail button {cursor:pointer}
+button.econ-rank-line:hover,.econ-detail button:hover,.econ-gap tr:is(:hover,[aria-pressed=true]) {background:color-mix(in srgb,var(--bc0) 12%,transparent)}
+.econ-gap {--in:#099c75;--out:#dd5359}
+.econ-gap .bc-card {min-width:0;max-width:100%}
+.econ-scroll {overflow-x:auto;max-width:100%;min-width:0}
+.econ-scroll svg {width:100%;height:auto;display:block;max-height:340px}
+.econ-scroll svg text {font-family:inherit;font-size:12px;fill:currentColor}
+.econ-hit {fill:transparent}
+[data-gap]:is(:focus,:hover,[aria-pressed=true]) .econ-hit {fill:var(--bc0);opacity:.13}
+.econ-gap table {width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.econ-gap :is(td,th) {padding:12px 8px;white-space:nowrap;text-align:right;border-bottom:1px solid var(--rule)}
+.econ-gap :is(td,th):first-child {text-align:left}
+.econ-gap td button {border:none;background:none;padding:0;font:inherit;font-weight:650}
+.econ-detail {display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:20px}
+.econ-detail>* {min-width:0}
+.econ-detail button {display:flex;justify-content:space-between}
+.econ-drill:not(:empty) {margin-top:14px;scroll-margin-top:106px}
+@media(max-width:760px){
+.econ-kpis,.econ-detail {grid-auto-flow:row;grid-template-columns:1fr}
+.econ-rank-line {grid-template-columns:1fr 2fr 1fr;font-size:12px}
+.econ-rank-line i {display:none}
+.econ-rank-line>:last-child {justify-content:flex-end}
+}
+
+/* Compact portfolio results on laptops, preserving touch targets on phones. */
+@media (min-width: 800px) {
+  #studio-screen:has(#bank-results .bc-metrics) > .page-heading {margin-bottom:10px;padding-top:0}
+  #studio-screen:has(#bank-results .bc-metrics) > .page-heading > div:first-child {
+    display:flex;align-items:baseline;gap:14px;flex-wrap:wrap
+  }
+  #studio-screen:has(#bank-results .bc-metrics) .page-heading h1 {font-size:24px;margin:0}
+  #studio-screen:has(#bank-results .bc-metrics) .page-heading .sub {font-size:13px;margin:0}
+  .bank-calculator:has(.bc-metrics) {gap:4px}
+  #bank-results {gap:10px;font-size:14px}
+  #bank-results .bc-tools {gap:8px}
+  #bank-results .bc-tools h2 {font-size:19px}
+  #bank-results .bc-card h3 {font-size:16px}
+  #bank-results .bc-tabs button {font-size:13px;padding:8px 10px}
+  #bank-results .bc-tools :is(.button,select) {min-height:36px;height:auto;padding-block:7px;font-size:13px}
+  #bank-results .bc-tools .field {display:flex;align-items:center;gap:10px;font-size:13px}
+  #bank-results .bc-tools .field select {width:auto;max-width:235px}
+  #bank-results .note {font-size:12px;margin:0}
+  #bank-results :is(.bc-metrics,.bc-card) {padding:12px 16px;border-radius:14px}
+  #bank-results .bc-metrics {grid-template-columns:1fr 1fr 1.15fr 1.55fr;gap:10px}
+  #bank-results .bc-metrics div {font-size:13px}
+  #bank-results .bc-metrics strong {margin-top:2px;font-size:clamp(16px,1.45vw,21px)}
+  #bank-results :is(.econ-summary,.econ-ranking,.econ-gap) {margin:0}
+  #bank-results .econ-summary {display:grid;grid-template-columns:1.35fr 1.35fr 1fr 1.3fr .85fr;gap:8px}
+  #bank-results .econ-kpis {display:contents}
+  #bank-results .econ-kpis>div {border:none;border-radius:0;padding:0 6px;font-size:13px;min-width:0}
+  #bank-results .econ-kpis>div:not(:first-child),#bank-results .econ-kpis+div>div:first-child {border-left:1px solid var(--rule);padding-left:12px}
+  #bank-results .econ-kpis strong {font-size:clamp(16px,1.45vw,21px);margin:3px 0;overflow-wrap:anywhere}
+  #bank-results .econ-summary small {font-size:12px;line-height:1.35;font-weight:450}
+  #bank-results .econ-summary>small {grid-column:1/-1}
+  #bank-results .bc-overview {gap:12px;grid-template-columns:minmax(0,2fr) minmax(210px,1fr)}
+  #bank-results .bc-legend {gap:10px;margin:9px 0;font-size:12px}
+  #bank-results .pay-plot {height:clamp(130px,18vh,182px);margin-block:10px 28px}
+  #bank-results .bc-ring {width:clamp(108px,15vh,138px);margin:12px auto}
+  #bank-results .bc-side {padding-block:9px}
+  #bank-results .econ-rank-line,#bank-results .econ-gap :is(td,th) {padding-block:8px;font-size:13px}
+  #bank-results .econ-scroll svg {max-height:clamp(220px,32vh,320px)}
 }

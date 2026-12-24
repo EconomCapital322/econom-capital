@@ -1389,31 +1389,10 @@ function bankPager(page, pages, field) {
 
 function bankNotices(data) {
   const forecast = data.forecast || {};
-  const labels = {
-    INDEPENDENT_SUBSIDY_PROFILE: 'Для договора с отдельной плавающей субсидией клиентская ставка принята фиксированной. Проверьте условия договора.',
-    PRODUCT_RATE_TYPE_OVERRIDE: 'Применено правило продукта для клиентской ставки.',
-    ASSUMED_MONTHLY_RESET: 'Без явного графика принят ежемесячный пересмотр ставки.',
-    MISSING_PREPAYMENT_MODEL: 'Нет кода модели досрочного погашения. Использован договорный график.',
-    CONFLICTING_SUB_LIMITS_CLEARED: 'Противоречивые границы ставки субсидии сняты.',
-    FLAT_INDEX: 'Для будущих периодов применён постоянный индекс.',
-    MR8_MODEL_FROM_ACCOUNT: 'Модель MR8 определена по счёту.',
-    MR8_CONTRACT_RATE_USED: 'Для MR8 использована договорная ставка.',
-    ASSUMED_MR8_FIRST_YEAR_GRID: 'Для MR8 приняты даты досрочных погашений первого года.',
-    AMBIGUOUS_RATE_TYPE: 'Проверьте тип клиентской ставки.',
-    INVALID_ACCRUED_RECOMPUTED: 'Некорректный НКД рассчитан заново.',
-  };
-  const subsidy = data.warnings?.INDEPENDENT_SUBSIDY_PROFILE;
-  const warnings = Object.entries(data.warnings || {});
   const flat = forecast.status === 'flat' || data.warnings?.FLAT_INDEX;
   const source = forecast.source === 'moex' ? 'MOEX' : 'КБД Банка России';
-  return `${subsidy ? `<p class="status warn">В ${n(subsidy)} ${subsidy === 1 ? 'сделке' : 'сделках'} клиентская ставка принята фиксированной, субсидия остаётся плавающей. Проверьте условия договора.</p>` : ''}
-    ${flat ? '<p class="status warn">Для части расчёта применён постоянный индекс. Проверьте будущие купоны FLOAT.</p>' : ''}
-    ${forecast.status === 'projected' ? `<p class="note">Прогноз CBKEY1M · ${source} · ${day(data.report)}${forecast.beyondLastTenor ? ' · после последнего срока ставка постоянна' : ''}</p>` : ''}
-    ${warnings.length ? `<details class="bank-notices"><summary>Проверьте допущения расчёта · ${n(warnings.reduce((sum, [, count]) => sum + count, 0))}</summary>
-      <ul>${warnings.map(([code, count]) => {
-        const ids = data.warningSamples?.[code] || [];
-        return `<li>${esc(labels[code] || code)} ${n(count)}${ids.length ? ' · ID ' + ids.map(esc).join(', ') + (ids.length < count ? '…' : '') : ''}</li>`;
-      }).join('')}</ul></details>` : ''}`;
+  return `${flat ? '<p class="status warn">Для части расчёта применён постоянный индекс. Проверьте будущие купоны FLOAT.</p>' : ''}
+    ${forecast.status === 'projected' ? `<p class="note">Прогноз CBKEY1M · ${source} · ${day(data.report)}${forecast.beyondLastTenor ? ' · после последнего срока ставка постоянна' : ''}</p>` : ''}`;
 }
 
 export function bucketView(data) {
@@ -1430,14 +1409,114 @@ export function bucketView(data) {
 }
 
 function bankDeals(data, query) {
-  return `<section class="bank-deals"><h3>Сделки · ${n(data.total ?? data.ids.length)}</h3>
-    ${query.deal ? '' : `<label class="field">Поиск по ID<input type="search" data-deal-search maxlength="20" value="${esc(query.search || '')}" placeholder="Введите ID сделки"></label>`}
+  return `<section class="bank-deals">
+    <div class="bc-tools" data-native-select>
+      <h3>Сделки · ${n(data.total ?? data.ids.length)}</h3>
+      <label class="field">Поиск по ID<input type="search" data-deal-search maxlength="20" value="${esc(query.search || '')}" placeholder="Введите ID сделки"></label>
+      ${data.report ? `<label class="field">Сторона<select data-bank="side">${[['','Все'],['ASSET','Активы'],['LIABILITY','Обязательства']].map(([k,v]) => option(k,v,query.side)).join('')}</select></label>` : ''}
+      <details class="bc-columns"><summary>Столбцы</summary><div>${['Долг','Проценты','Платежи',...(!data.flowsOnly ? ['PV'] : [])].map((name,i) =>
+        `<label><input type="checkbox" checked data-col="${i+1}"> ${name}</label>`).join('')}</div></details>
+    </div>
     ${bankPager(data.page, data.pages, 'deal-page')}
-    <div class="bank-list">${data.deals.map(([key,principal,interest,count,pv]) => `<details class="bank-deal" data-key="${esc(key)}">
-      <summary><strong>№ ${esc(key)}</strong><span>Долг ${bankMoney(principal)}</span><span>Проценты ${bankMoney(interest)}</span>
-      ${pv == null ? '' : `<span>PV ${bankMoney(pv)}</span>`}<span>Платежей: ${esc(count)}</span></summary>
-      <div class="bank-detail" role="status"></div></details>`).join('')}</div>
-    <p ${data.deals.length ? 'hidden' : ''} data-no-deals>Сделок с таким ID нет.</p></section>`;
+    <div class="bc-list">
+      <div class="bc-row bc-head"><span>ID сделки</span><span>Долг, ₽</span><span>Проценты, ₽</span><span>Платежи</span>${data.flowsOnly ? '' : '<span>PV, ₽</span>'}</div>
+      ${data.deals.map(([key,principal,interest,count,pv]) => `<button type="button" class="bc-row bank-deal" data-key="${esc(key)}">
+        <strong>№ ${esc(key)} ›</strong><span>${bankMoney(principal)}</span><span>${bankMoney(interest)}</span>
+        <span>${n(count)}</span>${pv == null ? '' : `<span>${bankMoney(pv)}</span>`}</button>`).join('')}
+    </div><p ${data.deals.length ? 'hidden' : ''} data-no-deals>По этим условиям сделок нет.</p></section>`;
+}
+
+function composition(data) {
+  const assets = data.sides?.ASSET || 0;
+  if (!data.sides) return '';
+  return `<section class="bc-card"><h3>Состав портфеля</h3>
+    <div class="bc-ring" style="--share:${100 * assets / data.count}%"><strong>${n(data.count)}</strong></div>
+    ${[['ASSET','Активы'],['LIABILITY','Обязательства']].map(([key,title]) =>
+      `<button class="bc-side" data-side="${key}">${title}<b>${n(data.sides[key] || 0)} ›</b></button>`).join('')}</section>`;
+}
+
+const paymentGroups = [['Основной долг',['PRINCIPAL','PREPAYMENT','CLOSE']],['Проценты',['INTEREST']],['Субсидии',['SUBSIDY']],['Капитализация',['CAPITALIZATION']]];
+
+export function paymentPeriods(parts, year, quarterly) {
+  const values = Array.from({length: quarterly ? 4 : 12}, () => paymentGroups.map(() => 0));
+  for (const [month, amounts] of Object.entries(parts)) {
+    if (!month.startsWith(year + '-')) continue;
+    const slot = Math.floor((Number(month.slice(5)) - 1) / (quarterly ? 3 : 1));
+    paymentGroups.forEach(([,keys], i) => {
+      for (const key of keys) values[slot][i] += Number(amounts[key] ?? 0);
+    });
+  }
+  return values;
+}
+
+export function paymentChart(parts, year, quarterly = true) {
+  const years = [...new Set(Object.keys(parts).map(m => m.slice(0,4)))].sort();
+  if (!years.length) return '<h3>Платежи</h3><p>Нет платежей</p>';
+  year ||= years[0];
+  const rows = paymentPeriods(parts, year, quarterly);
+  const labels = quarterly ? ['I кв.', 'II кв.', 'III кв.', 'IV кв.'] : 'янв фев мар апр май июн июл авг сен окт ноя дек'.split(' ');
+  const extent = sign => Math.max(...rows.map(values => values.reduce((s,v) => s + Math.max(0,sign*v),0)));
+  const high = extent(1), low = extent(-1);
+  const raw = (high + low || 1) / 4;
+  const order = 10 ** Math.floor(Math.log10(raw));
+  const step = [1,2,2.5,5,10].find(x => x*order >= raw) * order;
+  const top = Math.ceil(high / step), bottom = Math.ceil(low / step);
+  const count = top + bottom || 1;
+  const [unit, scale] = step >= 1e9 ? ['млрд ₽',1e9] : step >= 1e6 ? ['млн ₽',1e6] : step >= 1e3 ? ['тыс. ₽',1e3] : ['₽',1];
+  return `<div class="bc-tools"><h3>Платежи</h3>
+    <div class="bc-tabs"><button type="button" data-period="month" aria-pressed="${!quarterly}">Месяцы</button><button type="button" data-period="quarter" aria-pressed="${quarterly}">Кварталы</button></div>
+    <select aria-label="Год платежей" data-pay-year>${years.map(y => `<option ${year === y ? 'selected' : ''}>${esc(y)}</option>`).join('')}</select></div>
+    <div class="bc-legend">${paymentGroups.map(([name],i) => `<span style="--dot:var(--bc${i})">${name}</span>`).join('')}</div>
+    <small>${unit}</small>
+    <div class="pay-plot">
+      ${Array.from({length:count+1},(_,i) => `<span class="pay-tick" style="bottom:${100*i/count}%">${((i-bottom)*step/scale).toLocaleString('ru-RU',{maximumSignificantDigits:5})}</span>`).join('')}
+      ${rows.map((values,j) => {
+        let pos = bottom * step, neg = pos;
+        const tip = [labels[j]+' '+year,...values.map((v,i) => paymentGroups[i][0]+' '+bankMoney(v)), 'Итого '+bankMoney(values.reduce((a,b) => a+b,0))].join('&#10;');
+        return `<div class="pay-col" tabindex="0" aria-label="${tip}">
+          ${values.map((v,i) => {
+            const start = v < 0 ? (neg += v) : pos;
+            if (v > 0) pos += v;
+            return `<i style="background:var(--bc${i});bottom:${100*start/(count*step)}%;height:${100*Math.abs(v)/(count*step)}%"></i>`;
+          }).join('')}
+          <small>${labels[j]}</small><span class="pay-tip" aria-hidden="true">${tip}</span></div>`;
+      }).join('')}
+    </div>`;
+}
+
+function bankRisk(data, scenario) {
+  const active = scenario === 'base' ? data.comparison.find(([k]) => k !== 'base')?.[0] : scenario;
+  const base = Number(data.comparison.find(([k]) => k === 'base')?.[1]);
+  const series = ['base',active].filter(k => data.rates?.[k]).map((k,i) => ({
+    name: scenarioName(k), color: i ? 'var(--bc2)' : 'var(--bc0)',
+    points: data.rates[k].map(([label,t,r]) => ({label, x: Math.log(Number(t)), value: Number(r)}))
+  }));
+  return `<div class="bc-grid">
+    ${series.length ? `<section class="bc-card"><h3>Кривые доходности · ${day(data.report)}</h3>
+      <div class="bc-legend">${series.map(s => `<span style="--dot:${s.color}">${esc(s.name)}</span>`).join('')}</div>
+      ${lineChart(series,{title:'Ставки из снимка расчёта',unit:'%',xLabel:'Срок · логарифмическая шкала',yLabel:'Ставка, %',inspect:true,tall:true})}</section>` : ''}
+    <section class="bc-card"><h3>Изменение PV к базе</h3>
+    ${bars(data.comparison.filter(([k]) => k !== 'base').map(([key,,delta]) => ({label: scenarioName(key), value: Number(delta)})), {unit:' ₽',label:'Изменение PV'})}</section></div>
+    <section class="bc-card bank-comparison"><h3>Сравнение сценариев</h3><p class="note">${discountMode}</p>
+    ${table([['Сценарий'],['PV'],['Изменение к базе'],['Δ к |базе|, %']], data.comparison.map(([key,pv,delta]) =>
+      `<tr><td><button class="text-button" data-curve="${esc(key)}">${esc(scenarioName(key))}</button></td><td>${bankMoney(pv)}</td><td>${bankMoney(delta)}</td>
+      <td>${base ? (100*Number(delta)/Math.abs(base)).toLocaleString('ru-RU',{maximumFractionDigits:2})+' %' : '—'}</td></tr>`), 'Сравнение сценариев')}</section>`;
+}
+
+function bankInspection(data, query) {
+  const points = data.balances?.map(([label,v]) => ({label, value:Number(v), x: label.length === 7 ?
+    Date.UTC(+label.slice(0,4),+label.slice(5),0) : Date.parse(label)}));
+  // Hold the previous balance until the next month with a payment.
+  const steps = points?.flatMap((point,i) => i && point.x > points[i-1].x ?
+    [{...points[i-1], x:point.x-1}, point] : [point]);
+  return `<section class="bc-card"><h3>Сделка № ${esc(query.deal)} · ${data.side === 'LIABILITY' ? 'Обязательство' : data.side ? 'Актив' : 'Платежи'}</h3>
+    ${points ? lineChart([{name:'Остаток долга',color:'var(--bc0)',points:steps}],{title:'Остаток долга',unit:' ₽',domain:[0],yLabel:'Остаток долга, ₽',xLabel:'Конец месяца',inspect:true}) : ''}
+    <details><summary>Как рассчитаны платежи${data.flowsOnly ? '' : ' и PV'}</summary>
+      <p>CF = сумма платежа × знак стороны (+1 для актива, −1 для обязательства). Субсидии учитываются отдельными платежами. Остаток уменьшается на погашения и увеличивается на капитализацию.</p>
+      ${data.flowsOnly ? '' : `<p>PV = Σ (CF × DF). Коэффициент DF взят из кривой «${esc(scenarioName(query.scenario))}» по сроку платежа.</p>
+      ${table([['Бакет'],['Ставка, %'],['DF']],(data.rates?.[query.scenario] || []).map(([label,,rate,df]) =>
+        `<tr><td>${esc(label)}</td><td>${esc(rate)}</td><td>${esc(df)}</td></tr>`),'Коэффициенты дисконтирования')}`}
+    </details></section><section class="bc-card"><h3>График платежей</h3>${bucketView(data)}</section>`;
 }
 
 export function bankPlot(data, width, height) {
@@ -1451,17 +1530,127 @@ export function bankPlot(data, width, height) {
       data.months.map(([month,cf,pv]) => `<p>${esc(month)} · CF ${bankMoney(cf)}${items.length ? ' · PV ' + bankMoney(pv) : ''}</p>`).join('');
 }
 
+const metricNumber = (value, digits = 2) => Number(value).toLocaleString('ru-RU', {minimumFractionDigits: digits, maximumFractionDigits: digits});
+const metricRate = rate => rate == null ? '—' : metricNumber(rate) + ' %';
+const gapMoney = amount => (Number(amount) > 0 ? '+' : '') + bankMoney(amount);
+
+function portfolioIndicators(data) {
+  const metrics = data.indicators;
+  if (!metrics) return '';
+  const {pv01, wal, rates, missingRates} = metrics;
+  const spread = rates.ASSET != null && rates.LIABILITY != null ? metricNumber(rates.ASSET - rates.LIABILITY) + ' п.п.' : '—';
+  return `<section class="bc-card econ-summary">
+    <div class="econ-kpis">
+      <div>PV01<strong>${pv01 == null ? '—' : gapMoney(pv01)}</strong><small>Базовая PV при +1 б.п. минус исходная PV</small></div>
+      <div>WAL<strong>${wal == null ? '—' : metricNumber(wal) + ' г.'}</strong><small>Срок погашения долга · обе стороны · ACT/365</small></div>
+    </div>
+    <div class="econ-kpis">
+      <div>Ставка активов<strong>${metricRate(rates.ASSET)}</strong></div>
+      <div>Ставка обязательств<strong>${metricRate(rates.LIABILITY)}</strong></div>
+      <div>Спред<strong>${spread}</strong></div>
+    </div>
+    <small>Ставки первого процентного платежа взвешены по остатку долга на отчётную дату.${missingRates ? ' Без ставки исключено сделок: '+missingRates+'.' : ''}</small>
+  </section>`;
+}
+
+function concentrationPanel(data) {
+  if (!data.concentration) return '';
+  const sides = [['ASSET','Активы'],['LIABILITY','Обязательства']].filter(([key]) => data.concentration[key]);
+  return `<section class="bc-card econ-ranking"><div class="bc-tools"><h3>Концентрация по PV</h3>
+    <div class="bc-tabs">${sides.map(([key,label],i) => `<button data-rank="${key}" aria-pressed="${!i}">${label} · ${n(data.sides[key])}</button>`).join('')}</div></div>
+    ${sides.map(([key],i) => {
+      const {rows,total} = data.concentration[key];
+      const share = v => Number(total) ? Math.abs(v) * 100 / Number(total) : 0;
+      const percent = v => Number(total) ? metricNumber(share(v))+' %' : '—';
+      const sum = rows.reduce((acc,[,v]) => acc + Math.abs(v),0);
+      return `<div data-ranking="${key}" ${i ? 'hidden' : ''}>
+        <h4>Топ-${rows.length} · ${percent(sum)} от суммы |PV| ${key === 'ASSET' ? 'активов' : 'обязательств'}</h4>
+        <div class="econ-track"><i style="width:${share(sum)}%"></i></div>
+        <div class="econ-rank-line"><span>Сделка</span><span>PV, ₽</span><span>Доля</span></div>
+        ${rows.map(([id,pv]) => `<button class="econ-rank-line" data-key="${esc(id)}"><b>№${esc(id)}</b><span>${metricNumber(pv)}</span><span><i style="width:${share(pv)}%"></i>${percent(pv)}</span></button>`).join('')}
+      </div>`;
+    }).join('')}</section>`;
+}
+
+function gapPlot(rows, main) {
+  const width = Math.max(main ? 640 : 380, rows.length * (main ? 106 : 76));
+  const values = rows.flatMap(r => [+r.incoming,+r.outgoing,+(r.cumulative ?? 0)]);
+  const peak = Math.max(1,...values.map(Math.abs));
+  const unit = peak >= 1e6 ? 1e6 : peak >= 1e3 ? 1000 : 1;
+  const tick = 10 ** Math.floor(Math.log10(peak / 3));
+  const step = Math.ceil(peak / (3*tick))*tick;
+  const high = Math.max(step,Math.ceil(Math.max(0,...values)/step)*step);
+  const low = Math.floor(Math.min(0,...values)/step)*step;
+  const y = v => 20 + 180 * (high-v)/(high-low);
+  const stride = (width-64)/rows.length;
+  const x = i => 60 + (i+.5)*stride;
+  const points = rows.map((r,i) => x(i)+','+y(r.cumulative ?? 0));
+  return `<div class="econ-scroll"><svg width="${width}" height="238" viewBox="0 0 ${width} 238" style="min-width:${width}px" aria-label="Потоки, ${unit===1e6?'млн':unit===1000?'тыс.':''} ₽">
+    <text x="2" y="11">${unit===1e6?'млн':unit===1000?'тыс.':''} ₽</text>
+    ${Array.from({length:Math.round((high-low)/step)+1},(_,i) => {
+      const v = low+i*step;
+      return `<path d="M58 ${y(v)} H${width}" stroke="currentColor" opacity="${v ? .15 : .65}" stroke-dasharray="${v ? '4 4':'none'}"/><text x="52" y="${y(v)+4}" text-anchor="end">${metricNumber(v/unit, v%unit ? 2 : 0)}</text>`;
+    }).join('')}
+    ${rows.map((r,i) => `<g ${main ? 'data-gap="'+i+'" role="button" tabindex="0" aria-pressed="false"' : ''}>
+      <title>${r.label} · ${gapMoney(r.incoming)} / ${gapMoney(r.outgoing)}</title>
+      <rect class="econ-hit" x="${x(i)-stride/2}" y="0" width="${stride}" height="235" rx="8"/>
+      ${['incoming','outgoing'].map((k,j) => `<rect x="${x(i)-stride*.28}" width="${stride*.56}" y="${Math.min(y(0),y(r[k]))}" height="${Math.abs(y(r[k])-y(0))}" fill="var(--${j?'out':'in'})"/>`).join('')}
+      <text x="${x(i)}" y="224" text-anchor="middle">${r.label}</text></g>`).join('')}
+    ${main ? `<g pointer-events="none"><polyline points="${points.join(' ')}" fill="none" stroke="var(--bc0)" stroke-width="3"/>${rows.map((r,i) => `<circle cx="${x(i)}" cy="${y(r.cumulative)}" r="5" fill="var(--bc0)" stroke="var(--surface)" stroke-width="2"/>`).join('')}</g>` : ''}
+    </svg></div>`;
+}
+
+export function gapDetail(bucket) {
+  if (!bucket) return '';
+  const months = bucket.months.map(([label,incoming,outgoing]) => ({label,incoming,outgoing}));
+  return `<section class="bc-card"><div class="bc-tools"><h3>Бакет ${bucket.label}</h3><button class="button" data-gap="close" aria-label="Закрыть детализацию">×</button></div>
+    ${months.length ? `<div class="econ-detail"><div><h4>Потоки по месяцам</h4>${gapPlot(months,false)}</div>
+      <div><h4>Топ сделок по модулю потока</h4>${bucket.leaders.map(([id,v]) => `<button data-key="${esc(id)}"><b>№${esc(id)}</b><span style="color:var(--${+v>0?'in':'out'})">${gapMoney(v)}</span></button>`).join('')}</div></div>` : '<p>В этом интервале платежей нет.</p>'}
+  </section>`;
+}
+
+function liquidityPanel(rows) {
+  if (!rows) return '<p>Для разбивки по бакетам заново рассчитайте CSV.</p>';
+  return `<div class="econ-gap"><section class="bc-card"><h3>Гэп ликвидности</h3>
+    <div class="bc-legend"><span style="--dot:var(--in)">Притоки</span><span style="--dot:var(--out)">Оттоки</span><span style="--dot:var(--bc0)">Накопленный гэп</span></div>
+    ${gapPlot(rows,true)}
+    <p class="note">Выберите бакет на графике или в таблице, чтобы увидеть платежи и сделки.</p>
+    <div class="econ-scroll"><table><thead><tr><th>Бакет</th><th>Притоки, ₽</th><th>Оттоки, ₽</th><th>Гэп, ₽</th><th>Накопленный гэп, ₽</th></tr></thead>
+    <tbody>${rows.map((r,i) => `<tr data-gap="${i}"><td><button data-gap="${i}" aria-pressed="false">${r.label}</button></td>${['incoming','outgoing','net','cumulative'].map(k => `<td>${metricNumber(r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+    </section><div class="econ-drill" aria-live="polite"></div></div>`;
+}
+
 export function bankView(data, query, id) {
   const { deal, scenario } = query;
   const files = bankFiles.slice(0, data.flowsOnly ? 2 : 4);
   const items = data.comparison;
   const select = (name, label, options) => `<label class="field">${label}<select data-bank="${name}">${options}</select></label>`;
   const months = data.months.map(row => row[0]);
-  return `${bankNotices(data)}<div class="bank-filters" data-native-select>
-    ${select('deal', 'Сделка', option('', 'Весь портфель', deal) + data.ids.map(key => option(key, key, deal)).join(''))}
-    ${items.length ? select('scenario', 'Сценарий PV', items.map(([key]) => option(key, scenarioName(key), scenario)).join('')) : ''}
-
+  const detail = Boolean(deal);
+  const tabs = detail ? [['detail','Проверка сделки'],['flows','Потоки']] :
+    [['overview','Обзор'],['list','Сделки'],['gap','Гэп ликвидности']];
+  if (items.length) tabs.push(['risk','PV по сценариям']);
+  const tab = tabs.some(([key]) => key === query.tab) ? query.tab : tabs[0][0];
+  const row = detail && data.deals.find(r => String(r[0]) === deal);
+  const metrics = detail ? [['Долг',bankMoney(row[1])],['Проценты',bankMoney(row[2])],['Субсидии',data.subsidy == null ? '—' : bankMoney(data.subsidy)]] :
+    [['Сделок',n(data.count ?? data.ids.length)],['Платежей',data.flows == null ? '—' : n(data.flows)],['Отчётная дата',data.report ? day(data.report) : '—']];
+  if (items.length) metrics.push(['PV · '+scenarioName(scenario),bankMoney(items.find(([k]) => k === scenario)[1])]);
+  return `<div class="bc-tools"><h2>${detail ? 'Сделка № '+esc(deal) : 'Итоги расчёта'}</h2>
+    ${detail ? '<button class="button" data-bc="list">← К сделкам</button>' : ''}
+    <button class="button primary" data-bc="export">Скачать ↓</button>
+    <button class="button" data-bc="new">Новый расчёт</button></div>
+    <div class="bc-metrics">${metrics.map(([k,v]) => `<div>${esc(k)}<strong>${v}</strong></div>`).join('')}</div>
+    ${bankNotices(data)}
+    <div class="bc-tools" data-native-select><nav class="bc-tabs">${tabs.map(([k,label]) =>
+      `<button data-bc="${k}" aria-pressed="${tab === k}">${label}</button>`).join('')}</nav>
+      ${items.length ? select('scenario','Сценарий PV',items.map(([key]) => option(key,scenarioName(key),scenario)).join('')) : ''}
     </div>
+    ${tab === 'gap' ? liquidityPanel(data.liquidity) : ''}
+    ${tab === 'overview' ? `${portfolioIndicators(data)}<div class="bc-grid bc-overview"><section class="bc-card pay-card">${paymentChart(data.components ?? {})}</section>${composition(data)}</div>${concentrationPanel(data)}` : ''}
+    ${tab === 'list' ? bankDeals(data,query) : ''}
+    ${tab === 'risk' ? bankRisk(data,scenario) : ''}
+    ${tab === 'detail' ? bankInspection(data,query) : ''}
+    ${tab === 'flows' ? `
     <section class="flow-panel" data-native-select><h3>Потоки по месяцам · ₽</h3>
     <div class="flow-period">
       <label class="field">С месяца<select data-start>${months.map(m => option(m,m,months[0])).join('')}</select></label>
@@ -1471,35 +1660,52 @@ export function bankView(data, query, id) {
     </div>
     <p class="note">CF · чистые платежи с учётом стороны сделки${items.length ? ' · PV · приведённая стоимость' : ''}</p>
     <div class="bank-plot"></div><p class="note">Потяните нижний край графика, чтобы изменить высоту.</p></section>
-    ${items.length ? `<section><h3>Сценарии · изменение PV к базе</h3>
-      <p class="note">${discountMode}</p>
-      ${bars(items.map(([key,,delta]) => ({label: scenarioName(key), value: Number(delta)})), {unit:' ₽',label:'Изменение PV'})}
-    </section>` : ''}
-    ${items.length ? `<details class="bank-comparison"><summary>Сравнение сценариев в рублях</summary>
-      ${table([['Сценарий'],['PV'],['Изменение к базе']], items.map(([key,pv,delta]) =>
-        `<tr><td>${esc(scenarioName(key))}</td><td>${bankMoney(pv)}</td><td>${bankMoney(delta)}</td></tr>`), 'Сравнение сценариев')}</details>` : ''}
-    ${bankDeals(data, query)}
-    <details><summary>Скачать полные таблицы портфеля</summary>
+    ` : ''}
+    <details class="bc-export"><summary>Скачать полные таблицы портфеля</summary>
       <p class="note">Parquet занимает меньше места. CSV загружается по частям. Выгрузка включает весь портфель.</p>
       ${files.map(([key,label]) => `<div class="bank-downloads"><strong>${label}</strong>
         ${(data.report ? ['parquet', 'csv'] : ['csv']).map(ext =>
           `<a class="button" download aria-label="${label} · ${ext === 'csv' ? 'CSV' : 'Parquet'}" href="/api/portfolio/${id}/${key}.${ext}">↓ ${ext === 'csv' ? 'CSV' : 'Parquet'}</a>`).join('')}</div>`).join('')}</details>`;
 }
 
+const bankSample = 'deal_id;currency_id;report_dttm;deal_dttm;maturity_dttm;current_principal_amt;discriminator;rate_type_cd;interest_rate;day_convention_cd;accrued_interest;side\n' +
+  Array.from({length:80}, (_,i) => {
+    const id = i + 1;
+    return `${id};RUB;2026-04-30;2025-01-01;${2027+id%4}-${String(id%12+1).padStart(2,'0')}-15;${50000+id*8200};SIMPLE;FIXED;${(.1+id%7/100).toFixed(2)};ACT/365;0;${id%5 ? 'ASSET' : 'LIABILITY'}`;
+  }).join('\n');
+
 function bankCalculator(state) {
   const work = state.workspace;
 
   const disabled = state.bankBusy || state.generating ? 'disabled' : '';
   return `<section class="panel bank-calculator">
-    <h2>Расчёт по CSV</h2>
-    <p class="note">Сделки в рублях на одну дату · CSV в UTF-8 до 1 ГиБ. Условия сделок и кривые для PV определяются по файлу. ${discountMode}</p>
-    <label class="check"><input type="checkbox" id="flows-only" ${state.flowsOnly ? 'checked' : ''} ${disabled}> Только денежные потоки без дисконтирования и PV</label>
-    <p class="note">В этом режиме для прогноза CBKEY1M возможен запрос ставок Банка России. При их отсутствии индекс остаётся постоянным.</p>
-    ${work?.source === 'imported' ? `<form id="bank-current"><button type="submit" class="button primary" ${disabled}>Рассчитать ${esc(work.filename)}</button></form>` : ''}
-    <form class="upload-form" id="bank-upload">
-      ${filePicker('bankfile', work?.source === 'imported' ? 'Другой файл сделок' : 'Файл сделок', '.csv,text/csv')}
-      <button type="submit" class="button ${work?.source === 'imported' ? '' : 'primary'}" disabled>Рассчитать CSV</button>
-    </form>
+    <div class="bc-start" ${state.bankBusy ? 'hidden' : ''}>
+    <div class="bc-grid">
+      <div class="bc-card">
+        <h2>Расчёт по CSV</h2>
+        <form id="bank-upload">
+          <div class="bc-drop">
+            <div class="bc-paper" aria-hidden="true">CSV</div><strong>Перетащите CSV сюда</strong>
+            ${filePicker('bankfile','Файл сделок','.csv,text/csv')}
+          </div>
+          <div class="bc-tools"><a class="text-button" download="example.csv" href="data:text/csv;charset=utf-8,${encodeURIComponent(bankSample)}">↓ Скачать пример CSV</a>
+          <button type="button" class="text-button" data-bc="sample">Взять пример</button>
+          <button type="submit" class="button primary" disabled>Рассчитать CSV</button></div>
+        </form>
+        ${work?.source === 'imported' ? `<form id="bank-current"><button type="submit" class="button" ${disabled}>Рассчитать ${esc(work.filename)}</button></form>` : ''}
+      </div>
+      <aside><section class="bc-card"><h3>Последние расчёты</h3>
+        ${state.bankHistory?.length ? state.bankHistory.map(item => `<button class="bc-history" data-history-id="${esc(item.id)}">
+          <strong>${esc(item.name)}</strong><small>${esc(item.date)} · сделок ${n(item.count)} ›</small></button>`).join('') :
+          '<p class="note">Здесь появятся расчёты из этого браузера.</p>'}
+      </section>
+      <section class="bc-card"><h3>Как это работает</h3>
+        <ol><li>Определим дату из файла</li><li>Подберём кривые доходности</li><li>Рассчитаем потоки и PV</li></ol>
+        <details ${state.flowsOnly ? 'open' : ''}><summary>Если кривые недоступны</summary>
+          <label class="check"><input type="checkbox" id="flows-only" ${state.flowsOnly ? 'checked' : ''} ${disabled}> Только денежные потоки без дисконтирования и PV</label>
+        </details>
+      </section></aside>
+    </div></div>
     <div id="bank-feedback" role="status">${state.bankBusy ? esc(state.bankProgress || 'Рассчитываем потоки…') : esc(state.bankError || '')}
       ${state.bankIssues?.length ? table([['ID сделки'], ['Этап'], ['Поле'], ['Причина']], state.bankIssues.map(issue =>
         `<tr><th scope="row">${esc(issue.dealId || '—')}</th><td>${issue.stage === 'normalization' ? 'Проверка CSV' : 'Расчёт'}</td>
@@ -1518,9 +1724,11 @@ export function portfolioPage(state) {
   const subtitle = selected === 'holdings'
     ? portfolioSources[work.portfolioSource] ?? 'Загруженные сделки'
     : 'Банковский CSV или тестовые сделки';
-  const navigation = last ? segments('portfolio-tab', selected, [['builder', 'Конструктор'], ['holdings', 'Состав портфеля']], 'Портфель') : '';
-  const title = heading('Портфель', esc(subtitle), last ? `<div class="page-actions">${navigation}${selected === 'holdings' ? assistantButton : ''}</div>` : '');
-  const progress = bankCalculator(state) + `<div id="portfolio-progress" aria-live="polite">${portfolioProgress(state.portfolioJob)}</div>`;
+  const actions = selected === 'holdings'
+    ? `<div class="page-actions"><button type="button" class="button" data-action="portfolio-tab" data-key="builder">Вернуться к расчёту CSV</button>${assistantButton}</div>`
+    : '';
+  const title = heading('Портфель', esc(subtitle), actions);
+  const progress = `<div id="portfolio-progress" aria-live="polite">${portfolioProgress(state.portfolioJob)}</div>`;
   if (selected === 'holdings') {
     const date = work.periods.find((period) => period.date === state.portfolioDay) ?? last;
     const pin = state.curveSelection;
@@ -1572,7 +1780,7 @@ export function portfolioPage(state) {
   const previous = last?.curveSource;
   const uniform = ['fixture', 'saved'].includes(previous) && work.periods.every(period => period.curveSource === previous);
   const curve = settings.curveSource ?? (uniform ? previous : 'api');
-  return title + progress + `<details id="demo-builder" ${!state.bankResult ? 'open' : ''}><summary>Создать тестовый портфель</summary>
+  return title + bankCalculator(state) + progress + `<details id="demo-builder"><summary>Создать тестовый портфель</summary>
     <p class="note">Генератор создаёт вымышленные сделки на несколько дат для сравнения. Настройки не влияют на расчёт вашего CSV.</p>
     <div class="portfolio-layout">
     <form class="panel builder" id="generate-form">

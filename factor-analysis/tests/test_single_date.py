@@ -25,11 +25,28 @@ class SingleDateTest(unittest.TestCase):
             result = bank.calculate(PAIR, self.root, flows_only=True)
         folder = self.root / ("portfolio-" + result["id"])
         view = bank.preview(folder, {})
+        metrics = bank.preview(folder, {"tab": "overview"})["indicators"]
+        self.assertIsNone(metrics["pv01"])
+        self.assertAlmostEqual(float(metrics["wal"]), 32 / 365)
+        self.assertEqual(Decimal(metrics["rates"]["ASSET"]), 10)
+        gaps = bank.preview(folder, {"tab": "gap"})["liquidity"]
+        self.assertEqual(len(gaps), 6)
+        self.assertEqual(Decimal(gaps[1]["incoming"]), 36820)
+        self.assertEqual(Decimal(gaps[1]["outgoing"]), -36820)
+        self.assertEqual(Decimal(gaps[-1]["cumulative"]), 0)
+        self.assertEqual({key for key, _ in gaps[1]["leaders"]}, {"1", "2"})
         self.assertEqual(Decimal(view['months'][0][1]), 0)
         self.assertEqual(view['comparison'], [])
+        self.assertEqual(view['sides'], {'ASSET': 1, 'LIABILITY': 1})
+        self.assertEqual(Decimal(view['components']['2024-02']['CLOSE']), 0)
+        self.assertEqual(bank.preview(folder, {'side': 'LIABILITY'})['ids'], ['2'])
+        self.assertEqual(bank.preview(folder, {'side': 'ASSET', 'search': '2'})['total'], 0)
+        with self.assertRaises(ValueError):
+            bank.preview(folder, {'side': 'UNKNOWN'})
         for deal, sign in [('1', 1), ('2', -1)]:
             detail = bank.preview(folder, {'deal': deal})
             self.assertEqual(Decimal(detail['months'][0][1]), sign * 36820)
+            self.assertEqual([Decimal(v) for _,v in detail['balances']], [36500, 0])
             label, amount, _, rows = detail['buckets'][0]
             self.assertEqual(label, '3m')
             self.assertEqual(Decimal(amount), sign * 36820)
@@ -172,6 +189,12 @@ class SingleDateTest(unittest.TestCase):
         result.mkdir()
         with patch.object(store, "GROUP", 1), patch.object(store, "BATCH", 3):
             store.create(source, result, {"deals_ok": 2, "flows": 4}, False, lambda *_: None)
+            overview = bank.preview(result, {"tab": "overview"})
+            self.assertAlmostEqual(float(overview["indicators"]["pv01"]), 0)
+            for key, side in (("1", "ASSET"), ("2", "LIABILITY")):
+                ranked = overview["concentration"][side]
+                self.assertEqual(ranked["rows"][0][0], key)
+                self.assertEqual(Decimal(ranked["rows"][0][1]).copy_abs(), Decimal(ranked["total"]))
             panel = bank.preview(result, {"scenario": "parallel_up"})
             self.assertTrue(all(Decimal(row[1]) == 0 for row in panel['comparison']))
             self.assertEqual(len(panel['comparison']), 7)
