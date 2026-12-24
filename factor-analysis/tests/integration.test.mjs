@@ -4,6 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { bars, displayNumber, gapAmount, lineChart, numberMarkup, signedDecimal, waterfall } from '../src/studio/charts.mjs';
 import { dateCountLabel, driverReading } from '../src/studio/views.mjs';
+import { structurePanel } from '../src/studio/balance.mjs';
 
 const read = (file) => readFileSync(new URL('../' + file, import.meta.url), 'utf8');
 const source = ['portfolio', 'csv', 'calculator', 'cashflows', 'scenarios'].map((name) => read('src/' + name + '.js'));
@@ -151,6 +152,41 @@ test('narrow ranges preserve distinct axis labels, units and missing values', ()
     assert.equal(new Set(ticks).size, ticks.length);
   }
   for (const value of [null, undefined, '']) assert.equal(signedDecimal(value, ' ₽'), '—');
+});
+
+test('balance study keeps warnings visible and does not promote unsupported or auxiliary interactions', () => {
+  const study = { fixedChange: 0, repricing: 4, actualChange: 4, observations: 2, warnings: ['Мало данных'],
+    termRatio: { start: 1, end: null } };
+  const render = () => structurePanel({ report: { structureML: study } },
+    (_, rows, label) => `<table aria-label="${label}">${rows.join('')}</table>`, false, '');
+  const unavailable = render();
+  assert.match(unavailable, /Недостаточно данных/);
+  assert.match(unavailable, /Мало данных/);
+  assert.doesNotMatch(unavailable, /Отношение средних сроков/);
+  assert.doesNotMatch(unavailable, /Вклад в поправку|Оценка ·/);
+
+  Object.assign(study, {
+    labels: { a: 'Ставка', b: 'Срок', c: 'Выбытие', d: 'Доля' }, primaryKeys: ['a', 'b', 'c'],
+    model: 'Ridge', tree: 'Extra Trees', scores: [], importance: [], additive: [{ treeMae: 3, additiveMae: 2 }],
+    observations: 72, trainingRows: 48, controlRows: 24,
+    trainedThrough: '2026-03-01', controlStart: '2026-03-02', controlThrough: '2026-05-01',
+    warnings: ['Остаток показан только в рублях.'],
+    local: { prediction: 1, residual: -1, principal: 0, correction: 1, correctionBaseline: 0,
+      factors: [{ key: 'd', input: 5, value: 1 }] },
+    interactions: [
+      { a: 'a', b: 'b', strength: 10, holdoutGain: null },
+      { a: 'a', b: 'c', strength: 9, holdoutGain: -3 },
+      { a: 'a', b: 'd', strength: 50, holdoutGain: 8, stable: true },
+    ],
+  });
+  const result = render();
+  assert.match(result, /Устойчивые взаимодействия основных факторов на контроле не подтверждены/);
+  assert.doesNotMatch(result, /Ведущие пары|% от модуля факта|NaN|undefined/);
+  assert.ok(result.indexOf('только в рублях') < result.indexOf('<details'));
+  assert.doesNotMatch(result, / × /);
+  study.interactions[0] = { a: 'a', b: 'b', stable: true, strength: 10, holdoutGain: 2 };
+  assert.match(render(), /Ставка × Срок/);
+  assert.doesNotMatch(render(), /Ставка × Доля/);
 });
 
 test('overview distinguishes offsets, uploaded observations and unexplained ML changes', () => {

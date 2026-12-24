@@ -28,14 +28,16 @@ from uuid import uuid4
 from .assistant_context import (curve_evidence, data_evidence, pair_key, portfolio_distributions, portfolio_evidence,
                                 scenario_evidence, stable_key)
 from .assistant_privacy import policy
+from .balance import optional_number
 from .aggregation import Aggregation
 from .attribution import MODEL_VERSIONS, SELECTION_VERSION, analyze, feature_strings, pick_features
 from .config import load_env
-from .cash_details import calculate_cash_details
-from .explanations import QUESTION_LIMIT, StaleDialog, analysis_sources, asks_for_deals, explain
+from .cash_details import balance_report, calculate_cash_details
+from .explanations import QUESTION_LIMIT, StaleDialog, analysis_sources, asks_for_deals, balance_filters, explain
 from .history import MAX_ARCHIVE, pack, revalue, unpack
-from .llm import flag, provider, model_endpoint
-from .reporting import csv_bytes, export, safe_dataset
+from .llm import provider, model_endpoint
+from .reporting import csv_bytes, export, safe_dataset, significant_pairs
+from .structure_ml import STRUCTURE_VERSION, analyze_structure
 from .integration import (CODES, FEATURES, LABELS, ROOT, SCENARIOS, TARGETS, CurvesClient, core_path,
                           curves_url, market_curve_run, portfolio_history, read_rows, selected_curve_ref, validated_snapshot_curves)
 from .panel import discover, extract_csv, iso_date, number, profile_column, resolve_rows
@@ -57,7 +59,8 @@ EXPLANATIONS = {}
 LOG = logging.getLogger("spectrum")
 ARCHIVE_BODY = (MAX_ARCHIVE * 4 // 3) + 8192
 REPORT_EXPORTS = r"analysis\.json|analysis\.html|factors\.csv|interactions\.csv|quality\.csv|cash-details\.csv|deal-attribution\.csv"
-DEAL_FIELDS = ('id', 'side', 'group', 'start', 'end', 'change', 'cash', 'discount', 'composition', 'joint', 'reconciliation')
+DEAL_FIELDS = ('id', 'side', 'group', 'start', 'end', 'change', 'cash', 'discount', 'composition', 'joint', 'reconciliation',
+               'balanceBefore', 'balanceAfter', 'rateBefore', 'rateAfter', 'daysBefore', 'daysAfter')
 INTEGRATED = {"integrated", "historical"}
 
 
@@ -182,7 +185,9 @@ def assistant_context(workspace, folder, request, page):
         context = {}
         report = workspace.get('report')
         if report and report['mode'] == 'valuation' and asks_for_deals(request.get('question')):
-            context = {'dealRows': instrument_page(folder, report, {'sort': ['change']})['rows'][:3], 'private': True}
+            side, group, _, _ = balance_filters(request['question'].casefold())
+            filters = {'sort': ['change'], 'side': [side], 'group': [group]}
+            context = {'dealRows': instrument_page(folder, report, filters)['rows'][:3], 'private': True}
         selection = request.get('analysisFocus')
         if selection is None:
             return context
@@ -192,8 +197,8 @@ def assistant_context(workspace, folder, request, page):
         report = workspace['report']
         if kind == 'effect' and isinstance(item, str) and any(row['key'] == item for row in report.get('effects', [])):
             key = 'effect.' + stable_key(item)
-        elif kind == 'interaction' and type(item) is int and 0 <= item < len(report['interactions']):
-            pair = report['interactions'][item]
+        elif kind == 'interaction' and type(item) is int and 0 <= item < len(significant_pairs(report)):
+            pair = significant_pairs(report)[item]
             key = pair_key(pair['a'], pair['b'])
         else:
             raise ValueError('Выбранная детализация отсутствует в текущей ревизии.')
@@ -447,6 +452,7 @@ def compute(folder, dataset, workspace, settings, *, diagnostics=False, revision
             raise ValueError('Для расчётного режима выберите NPV или ΔPV и загрузите снимки калькулятора и кривых.')
         report = analyze_valuation(folder, workspace['periods'], settings.get('before'), settings.get('after'),
                                    'base' if target == 'npv' else scenario)
+        report['balance'] = balance_report(folder, report)
         if workspace.get('source') == 'historical':
             report['limitations'].append('Отсутствующий в снимке ID трактуется как выбытие. Проверьте полноту поставленных данных.')
     else:
@@ -494,21 +500,24 @@ def compute(folder, dataset, workspace, settings, *, diagnostics=False, revision
 def instrument_page(folder, report, query):
     search = query.get('q', [''])[0].strip().casefold()
     group = query.get('group', [''])[0]
+    side = query.get('side', [''])[0]
     sort = query.get('sort', ['change'])[0]
     try:
         page = int(query.get('page', ['1'])[0])
     except ValueError as error:
         raise ValueError('Некорректный номер страницы сделок.') from error
-    if len(search) > 120 or group not in ('', 'common', 'added', 'removed') or sort not in ('id', 'change', 'cash', 'discount'):
+    if (len(search) > 120 or group not in ('', 'common', 'added', 'removed') or side not in ('', 'ASSET', 'LIABILITY')
+            or sort not in ('id', 'change', 'cash', 'discount')):
         raise ValueError('Проверьте параметры поиска сделок.')
     rows = [row for row in report_instruments(folder, report)
-            if (not group or row['group'] == group) and search in row['id'].casefold()]
+            if (not group or row['group'] == group) and (not side or row['side'] == side) and search in row['id'].casefold()]
     if sort != 'id':
         rows.sort(key=lambda row: row[sort].copy_abs(), reverse=True)
     size = 25
     pages = max(1, (len(rows) + size - 1) // size)
     page = max(1, min(pages, page))
-    payload = [{key: str(value) for key, value in row.items()} for row in rows[(page - 1) * size:page * size]]
+    payload = [{key: str(value) if value is not None else None for key, value in row.items()}
+               for row in rows[(page - 1) * size:page * size]]
     return {'rows': payload, 'page': page, 'pages': pages, 'total': len(rows)}
 
 
@@ -564,6 +573,15 @@ def analysis_task(request, *, diagnostics=False, update=lambda *_: None):
         report = workspace.get('report')
         if not report or not report.get('analysisId'):
             raise ValueError('Сначала рассчитайте основной отчёт.')
+        if request.get('kind') == 'structure':
+            if not request.get('analysisId') or report['mode'] != 'valuation' or report['scenario'] != 'base':
+                raise ValueError('Для исследования баланса выберите расчёт NPV базы.')
+            if report.get('structureML', {}).get('methodVersion') == STRUCTURE_VERSION:
+                return workspace
+            study = analyze_structure(folder, workspace, update)
+            workspace = {**workspace, 'report': {**report, 'analysisId': uuid4().hex, 'structureML': study}}
+            publish(folder, workspace)
+            return workspace
         if report['mode'] == 'valuation':
             if report.get('cashDetails') and not report['cashDetails'].get('message'):
                 return workspace
@@ -613,6 +631,22 @@ def preview_config(request):
 
 def available_backup():
     workspace = current()
+    report = (workspace or {}).get('report') or {}
+    cached = report.get('structureML')
+    if cached and cached.get('methodVersion', 0) < STRUCTURE_VERSION and report.get('analysisId'):
+        # Leave the previous report downloadable. Only the ML study must be recomputed.
+        updated = {**report, 'analysisId': uuid4().hex}
+        del updated['structureML']
+        publish(run_folder(workspace['id']), {**workspace, 'report': updated})
+        return
+    if report.get('analysisId') and report.get('mode') == 'valuation' and 'balance' not in report:
+        folder = run_folder(workspace['id'])
+        try:
+            updated = {**report, 'balance': balance_report(folder, report), 'analysisId': uuid4().hex}
+            publish(folder, {**workspace, 'report': updated})
+        except (ValueError, FileNotFoundError, KeyError):
+            LOG.warning('Could not restore balance analysis from archived snapshots.')
+        return
     if workspace and workspace.get('report') and not workspace['report'].get('analysisId'):
         settings = workspace['report']
         source = workspace.get('options', {})
@@ -645,7 +679,6 @@ def services():
     if selected.name == "deepseek" and status == "available":
         status = "configured"
     return {"calculator": calculator, "curves": live_ok(curves_url().rstrip("/") + "/openapi.json"),
-            "researchModes": selected.name == "deepseek" and status == "configured" and not flag("SPECTRUM_AI_LEGACY"),
             "llm": status in ("available", "configured"), "ai": {"provider": selected.name, "status": status}}
 
 
@@ -703,6 +736,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.static("index.html", "text/html")
             mime = {"/studio.css": "text/css", "/glass.css": "text/css", "/studio.mjs": "text/javascript",
                     "/appearance.js": "text/javascript", "/tooltips.mjs": "text/javascript", "/motion.mjs": "text/javascript",
+                    "/balance.mjs": "text/javascript",
                     "/assistant-dock.mjs": "text/javascript", "/command-palette.mjs": "text/javascript",
                     "/portfolio-dates.mjs": "text/javascript", "/select-menu.mjs": "text/javascript", "/select-menu.css": "text/css", "/polish.css": "text/css", "/theme.css": "text/css",
                     "/charts.mjs": "text/javascript", "/chart-interaction.mjs": "text/javascript", "/views.mjs": "text/javascript",
@@ -838,7 +872,7 @@ class Handler(BaseHTTPRequestHandler):
                     rendered = explain(
                         workspace, question, allow_external=request.get('allowExternal') is True,
                         focus_factor=request.get('focusFactor'), page=page, context=context,
-                        dialog_id=request.get('dialogId'), summary=summary, ai_mode=request.get('aiMode', 'fast'),
+                        dialog_id=request.get('dialogId'), summary=summary,
                         regenerate=request.get('regenerate') is True, progress=progress,
                         cross_section=assistant_section_reader(workspace, folder, request, page, context)
                         if request.get('allowExternal') is True else None)
@@ -923,9 +957,14 @@ class Handler(BaseHTTPRequestHandler):
             contracts = read_rows(folder / selected / 'calculator_input.csv', ';')
             principal = {'ASSET': Decimal(0), 'LIABILITY': Decimal(0)}
             for contract in contracts:
-                principal[contract['side']] += Decimal(contract['current_principal_amt'])
+                side = contract['side']
+                value = optional_number(contract.get('current_principal_amt'))
+                if value is None:
+                    principal[side] = None
+                elif principal[side] is not None:
+                    principal[side] += abs(value)
             result['overview'] = {'distributions': portfolio_distributions(selected, contracts),
-                                  'principal': {side: str(value) for side, value in principal.items()}}
+                                  'principal': {side: str(value) if value is not None else None for side, value in principal.items()}}
         return result
 
     def log_request(self, code='-', size='-'):

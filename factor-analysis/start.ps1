@@ -67,7 +67,7 @@ if (-not $PythonBin) {
 }
 
 # Проверка пакетов
-$hasDeps = & $PythonBin -c "import sklearn, shap" 2>$null
+$hasDeps = & $PythonBin -c "import sklearn, shap, simplejson" 2>$null
 if ($LASTEXITCODE -ne 0) {
     Write-Host "Установка зависимостей..."
     if ($UvBin) {

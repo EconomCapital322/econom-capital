@@ -3,7 +3,7 @@ from argparse import Namespace
 from contextlib import redirect_stdout
 import csv
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from email.message import Message
 from io import BytesIO, StringIO
 import json
@@ -19,9 +19,10 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from examples import assistant_conversations
 from examples.serve_demo import BUNDLE, restore_market
 from service import server
+from service.assistant_agent import Reader
 from service.assistant_privacy import policy
-from service.cash_details import calculate_cash_details
-from service.explanations import explain
+from service.cash_details import balance_report, calculate_cash_details
+from service.explanations import analysis_sources, explain
 from service.history import pack, unpack
 from service.integration import CODES, core_path, portfolio_history, read_rows, run, summarize, write_rows
 from service.reporting import export
@@ -156,10 +157,129 @@ class PipelineTest(unittest.TestCase):
         raw = pack(self.folder, self.workspace['periods'], 'synthetic')
         with TemporaryDirectory() as name, patch.object(server, 'DATA', Path(name)):
             imported = server.import_history(base64.b64encode(raw).decode(), self.update, provenance='bank')
+            request = {'kind': 'structure', 'workspaceId': imported['id'], 'analysisId': imported['report']['analysisId']}
+            with patch('service.structure_ml.synthetic_sample', side_effect=AssertionError('No synthetic fallback')):
+                checked = server.analysis_task(request, diagnostics=True)
+            study = checked['report']['structureML']
+            self.assertEqual(study['status'], 'insufficient')
+            self.assertFalse(study['synthetic'])
+            self.assertEqual(study['observations'], 1)
+            self.assertNotIn('local', study)
+            self.assertEqual(study['curveComparison']['policy'], 'eachOpening')
+            self.assertGreater(study['curveComparison']['maxAbsoluteDfGap'], 0)
+            self.assertAlmostEqual(study['actualChange'], imported['report']['change'], places=6)
+            self.assertGreater(study['termRatio']['end'], 0)
+            with self.assertRaises(ValueError):
+                server.analysis_task(request, diagnostics=True)
         self.assertEqual(imported['portfolioSource'], 'bank')
         self.assertEqual(imported['report']['dataSource'], 'bank')
         with patch.dict(os.environ, {'SPECTRUM_AI_BANK_FIELDS': ''}):
             self.assertEqual(policy(imported)[0], 'forbidden')
+
+    def test_structure_study_uses_verified_opening_df_and_migrates_only_stale_results(self):
+        with TemporaryDirectory() as name, patch.object(server, 'DATA', Path(name)):
+            folder = Path(name) / self.workspace['id']
+            copytree(self.folder, folder)
+            previous = {**self.workspace['report'], 'structureML': {'status': 'exploratory', 'methodVersion': 2}}
+            server.publish(folder, {**self.workspace, 'report': previous})
+            server.available_backup()
+            report = server.current()['report']
+            self.assertNotIn('structureML', report)
+            self.assertEqual(report['balance'], previous['balance'])
+            self.assertEqual(report['decimal'], previous['decimal'])
+            saved = folder / 'reports' / (previous['analysisId'] + '.json')
+            self.assertEqual(json.loads(saved.read_bytes())['structureML'], previous['structureML'])
+            request = {'kind': 'structure', 'workspaceId': folder.name, 'analysisId': report['analysisId']}
+            with patch('service.structure_ml.synthetic_sample', return_value=[]) as sampler:
+                updated = server.analysis_task(request, diagnostics=True)['report']
+                self.assertEqual(sampler.call_args.args[-1], load_snapshot(folder, report['before']).dfs['base'])
+                self.assertEqual(updated['structureML']['curveComparison']['policy'], 'selectedOpening')
+                self.assertEqual(updated['structureML']['methodVersion'], 4)
+                self.assertEqual(updated['structureML']['curveComparison']['runId'], report['sources'][0]['runId'])
+                server.available_backup()
+                again = server.analysis_task({**request, 'analysisId': updated['analysisId']}, diagnostics=True)
+                self.assertEqual(again['report']['analysisId'], updated['analysisId'])
+                sampler.assert_called_once()
+
+    def test_mixed_book_reconciles_signed_cpp_values_and_explains_actual_cohorts(self):
+        settings = {**SETTINGS, 'termMin': 1, 'termMax': 36, 'count': 120, 'monthly': 16,
+                    'liabilityShare': 40, 'periods': 7}
+        with patch.object(server, 'DATA', self.data):
+            work = server.save_integration(settings, self.update)
+        folder = self.data / work['id']
+        base = work['report']
+        first, last = (load_snapshot(folder, base[key]) for key in ('before', 'after'))
+        for code in CODES:
+            report = analyze_valuation(folder, work['periods'], scenario=code)
+            sides = balance_report(folder, report)
+            for key, item in sides.items():
+                old = {k for k, v in first.sides.items() if v == key}
+                new = {k for k, v in last.sides.items() if v == key}
+                self.assertTrue(old - new and new - old and old & new)
+                self.assertEqual(item['added']['count'], len(new - old))
+                self.assertEqual(item['removed']['count'], len(old - new))
+                self.assertGreater(item['added']['balance'], 0)
+                self.assertGreater(item['removed']['balance'], 0)
+                self.assertEqual(item['metrics'], base['balance'][key]['metrics'])
+                totals = {field: Decimal(value) for field, value in item['decimal'].items()}
+                parts = ('additions', 'exclusions', 'scheduled', 'calendar', 'revision', 'discount')
+                self.assertLessEqual(abs(sum(totals[k] for k in parts) - totals['change']), TOLERANCE)
+                if code == 'base':
+                    with localcontext(prec=64):
+                        self.assertEqual(totals['additions'], sum(last.actual[code][k] for k in new - old))
+                        self.assertEqual(totals['exclusions'], -sum(first.actual[code][k] for k in old - new))
+            self.assertAlmostEqual(sum(side['valuation']['change'] for side in sides.values()), report['change'], places=6)
+        with patch.dict(os.environ, {'SPECTRUM_LLM_ENABLED': '0'}):
+            answer = explain(work, 'Как изменились средневзвешенные ставки и сроки?')
+            keys = {item['id'] for item in answer['facts'] if item['source'] == '#balance-detail'}
+            self.assertTrue({'balance.asset.rate', 'balance.liability.rate', 'balance.asset.days', 'balance.liability.days'} <= keys)
+            reader = Reader(analysis_sources(work), lambda _: {})
+            page = reader.execute('read_section', {'section': 'factors', 'facet': 'balance'})
+            indexed = {item['id']: item for item in page['facts']}
+            self.assertEqual(len(indexed), 8)
+            self.assertIn('14,5509 %', indexed['balance.asset.rate']['slots'].values())
+            self.assertEqual(indexed['balance.liability.removed']['slots']['{{balance.liability.removed:count}}'], '2')
+            question = 'Покажи выбывшие сделки по пассивам'
+            context = server.assistant_context(work, folder, {'question': question}, 'analysis')
+            self.assertTrue(context['private'])
+            self.assertTrue(context['dealRows'])
+            self.assertTrue(all(row['side'] == 'LIABILITY' and row['group'] == 'removed' for row in context['dealRows']))
+        self.assertIn('Структура баланса', export(base, 'analysis.html', None)[0].decode())
+
+        with patch.object(server, 'DATA', self.data):
+            studied = server.analysis_task({'kind': 'structure', 'workspaceId': work['id'],
+                                            'analysisId': base['analysisId']}, diagnostics=True)
+        report = studied['report']
+        self.assertEqual((base['decimal'], base['balance']), (report['decimal'], report['balance']))
+        result = report['structureML']
+        local = result['local']
+        sides = base['balance']
+        self.assertAlmostEqual(local['principal'], sides['ASSET']['metrics']['balance']['change']
+                               - sides['LIABILITY']['metrics']['balance']['change'], places=6)
+        self.assertAlmostEqual(local['principal'] + local['correction'] + local['residual'],
+                               result['fixedChange'], places=6)
+        self.assertAlmostEqual(result['fixedChange'] + result['repricing'], base['change'], places=6)
+        self.assertTrue(any('непрерывное дисконтирование' in w and 'синтетические' in w
+                            for w in result['warnings']))
+        self.assertFalse(any('годовое дисконтирование' in w for w in result['warnings']))
+        html = export(report, 'analysis.html', None)[0].decode()
+        for text in ['Поправка на проценты', 'Базовая поправка', 'Необъяснённый остаток']:
+            self.assertIn(text, html)
+        page = Reader(analysis_sources(studied), lambda _: {}).execute(
+            'read_section', {'section': 'ml', 'facet': 'balance_model'})
+        indexed = {item['id']: item for item in page['facts']}
+        for key in ('principal', 'correction', 'prediction', 'residual', 'residualPercent'):
+            self.assertIn('{{model.balance.result:' + key + '}}', indexed['model.balance.result']['slots'])
+        with patch.dict(os.environ, {'SPECTRUM_LLM_ENABLED': '0'}):
+            answer = explain(studied, 'Что означает поправка в модели баланса?')
+            self.assertIn('model.balance.result', {item['id'] for item in answer['facts']})
+            curves = explain(studied, 'Какие нелинейные зависимости выявила модель структуры баланса?')
+            found = [fact for fact in curves['facts'] if fact['id'].startswith('model.balance.ale_')]
+            self.assertTrue(found)
+            self.assertTrue(all(fact['source'] == '#structure-study' and 'не подтверждена' in fact['text']
+                                for fact in found))
+            if any(row['treeMae'] >= row['additiveMae'] for row in result['additive']):
+                self.assertFalse(any(row['stable'] for row in result['interactions']))
 
     def test_history_hashes_detect_a_changed_calculator_file_and_support_legacy_manifest(self):
         work = self.workspace

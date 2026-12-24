@@ -11,14 +11,15 @@ from threading import BoundedSemaphore, Lock
 from time import monotonic
 from uuid import uuid4
 
+from .reporting import significant_pairs
 from .assistant_agent import Reader, research as investigated_answer
 from .assistant_context import amount, analysis_evidence, day, evidence, number
 from .assistant_narrative import decimal, presentation, relationships
 from .assistant_privacy import policy, provider_fact, screen_question, select_permissions, synthetic_question
 from .assistant_protocol import SYSTEM, claims, operation, parse_object, rendered_fact
 from .integration import LABELS
-from .llm import ProviderError, flag, provider, timeout
-from .reporting import format_number
+from .llm import ProviderError, provider, timeout
+from .reporting import composition_labels, format_number, is_csv_report
 
 CACHE = OrderedDict()
 CACHE_LOCK = Lock()
@@ -55,6 +56,8 @@ def fact_library(report, labels, unit):
         return amount(value, key, delta_unit)
 
     first, last = day(report["before"]), day(report["after"])
+    table = is_csv_report(report)
+    composition = composition_labels(report)
     target = labels.get(report["target"], report["target"])
     if detail := report.get('aggregationDetail'):
         target = f"{detail['label']} · {target}"
@@ -65,9 +68,9 @@ def fact_library(report, labels, unit):
                     f"до {amount(report['end'], 'end')} на {last}. Изменение составило {change(report['change'], 'change')}.",
         },
         "cohort": {
-            "title": "Состав портфеля", "source": "#waterfall",
-            "text": f"На обе даты найдено {report['matched']} общих сделок. "
-                    f"Появившиеся сделки дали {change(report['additions'], 'additions')}, "
+            "title": "Состав выборки" if table else "Состав портфеля", "source": "#waterfall",
+            "text": f"На обе даты найдено {report['matched']} общих {'ID' if table else 'сделок'}. "
+                    f"{composition['added']} дали {change(report['additions'], 'additions')}, "
                     f"выбывшие дали {change(report['exclusions'], 'exclusions')}.",
         },
         "residual": {
@@ -113,7 +116,8 @@ def fact_library(report, labels, unit):
         key = {'cash_effect': 'cash', 'discount_effect': 'discount'}.get(item['key'])
         facts[f"factor_{i}"] = {
             "title": title, "source": "#waterfall", "detail": "factor:" + item["key"],
-            "text": f"{'Расчётный эффект' if exact else 'Модельный вклад'} «{title}» по общим сделкам составил {change(item['value'], key)}.",
+            "text": f"{'Расчётный эффект' if exact else 'Модельный вклад'} «{title}» "
+                    f"по общим {'ID' if table else 'сделкам'} составил {change(item['value'], key)}.",
         }
     for item in report.get('structuralEffects', []):
         key = item['key']
@@ -122,17 +126,18 @@ def fact_library(report, labels, unit):
                 if key == 'representation_gap' else
                 f"Расчётный вклад «{item['label']}» составил {value}. Источник вклада — изменение веса или знаменателя.")
         facts['structure_' + key] = {'title': item['label'], 'source': '#waterfall', 'detail': 'structure:' + key, 'text': text}
-    for i, item in enumerate(report["interactions"]):
+    pairs = significant_pairs(report)
+    for i, item in enumerate(pairs):
         left, right = (labels.get(item[axis], item[axis]) for axis in ('a', 'b'))
         facts[f"pair_{i}"] = {
             "title": f"{left} × {right}", "source": "#interactions", "detail": str(i),
             "text": f"Средний абсолютный совместный вклад «{left}» и «{right}» на конечную дату "
-                    f"составил {amount(item['strength'], suffix=model_unit)} на сделку по {item['rows']} наблюдениям.",
+                    f"составил {amount(item['strength'], suffix=model_unit)} по {item['rows']} наблюдениям.",
         }
-    if not report["interactions"]:
+    if not pairs:
         facts["no_pair"] = {
             "title": "Взаимодействия", "source": "#interactions",
-            "text": "Для оценки взаимодействий нужно достаточно общих сделок и минимум два изменчивых признака.",
+            "text": "Устойчивые парные эффекты не подтверждены. Проверьте общие ID, вариацию факторов и качество на отложенных датах.",
         }
     validation = report.get("validation")
     if exact:
@@ -177,7 +182,7 @@ def focus_scope(report, facts, key, unit):
     if key in ('added', 'removed', 'other'):
         if key == 'other' and len(report['factors']) <= 4:
             raise ValueError('Компонент не входит в текущий расчёт.')
-        label = {'added': 'Новые сделки', 'removed': 'Выбывшие сделки', 'other': 'Остальные факторы'}[key]
+        label = 'Остальные факторы' if key == 'other' else composition_labels(report)[key]
         value = (fsum(item['value'] for item in report['factors'][4:]) if key == 'other'
                  else report['additions' if key == 'added' else 'exclusions'])
         amount = format_number(value) + (' ' + report['changeUnit'] if report.get('changeUnit') else unit)
@@ -359,6 +364,49 @@ def summary_facts(facts):
     return [key for key in main if key in facts], details, limits
 
 
+def balance_filters(text):
+    asset = bool(re.search(r'\bактив(?:ы|а|ов|у|ам|ами|е|ах)?\b', text))
+    liability = 'пассив' in text or 'обязательств' in text
+    added = any(word in text for word in ('новы', 'попол', 'откры', 'появ'))
+    removed = any(word in text for word in ('выбы', 'ушли', 'закры'))
+    side = '' if asset == liability else ('ASSET' if asset else 'LIABILITY')
+    group = '' if added == removed else ('added' if added else 'removed')
+    return side, group, asset or liability, added or removed
+
+
+def balance_question(facts, text, report):
+    if 'balance.method' not in facts:
+        return None
+    if ('баланс' in text or 'структур' in text) and any(word in text for word in ('нелинейн', 'зависимост', 'ale')):
+        curves = first_keys(facts, 'model.balance.ale_')
+        if curves:
+            named = [key for key in curves if matches_name(facts[key]['title'], text)]
+            return (named or curves)[:1], (named or curves)[1:3], ['model.balance.limits']
+    if (any(word in text for word in ('модел', 'ml', 'взаимодейств', 'поправк', 'необъяснён', 'необъяснен'))
+            and ('баланс' in text or 'структур' in text)
+            or 'фиксированн' in text and 'крив' in text):
+        if 'model.balance.result' in facts:
+            pairs = any(word in text for word in ('взаимодейств', 'парн', 'совместн'))
+            details = first_keys(facts, 'model.balance.pair_') if pairs else first_keys(facts, 'model.balance.factor_')[:3]
+            return first_keys(facts, 'model.balance.result', 'model.balance.quality', 'model.balance.benchmark'), details, ['model.balance.limits']
+        facts['balance.pending'] = evidence('ML баланса', 'Для оценки при фиксированной кривой откройте ML баланса '
+            'и запустите исследование по базовому NPV.', '#structure-study' if report.get('scenario') == 'base' else '#balance-detail')
+        return ['balance.pending'], [], []
+    side, group, named, movement = balance_filters(text)
+    if not (named or 'средневзвеш' in text or 'структур' in text and 'баланс' in text):
+        return None
+    sides = [side.lower()] if side else ['asset', 'liability']
+    fields = [field for field, words in (('rate', ('ставк', 'ставок')), ('days', ('срок', 'погашения в днях')),
+              ('change', ('npv', 'вклад', 'оценк')))
+              if any(word in text for word in words)]
+    if movement:
+        fields.extend([group] if group else ['added', 'removed'])
+    fields = fields or ['change', 'added', 'removed', 'rate', 'days']
+    keys = [f'balance.{side}.{field}' for field in fields for side in sides]
+    parts = [key + '_parts' for key in keys if key + '_parts' in facts]
+    return keys[:4], [*keys[4:], *parts], ['balance.method']
+
+
 def question_facts(facts, old, report, question, focus_key, history, page, selected=None):
     if page != 'analysis':
         priorities = {
@@ -382,6 +430,8 @@ def question_facts(facts, old, report, question, focus_key, history, page, selec
             return first_keys(facts, 'data.origin') or list(facts)[:1], [], []
         related = [key for word, prefix in priorities[page] if word in lowered for key in first_keys(facts, prefix)[:2]]
         return (related or list(facts))[:1], list(dict.fromkeys([*related[1:], *facts]))[:5], []
+    if selection := balance_question(facts, question.casefold(), report):
+        return selection
     reverse = {fact['legacy']: key for key, fact in facts.items() if fact['legacy']}
     catalog, mandatory, intent, _ = scope(old, question)
     if focus_key and intent not in ('quality', 'methodology', 'model_dependence', 'interaction', 'residual'):
@@ -432,12 +482,7 @@ def question_facts(facts, old, report, question, focus_key, history, page, selec
         signs = (-1, 1) if report['change'] < 0 else (1, -1)
         main = ['metric.change', *strongest(facts, 'contribution', signs=signs)[:1]]
     factors = [key for key in first_keys(facts, 'factor.', 'structure.') if number(facts[key]['value'])]
-    if 'тройн' in lowered or 'трёх' in lowered or 'трех' in lowered:
-        found = first_keys(facts, 'higher_order.')
-        main = (sorted(found, key=lambda key: not facts[key]['meta']['confirmed']) or
-                first_keys(facts, 'limitation.higher_order'))[:1]
-        ordered = found
-    elif intent == 'interaction' and selected not in facts and not focus_key:
+    if intent == 'interaction' and selected not in facts and not focus_key:
         candidates = [key for key in ordered if key.startswith('interaction.')]
         confirmed = [key for key in candidates if facts[key]['meta'].get('stable') is not False]
         if confirmed and not any(matches_name(facts[key]['title'], lowered) for key in candidates):
@@ -458,7 +503,7 @@ def question_facts(facts, old, report, question, focus_key, history, page, selec
         item = facts[key]
         leader = ('В расчёте у этого компонента нет отрицательного вклада.' if item['value'] >= 0 else
                   'Оценка от этого компонента снизилась.' if report['mode'] == 'valuation' or key.startswith('structure.')
-                  else 'Модель связывает изменение признака со снижением прогноза по общим сделкам.')
+                  else 'Модель связывает изменение признака со снижением прогноза по общим ID.')
         if item['value'] < 0 and key == 'factor.cashflows':
             metric = 'стрессовую ΔPV' if report.get('target') == 'stress_delta' else 'приведённую стоимость'
             leader = (f'В расчёте изменение будущих платежей по действующим сделкам снизило {metric}. '
@@ -662,12 +707,10 @@ def analysis_sources(workspace):
 
 
 def explain(workspace, question, *, allow_external=False, focus_factor=None, page='analysis',
-            context=None, dialog_id=None, summary=False, ai_mode='fast', cross_section=None, regenerate=False,
+            context=None, dialog_id=None, summary=False, cross_section=None, regenerate=False,
             progress=None):
     if not isinstance(question, str) or len(question) > QUESTION_LIMIT:
         raise ValueError(f'Вопрос должен содержать до {QUESTION_LIMIT} символов.')
-    if ai_mode not in ('auto', 'fast', 'deep'):
-        raise ValueError('Выберите автоматический, быстрый или глубокий режим.')
     if not isinstance(page, str) or page not in PAGE_TITLES or summary and page != 'analysis':
         raise ValueError('Выберите область объяснения.')
     report = workspace.get('report') or {}
@@ -691,7 +734,9 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
             if exact:
                 facts['deal.list'] = evidence('Вклады по сделкам',
                     'Вклады отдельных сделок рассчитаны для того же периода. '
-                    + ('Ниже сделки с наибольшим изменением по модулю.' if rows else 'Откройте расчёт по сделкам, чтобы посмотреть отдельные вклады.'),
+                    + ('Ниже сделки с наибольшим изменением по модулю.' if rows else
+                       'В этой группе нет сделок.' if 'dealRows' in context else
+                       'Откройте расчёт по сделкам, чтобы посмотреть отдельные вклады.'),
                     '#deal-attribution')
                 for i, row in enumerate(rows):
                     value = Decimal(row['change'])
@@ -749,7 +794,7 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
     access, allowed = (('forbidden', frozenset()) if private
                        else policy(workspace, public=context.get('public', False)))
     native = (selected.name == 'deepseek' and access == 'aggregate' and not private
-              and not flag('SPECTRUM_AI_LEGACY'))
+              and callable(getattr(selected, 'turn', None)))
     screened = synthetic_question(question) if native else screen_question(question)
     view, aliases = select_permissions(facts, access, allowed)
     required = [*main, *details] if summary else main
@@ -782,7 +827,7 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
                         dialogue, reader, page=page,
                         as_of=context.get('asOf') or report.get('after'), mode=report.get('mode', page),
                         metric=trusted_facts.get('metric.change', {}).get('meta', {}).get('metric') or report.get('target'),
-                        ai_mode=ai_mode, summary=summary, previous_facts=previous_facts)
+                        summary=summary, previous_facts=previous_facts)
                     facts.update(investigated.facts)
                     order = {'answer': investigated.answer, 'evidence': [], 'limits': []}
                     mentioned = [row['id'] for row in investigated.answer]
@@ -865,13 +910,12 @@ def explain(workspace, question, *, allow_external=False, focus_factor=None, pag
     share_history = native and status not in ('forbidden', 'protected_question') and allow_external and screened and display
     previous_text = '\n\n'.join(display['paragraphs'])[:5000] if share_history else ''
     return {'mode': 'llm' if applied else 'facts', 'status': status, 'provider': selected.name, 'analysisId': revision,
-            'model': selected.mode_model(reader.depth == 'deep') if investigated is not None else selected.model if applied else None, 'facts': [fact for section in sections for fact in section['facts']],
+            'model': selected.model if applied else None, 'facts': [fact for section in sections for fact in section['facts']],
             'sections': sections, 'presentation': display,
             'empty': empty, 'kind': kind, 'page': page, 'workspaceId': workspace.get('id'),
             'dialogId': None if summary else continue_dialog(scope_id, history, mentioned, anchor,
                 screened if share_history else '', previous_text),
-            'aiMode': ai_mode, 'researchMode': reader.depth if reader is not None else None,
-            'escalated': reader.escalated if reader is not None else False, 'partial': bool(partial),
+            'partial': bool(partial),
             'toolTrace': list(reader.trace) if reader is not None else [],
             'toolRounds': reader.rounds if reader is not None else 0,
             'access': access, 'discardedClaims': discarded}

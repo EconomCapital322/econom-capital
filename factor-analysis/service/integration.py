@@ -15,7 +15,8 @@ from decimal import Decimal, localcontext
 from pathlib import Path
 from uuid import UUID
 
-from .fixtures import curve_fixture
+from .balance import position
+from .fixtures import FIXTURE_METHOD, curve_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 VALUATION_PRECISION = 44
@@ -33,7 +34,7 @@ SCENARIOS = dict(zip(CODES, (
 LABELS = {
     "npv": "NPV базы", "stress_delta": "ΔPV выбранного сценария к базе",
     "interest12": "Процентные потоки за 12 месяцев", "cash12": "Платежи за 12 месяцев",
-    "principal": "Остаток долга", "contract_rate": "Кредитная ставка",
+    "principal": "Остаток долга", "contract_rate": "Ставка сделки",
     "term_years": "Оставшийся срок, лет", "age_years": "Возраст сделки, лет",
     "payment_type": "График платежей", "rate_type": "Тип ставки",
     "market_1y": "Ставка бакета 1 год", "market_5y": "Ставка бакета 5 лет",
@@ -126,11 +127,36 @@ def market_curve_run(client, day, run_id):
 
 def curve_metadata(result):
     parameters = result["usedParameters"]
-    return {
+    metadata = {
         "source": result["source"], "curveProvenance": result.get("dataProvenance", "market"),
         "curveCompletedAt": result["completedAt"],
         "curveParameters": {"mode": parameters["mode"], **{k: float(parameters[k]) for k in ("p", "k", "d")}},
     }
+    if result["source"] == "synthetic_fixture" and result.get("fixtureMethod") == FIXTURE_METHOD:
+        metadata["fixtureMethod"] = FIXTURE_METHOD
+    return metadata
+
+
+def roll_positions(positions, schedule, day):
+    for instrument, contract in list(positions.items()):
+        original = Decimal(contract["current_principal_amt"])
+        paid = sum((amount for payment_day, amount in schedule[instrument] if payment_day <= day), Decimal(0))
+        remaining = max(Decimal(0), (original - paid).quantize(Decimal("0.01")))
+        if remaining == 0 or date.fromisoformat(contract["maturity_dttm"]) <= day:
+            del positions[instrument]
+            continue
+        positions[instrument] = {**contract, "report_dttm": day.isoformat(),
+                                 "current_principal_amt": str(remaining)}
+
+
+def principal_schedule(flows):
+    schedule = defaultdict(list)
+    for flow in flows:
+        if flow["cash_flow_type"] == "PRINCIPAL":
+            schedule[flow["instrument_id"]].append(
+                (date.fromisoformat(flow["payment_date"]), Decimal(flow["amount"]))
+            )
+    return schedule
 
 
 def portfolio_history(settings, destination, progress):
@@ -185,15 +211,7 @@ def portfolio_history(settings, destination, progress):
             temporary.replace(cache / f"{day}.json")
         link = save_curves(folder / "curves", curve_result, raw, "all")
 
-        for instrument, contract in list(positions.items()):
-            original = Decimal(contract["current_principal_amt"])
-            paid = sum((amount for payment_day, amount in schedule[instrument] if payment_day <= day), Decimal(0))
-            remaining = max(Decimal(0), (original - paid).quantize(Decimal("0.01")))
-            if remaining == 0 or date.fromisoformat(contract["maturity_dttm"]) <= day:
-                del positions[instrument]
-                continue
-            positions[instrument] = {**contract, "report_dttm": day.isoformat(),
-                                     "current_principal_amt": str(remaining)}
+        roll_positions(positions, schedule, day)
 
         source = csv.DictReader(io.StringIO(batch["newDeals"]), delimiter=";")
         fields = source.fieldnames
@@ -212,12 +230,7 @@ def portfolio_history(settings, destination, progress):
             message = next(iter(errors), {})
             raise ValueError(f"{day:%d.%m.%Y}: калькулятор обработал {len(summary)} из {len(positions)} сделок. {message}")
         flow_rows = read_rows(core_dir / "cashflows.csv")
-        schedule = defaultdict(list)
-        for flow in flow_rows:
-            if flow["cash_flow_type"] == "PRINCIPAL":
-                schedule[flow["instrument_id"]].append(
-                    (date.fromisoformat(flow["payment_date"]), Decimal(flow["amount"]))
-                )
+        schedule = principal_schedule(flow_rows)
         progress(index - 1, len(batches), f"{day:%d.%m.%Y} · дисконтирование платежей по семи кривым")
         discount_flows(core_dir, input_path, curve_result, "all")
         rows, metrics = summarize(day, positions, curve_result, core_dir, flow_rows, scenario)
@@ -286,16 +299,17 @@ def _summarize(day, positions, curve_result, core_dir, flows, stress_code):
     rows = []
     for deal_id, contract in positions.items():
         estimates = prices[deal_id]
+        terms = position(contract, day)
         rows.append({
             "date": day.isoformat(), "deal_id": deal_id, "npv": estimates["base"],
             "stress_delta": estimates[stress_code] - estimates["base"],
             "interest12": interest[deal_id], "cash12": totals[deal_id],
-            "principal": float(contract["current_principal_amt"]),
-            "contract_rate": 100 * (float(contract["interest_rate"]) + float(contract["base_indicator_rate"] or "0")),
-            "term_years": (date.fromisoformat(contract["maturity_dttm"]) - day).days / 365,
-            "age_years": (day - date.fromisoformat(contract["deal_dttm"])).days / 365,
+            "principal": float(terms.balance) if terms.balance is not None else None,
+            "contract_rate": float(terms.rate) if terms.rate is not None else None,
+            "term_years": terms.days / 365 if terms.days is not None else None,
+            "age_years": (day - terms.opened).days / 365 if terms.opened else None,
             "payment_type": DIRECTIONS.get(contract["discriminator"], contract["discriminator"]),
-            "rate_type": RATE_TYPES.get(contract["rate_type_cd"], contract["rate_type_cd"]),
+            "rate_type": RATE_TYPES.get(contract.get("rate_type_cd"), contract.get("rate_type_cd")),
             "side": contract["side"],
             **curve_features,
         })

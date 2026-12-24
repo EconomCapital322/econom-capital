@@ -20,7 +20,6 @@ def settings():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--data-dir', type=Path, required=True, help='Каталог демонстрации examples.serve_demo.')
     parser.add_argument('--runs-dir', type=Path, help='Использовать существующий каталог снимков.')
-    parser.add_argument('--mode', choices=('fast', 'deep'), default='fast')
     parser.add_argument('--jobs', type=int, choices=(1, 2), default=1)
     parser.add_argument('--baseline', action='store_true', help='Запуск с исходным кодом через PYTHONPATH.')
     parser.add_argument('--live', action='store_true', help='Разрешить платные запросы DeepSeek на синтетических примерах.')
@@ -129,10 +128,8 @@ def run(args):
             if work is valuation and page == 'analysis':
                 context = server.assistant_context(work, folder, request, page)
             options = {}
-            if not args.baseline:
-                options['ai_mode'] = args.mode
-                if work is valuation:
-                    options['cross_section'] = server.assistant_section_reader(work, folder, request, page, context)
+            if not args.baseline and work is valuation:
+                options['cross_section'] = server.assistant_section_reader(work, folder, request, page, context)
             started = monotonic()
             try:
                 answer = explain(work, question, allow_external=args.live, page=page, context=context,
