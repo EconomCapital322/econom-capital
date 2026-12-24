@@ -11,6 +11,7 @@ from decimal import Decimal
 from hashlib import sha256
 import csv
 import json
+import io
 import logging
 import math
 import os
@@ -40,7 +41,7 @@ from .integration import (CODES, FEATURES, LABELS, ROOT, SCENARIOS, TARGETS, Cur
                           curves_url, market_curve_run, portfolio_history, read_rows, selected_curve_ref, validated_snapshot_curves)
 from .panel import discover, extract_csv, iso_date, number, profile_column, resolve_rows
 from .valuation import actual_pv, analyze_valuation, load_snapshot, report_instruments, verify_snapshot_source
-from . import curve_ui, single_date
+from . import curve_ui, single_date, bank_store
 
 load_env(ROOT)
 DATA = Path(os.environ.get("SPECTRUM_DATA_DIR", ROOT / ".local" / "runs")).resolve()
@@ -512,7 +513,7 @@ def instrument_page(folder, report, query):
     return {'rows': payload, 'page': page, 'pages': pages, 'total': len(rows)}
 
 
-def start_job(task, initial="Подготовка портфеля"):
+def start_job(task, initial="Подготовка портфеля", *, bank=False):
     if not WORKSPACE_WRITE.acquire(blocking=False):
         raise ValueError("Дождитесь окончания текущего расчёта.")
     with LOCK:
@@ -531,6 +532,8 @@ def start_job(task, initial="Подготовка портфеля"):
         except ValueError as error:
             with LOCK:
                 JOBS[ident].update(state="failed", message=str(error))
+                if isinstance(error, single_date.PortfolioRejected):
+                    JOBS[ident]["issues"] = error.issues
         except (OSError, subprocess.TimeoutExpired) as error:
             LOG.error("Local task failed: %s", type(error).__name__)
             with LOCK:
@@ -541,8 +544,11 @@ def start_job(task, initial="Подготовка портфеля"):
                 JOBS[ident].update(state="failed", message="Внутренняя ошибка аналитики. Подробности в журнале сервера.")
         else:
             with LOCK:
-                JOBS[ident].update(state="ready", message="Расчёт готов", workspaceId=workspace["id"],
-                                   analysisId=workspace["report"]["analysisId"])
+                JOBS[ident].update(state="ready", message="Расчёт готов")
+                if bank:
+                    JOBS[ident]["portfolio"] = workspace
+                else:
+                    JOBS[ident].update(workspaceId=workspace["id"], analysisId=workspace["report"]["analysisId"])
         finally:
             WORKSPACE_WRITE.release()
 
@@ -649,6 +655,27 @@ def services():
             "llm": status in ("available", "configured"), "ai": {"provider": selected.name, "status": status}}
 
 
+class ChunkStream(io.RawIOBase):
+    """Write an HTTP chunk per buffer without seeking or retaining the download."""
+    def __init__(self, stream):
+        self.stream = stream
+        self.offset = 0
+
+    def writable(self):
+        return True
+
+    def tell(self):
+        return self.offset
+
+    def write(self, data):
+        if data:
+            self.stream.write(f"{len(data):x}\r\n".encode())
+            self.stream.write(data)
+            self.stream.write(b"\r\n")
+            self.offset += len(data)
+        return len(data)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "Spectrum"
     timeout = 20
@@ -704,7 +731,7 @@ class Handler(BaseHTTPRequestHandler):
             mime = {"/studio.css": "text/css", "/glass.css": "text/css", "/studio.mjs": "text/javascript",
                     "/appearance.js": "text/javascript", "/tooltips.mjs": "text/javascript", "/motion.mjs": "text/javascript",
                     "/assistant-dock.mjs": "text/javascript", "/command-palette.mjs": "text/javascript",
-                    "/portfolio-dates.mjs": "text/javascript", "/select-menu.mjs": "text/javascript", "/select-menu.css": "text/css", "/polish.css": "text/css",
+                    "/portfolio-dates.mjs": "text/javascript", "/select-menu.mjs": "text/javascript", "/select-menu.css": "text/css", "/polish.css": "text/css", "/theme.css": "text/css",
                     "/charts.mjs": "text/javascript", "/chart-interaction.mjs": "text/javascript", "/views.mjs": "text/javascript",
                     "/spectrum.svg": "image/svg+xml", "/lens-map.svg": "image/svg+xml", "/InterVariable.woff2": "font/woff2", "/t1-mark.svg": "image/svg+xml",
                     **{f"/Geologica-{weight}.ttf": "font/ttf" for weight in (400, 500, 600, 700)}}
@@ -718,9 +745,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.curve_request("GET", url)
             if path == "/favicon.ico":
                 return self.send_data(204, b"", "image/x-icon")
-            if match := re.fullmatch(r"/api/portfolio/([0-9a-f]{32})/([a-z_]+[.]csv)", path):
-                if match[2] in single_date.EXPORTS:
-                    return self.download(DATA / ("portfolio-" + match[1]) / match[2], match[2])
+            if match := re.fullmatch(r"/api/portfolio/([0-9a-f]{32})/([a-z_]+)[.](csv|parquet)", path):
+                if match[2] in bank_store.FILES:
+                    folder = DATA / ("portfolio-" + match[1])
+                    if (folder / "portfolio.json").is_file():
+                        return self.bank_download(folder, match[2], match[3])
+                    if match[3] == "csv":
+                        return self.download(folder / (match[2] + ".csv"), match[2] + ".csv")
             if path == "/api/workspace":
                 return self.reply(workspace_view(current()))
             if path == "/api/services":
@@ -795,6 +826,8 @@ class Handler(BaseHTTPRequestHandler):
             path = url.path
             if path.startswith("/api/v1/"):
                 return self.curve_request("POST", url, json_bytes(self.payload(curve_ui.MAX_CURVE_REQUEST)))
+            if path == "/api/portfolio" and self.headers.get_content_type() == "text/csv":
+                return self.bank_upload(parse_qs(url.query).get("flowsOnly") == ["true"])
             max_body = {'/api/import-history': ARCHIVE_BODY, '/api/explain': 32_768}.get(path, MAX_BODY)
             request = self.payload(max_body)
             if match := re.fullmatch(r"/api/portfolio/([0-9a-f]{32})/preview", path):
@@ -810,6 +843,8 @@ class Handler(BaseHTTPRequestHandler):
                             raise ValueError("Выберите банковский CSV.")
                         text = text_of(folder)
                     return self.reply(single_date.calculate(text, DATA, flows_only=request.get("flowsOnly") is True))
+                except single_date.PortfolioRejected as error:
+                    return self.reply({"error": str(error), "issues": error.issues}, 400)
                 finally:
                     WORKSPACE_WRITE.release()
             if path == "/api/run":
@@ -876,6 +911,78 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as error:
             LOG.error("Request failed: %s", type(error).__name__)
             self.reply({"error": "Внутренняя ошибка. Подробности в журнале сервера."}, 500)
+
+    def bank_upload(self, flows_only):
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        if not 0 < length <= single_date.MAX_UPLOAD or self.headers.get("Transfer-Encoding"):
+            return self.reply({"error": "Выберите CSV в UTF-8 до 1 ГиБ."}, 413)
+        if WORKSPACE_WRITE.locked():
+            return self.reply({"error": "Дождитесь окончания текущего расчёта."}, 409)
+        with NamedTemporaryFile(dir=DATA, suffix=".csv", delete=False) as upload:
+            path = Path(upload.name)
+        try:
+            with path.open("wb") as stream:
+                while length:
+                    block = self.rfile.read(min(length, 1024 * 1024))
+                    if not block:
+                        raise ValueError("CSV загружен не полностью.")
+                    stream.write(block)
+                    length -= len(block)
+
+            def task(update):
+                try:
+                    return single_date.calculate_file(path, DATA, flows_only=flows_only, progress=update)
+                finally:
+                    path.unlink(missing_ok=True)
+
+            job = start_job(task, "CSV загружен", bank=True)
+        except Exception:
+            path.unlink(missing_ok=True)
+            raise
+        self.reply({"job": job}, 202)
+
+    def bank_download(self, folder, name, fmt):
+        meta = bank_store.read_meta(folder)
+        if meta["flowsOnly"] and name.startswith("discounted_"):
+            raise FileNotFoundError
+        path = folder / (name + ".parquet")
+        direct = fmt == "parquet" and name != "discounted_cashflows"
+        size = path.stat().st_size if direct else None
+        self.close_connection = True
+        chunked = not direct and self.request_version == "HTTP/1.1"
+        if chunked:
+            self.protocol_version = "HTTP/1.1"
+        self.send_response(200)
+        self.send_header("Content-Type", "application/vnd.apache.parquet" if fmt == "parquet" else "text/csv; charset=utf-8")
+        self.send_header("Content-Disposition", f'attachment; filename="{name}.{fmt}"')
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Connection", "close")
+        if direct:
+            self.send_header("Content-Length", str(size))
+        elif chunked:
+            self.send_header("Transfer-Encoding", "chunked")
+        try:
+            self.end_headers()
+            if direct:
+                with path.open("rb") as source:
+                    shutil.copyfileobj(source, self.wfile, length=1024 * 1024)
+            else:
+                stream = ChunkStream(self.wfile) if chunked else self.wfile
+                if fmt == "csv":
+                    bank_store.write_csv(folder, name, stream)
+                else:
+                    bank_store.write_discounted_parquet(folder, stream)
+                if chunked:
+                    self.wfile.write(b"0\r\n\r\n")
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+            return
+        except Exception:
+            # Headers are already sent. Never append a JSON error to a partial download.
+            LOG.exception("Portfolio export interrupted")
 
     def download(self, path, filename):
         mime = "text/csv" if filename.endswith(".csv") else "application/json"

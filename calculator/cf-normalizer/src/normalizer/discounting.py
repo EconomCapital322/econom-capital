@@ -126,6 +126,11 @@ def _flows(directory, kind):
                 }
 
 
+def validate_discount_amount(amount, kind):
+    if not amount.is_finite() or (amount < 0 and kind not in {"CAPITALIZATION", "SUBSIDY"}):
+        raise CurvesError("Некорректная сумма платежа.")
+
+
 def discount_flows(core_dir: Path, normalized, result, scenario, *, flows_format="csv",
                    output_dir=None, details=True, observe=None):
     output_dir = core_dir if output_dir is None else output_dir
@@ -169,9 +174,7 @@ def discount_flows(core_dir: Path, normalized, result, scenario, *, flows_format
                     if side is None:
                         raise CurvesError("Платёж не связан с нормализованной сделкой.")
                     amount = Decimal(row["amount"])
-                    if not amount.is_finite() or (amount < 0 and row["cash_flow_type"] not in
-                                                  {"CAPITALIZATION", "SUBSIDY"}):
-                        raise CurvesError("Некорректная сумма платежа.")
+                    validate_discount_amount(amount, row["cash_flow_type"])
                     payment = row["payment_date"]
                     if payment not in bucket_cache:
                         bucket_cache[payment] = _bucket_with_limits(date.fromisoformat(payment), limits)

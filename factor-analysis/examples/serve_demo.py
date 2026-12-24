@@ -11,6 +11,28 @@ from zipfile import ZipFile
 BUNDLE = Path(__file__).with_name('demo-market.zip')
 
 
+def demo_nodes(snapshot):
+    """Recover a demo-only 12-tenor proxy from the archived linear-v1 base grid."""
+    import numpy as np
+
+    base = next(c for c in snapshot['curves'] if c['curveCode'] == 'base')
+    grid = np.array([.25, .5, .75, 1, 2, 3, 5, 7, 10, 15, 20, 30])
+    tenors = np.array([p['tenorYears'] for p in base['points']])
+    rates = np.array([p['ratePercent'] for p in base['points']])
+    # Go linear-v1 extends the first/last segment beyond the input tenors.
+    right = np.clip(np.searchsorted(grid, tenors), 1, len(grid) - 1)
+    w = (tenors - grid[right - 1]) / (grid[right] - grid[right - 1])
+    matrix = np.zeros((len(tenors), len(grid)))
+    rows = np.arange(len(tenors))
+    matrix[rows, right - 1] = 1 - w
+    matrix[rows, right] = w
+    nodes, _, rank, _ = np.linalg.lstsq(matrix, rates, rcond=None)
+    nodes = nodes.round(4)
+    if rank != len(grid) or len(rates) != 23 or not np.allclose(matrix @ nodes, rates, rtol=0, atol=1e-10):
+        raise ValueError('Не удалось воспроизвести базовую кривую для демонстрационного прогноза.')
+    return json.dumps(list(zip(grid.tolist(), nodes.tolist()))).encode()
+
+
 def restore_market(destination, write, bundle=BUNDLE):
     with ZipFile(bundle) as archive:
         manifest = json.loads(archive.read('manifest.json'))
@@ -25,6 +47,15 @@ def restore_market(destination, write, bundle=BUNDLE):
                     raise ValueError(f'Сохранённый снимок {day} изменён. Укажите новый каталог через --data-dir.')
             else:
                 write(path, raw)
+            # Never populate the live MOEX input cache with reconstructed points.
+            forecast = destination / 'demo' / f'{day}-{expected}.json'
+            forecast.parent.mkdir(exist_ok=True)
+            points = demo_nodes(json.loads(raw))
+            if forecast.exists():
+                if forecast.read_bytes() != points:
+                    raise ValueError(f'Демонстрационный прогноз за {day} изменён.')
+            else:
+                write(forecast, points)
 
 
 def main():

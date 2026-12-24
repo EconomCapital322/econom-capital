@@ -49,12 +49,14 @@ let displayedPage, navigationRevision = 0;
 let curveModule, curveLoading, curveLocation, lastCurveHash;
 history.scrollRestoration = 'manual';
 
-async function api(path, { body, signal } = {}) {
-  const timeout = AbortSignal.timeout(path === '/api/explain' ? 240_000 : body ? 120_000 : 25_000);
+async function api(path, { body, signal, file } = {}) {
+  const timeout = AbortSignal.timeout(file ? 1800000 : path === '/api/explain' ? 240_000 : body ? 120_000 : 25_000);
   const request = signal ? AbortSignal.any([signal, timeout]) : timeout;
   let response, result;
   try {
-    response = await fetch(path, { signal: request, ...(body && {
+    response = await fetch(path, { signal: request, ...(file ? {
+      method: 'POST', headers: { 'Content-Type': 'text/csv; charset=utf-8' }, body: file,
+    } : body && {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }) });
     result = await response.json();
@@ -64,7 +66,11 @@ async function api(path, { body, signal } = {}) {
     if (!response) throw new Error('Не удалось связаться с сервером «Спектра». Проверьте подключение.');
     throw new Error(response.ok ? 'Сервер вернул некорректный ответ.' : `Сервис недоступен (HTTP ${response.status}). Повторите попытку.`);
   }
-  if (!response.ok) throw new Error(result?.error || 'Сервер не выполнил запрос.');
+  if (!response.ok) {
+    const error = new Error(result?.error || 'Сервер не выполнил запрос.');
+    if (Array.isArray(result?.issues)) error.issues = result.issues;
+    throw error;
+  }
   return result;
 }
 
@@ -152,6 +158,14 @@ function selectCurveRun(reportDate, runId) {
   if (state.route === 'curves' && !curveRoute().workspaceId) showCurveLocation(curveLocation);
 }
 
+function openBuilder() {
+  const builder = document.getElementById('demo-builder');
+  if (!builder) return;
+  builder.open = true;
+  builder.querySelector('summary').focus({ preventScroll: true });
+  builder.scrollIntoView({ block: 'start' });
+}
+
 function useCurve(selection) {
   state.curveSelection = selection;
   const period = state.workspace?.periods?.find((p) => p.date === selection.reportDate);
@@ -162,7 +176,7 @@ function useCurve(selection) {
     state.portfolioTab = 'builder';
     state.draft = { ...state.draft, valuationDate: selection.reportDate, curveSource: 'api' };
   }
-  navigate('portfolio');
+  navigate('portfolio', period ? undefined : openBuilder);
 }
 
 function renderCurves(active) {
@@ -262,7 +276,10 @@ function render({ navigating = false } = {}) {
   const previousIndicators = navigating ? new Map() : captureIndicators(studioScreen);
   const previousCharts = !navigating && motionAllowed() ? captureCharts(studioScreen) : null;
   plotObserver?.disconnect();
+  const builderOpen = navigating ? undefined : document.getElementById('demo-builder')?.open;
   studioScreen.innerHTML = { analysis: analysisPage, scenarios: scenarioPage, portfolio: portfolioPage, data: dataPage }[state.route](state);
+  const builder = document.getElementById('demo-builder');
+  if (builder && builderOpen !== undefined) builder.open = builderOpen;
   syncBusy();
   const strip = studioScreen.querySelector('.holdings-periods');
   if (strip) periodObserver.observe(strip);
@@ -864,9 +881,11 @@ async function checkMapping(form) {
 
 let bankRevision = 0;
 let plotObserver;
-const bankDefaults = () => ({ deal: '', scenario: 'base' });
+let bankSearch;
+const bankDefaults = () => ({ deal: '', scenario: 'base', search: '', page: 1 });
 
-async function showBank() {
+async function showBank(focus = '') {
+  clearTimeout(bankSearch);
   const box = document.getElementById('bank-results');
   const id = new URLSearchParams(location.hash.split('?')[1]).get('result') || state.bankResult?.id;
   if (!box || state.bankBusy || !/^[a-f0-9]{32}$/.test(id)) return;
@@ -881,7 +900,7 @@ async function showBank() {
     const data = await api('/api/portfolio/' + id + '/preview', {body: query});
     if (revision !== bankRevision) return;
     const name = state.bankResult?.id === id ? state.bankResult.name : 'Результаты расчёта';
-    box.innerHTML = `<h3>${esc(name)} · сделок: ${data.ids.length}</h3>` + bankView(data, query, id);
+    box.innerHTML = `<h3>${esc(name)} · сделок: ${data.count ?? data.ids.length}</h3>` + bankView(data, query, id);
     plotObserver?.disconnect();
     const plot = box.querySelector('.bank-plot');
     const start = box.querySelector('[data-start]');
@@ -905,25 +924,51 @@ async function showBank() {
     };
     plotObserver = new ResizeObserver(draw);
     plotObserver.observe(plot);
-    const deals = [...box.querySelectorAll('.bank-deal')];
-    box.querySelector('[data-deal-search]').oninput = ({target}) => {
-      for (const row of deals) row.hidden = !row.dataset.key.toLowerCase().includes(target.value.trim().toLowerCase());
-      box.querySelector('[data-no-deals]').hidden = deals.some(row => !row.hidden);
-    };
-    for (const row of deals) row.ontoggle = async () => {
-      if (!row.open || row.dataset.loaded) return;
-      row.dataset.loaded = 'true';
-      const detail = row.querySelector('.bank-detail');
-      detail.textContent = 'Загружаем платежи…';
-      try {
-        const body = { deal: row.dataset.key, scenario: query.scenario };
-        const response = await api('/api/portfolio/' + id + '/preview', {body});
-        detail.innerHTML = bucketView(response);
-      } catch (error) {
-        delete row.dataset.loaded;
-        detail.textContent = error.message;
+    const search = box.querySelector('[data-deal-search]');
+    if (search) search.oninput = () => {
+      clearTimeout(bankSearch);
+      if (data.page == null) {
+        const rows = [...box.querySelectorAll('.bank-deal')];
+        for (const row of rows) row.hidden = !row.dataset.key.includes(search.value.trim());
+        box.querySelector('[data-no-deals]').hidden = rows.some(row => !row.hidden);
+        return;
       }
+      ++bankRevision;
+      state.bankQuery.search = search.value.replace(/[^0-9-]/g, '').replace(/(?!^)-/g, '').slice(0, search.value.startsWith('-') ? 20 : 19);
+      state.bankQuery.page = 1;
+      bankSearch = setTimeout(() => { if (search.isConnected) void showBank('search'); }, 250);
     };
+    if (focus === 'search' && search) {
+      search.focus({preventScroll: true});
+      search.setSelectionRange(search.value.length, search.value.length);
+    }
+    if (focus === 'page') box.querySelector('.bank-deals').scrollIntoView({block: 'nearest'});
+    for (const button of box.querySelectorAll('[data-deal-page]')) button.onclick = () => {
+      state.bankQuery.page = Number(button.dataset.dealPage);
+      void showBank('page');
+    };
+    for (const row of box.querySelectorAll('.bank-deal')) {
+      const detail = row.querySelector('.bank-detail');
+      const payments = async paymentPage => {
+        detail.textContent = 'Загружаем платежи…';
+        try {
+          const body = { deal: row.dataset.key, scenario: query.scenario, paymentPage, paymentsOnly: true };
+          const response = await api('/api/portfolio/' + id + '/preview', {body});
+          detail.innerHTML = bucketView(response);
+          for (const button of detail.querySelectorAll('[data-payment-page]')) {
+            button.onclick = () => void payments(Number(button.dataset.paymentPage));
+          }
+        } catch (error) {
+          delete row.dataset.loaded;
+          detail.textContent = error.message;
+        }
+      };
+      row.ontoggle = () => {
+        if (!row.open || row.dataset.loaded) return;
+        row.dataset.loaded = 'true';
+        void payments(1);
+      };
+    }
   } catch (error) {
     if (revision === bankRevision) box.textContent = error.message;
   } finally {
@@ -937,7 +982,14 @@ studioScreen.addEventListener('change', async ({target}) => {
 
     await showBank();
   }
-  if (target.id === 'bankfile') document.getElementById('bank-results').hidden = Boolean(target.files.length);
+  if (target.id === 'flows-only') state.flowsOnly = target.checked;
+  if (target.id === 'bankfile') {
+    document.getElementById('bank-results').hidden = Boolean(target.files.length);
+    if (target.files.length) document.getElementById('demo-builder')?.removeAttribute('open');
+    state.bankError = '';
+    state.bankIssues = [];
+    document.getElementById('bank-feedback').replaceChildren();
+  }
 });
 
 async function calculateBank(form) {
@@ -945,20 +997,36 @@ async function calculateBank(form) {
   const file = form.elements.bankfile?.files[0];
   const work = state.workspace;
   const flowsOnly = document.getElementById('flows-only').checked;
+  ++bankRevision;
+  state.bankProgress = 'Загружаем CSV…';
   state.bankBusy = true;
+  state.bankIssues = [];
   state.bankError = '';
   state.bankResult = null;
   if (state.route === 'portfolio') history.replaceState(null, '', '#portfolio');
   try {
     if (form.id === 'bank-upload' && !file?.size) throw new Error('Выберите CSV со сделками.');
-    if (file?.size > 6000000) throw new Error('Выберите CSV до 6 МБ.');
+    if (file?.size > 1024 ** 3) throw new Error('Выберите CSV до 1 ГиБ.');
     render();
-    const body = file ? { text: await file.text() } : { workspaceId: work.id };
-    const result = await api('/api/portfolio', { body: { ...body, flowsOnly } });
+    let result = file ? await api('/api/portfolio?flowsOnly=' + flowsOnly, {file}) :
+      await api('/api/portfolio', {body: { workspaceId: work.id, flowsOnly }});
+    while (result.job) {
+      const job = await api('/api/job/' + result.job);
+      if (job.state === 'failed') throw Object.assign(new Error(job.message), { issues: job.issues });
+      if (job.state === 'ready') {
+        result = job.portfolio;
+        break;
+      }
+      state.bankProgress = job.message;
+      const feedback = document.getElementById('bank-feedback');
+      if (feedback) feedback.textContent = job.message;
+      await new Promise(resolve => setTimeout(resolve, 600));
+    }
     state.bankResult = { ...result, name: file?.name || work.filename };
     if (state.route === 'portfolio') history.replaceState(null, '', '#portfolio?result=' + result.id);
   } catch (error) {
     state.bankError = error.message;
+    state.bankIssues = error.issues ?? [];
   } finally {
     state.bankBusy = false;
     if (state.route === 'portfolio') render();
@@ -1594,7 +1662,7 @@ function action(element) {
   if (kind === 'new-run') {
     state.portfolioTab = 'builder';
     state.portfolioJob = state.generating ? state.portfolioJob : null;
-    navigate('portfolio');
+    navigate('portfolio', openBuilder);
   }
   if (kind === 'retry-portfolio' && state.portfolioJob?.retrySettings) {
     void runPortfolio(state.portfolioJob.retrySettings);

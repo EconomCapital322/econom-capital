@@ -1,7 +1,9 @@
 /* UI Figma: Colors 3263:9444, Typography 3263:9432, Elements 3263:9460. */
 :root, :host {
-  /* The palette swatch and the component blue differ in the source design. */
-  --color-primary: #1eaff7;
+  /* Brand sky blue stays in the logo and charts; filled controls use a deeper shade
+     shared with «Спектр» so white text stays readable. */
+  --color-brand: #1eaff7;
+  --color-primary: #16a6ef;
   --color-accent: #00b4fb;
   --color-background: #ffffff;
   --color-surface: #ffffff;

@@ -96,7 +96,6 @@ class RunService:
             else [],
         )
 
-
     def calculation_spec(self) -> CalculationSpec:
         try:
             return load_specification(self.settings.calculation.spec_file)

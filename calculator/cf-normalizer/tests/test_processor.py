@@ -319,7 +319,8 @@ def test_subsidy_profile_is_opt_in_and_respects_contract():
                   sub_rate_type_cd="FLOAT", sub_interest_rate="0.03", sub_float_indicator="CBKEY1M",
                   sub_payment_rule_period_cd="1M", sub_repricing_rule_period_cd="1M")
     for changes, expected in [({}, "FIXED"), ({"base_indicator_rate": "0"}, "FLOAT"),
-                              ({"repricing_rule_period_cd": "1M"}, "FLOAT"), ({"product": "X"}, "FLOAT")]:
+                              ({"repricing_rule_period_cd": "1M"}, "FLOAT"), ({"product": "X"}, "FLOAT"),
+                              ({"evr_product": "CREDIT"}, "FLOAT"), ({"account_cd": "123"}, "FLOAT")]:
         result = normalize_deals(deals({**source, **changes}), contractual_v3=True, product_rules=rules)
         assert result.deals["rate_type_cd"][0] == expected
         assert result.deals["sub_rate_type_cd"][0] == "FLOAT"

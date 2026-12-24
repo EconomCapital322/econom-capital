@@ -42,6 +42,8 @@ def pack(folder, periods, provenance, scenario='parallel_up'):
             names = list(FILES)
             if projection.is_file():
                 names.append(PROJECTION)
+                if (period.get('projection') or {}).get('source') == 'demo_reconstructed':
+                    dates[-1]['demoProjection'] = True
                 dates[-1]['projectionSha256'] = hashlib.sha256(projection.read_bytes()).hexdigest()
             for name in names:
                 entry = folder / day / name
@@ -140,6 +142,9 @@ def unpack(raw, folder, update):
         ids.update(contracts)
         periods.append({**metrics, **snapshot.source, **curve_metadata(curves), 'deals': len(contracts), 'flowRows': len(flows),
                         'curveSource': 'fixture' if curves.get('source') == 'synthetic_fixture' else 'imported'})
+        if PROJECTION in entries[day] and checks[day].get('demoProjection') is True:
+            periods[-1]['projection'] = {'indicator': 'CBKEY1M', 'source': 'demo_reconstructed',
+                                         'sha256': checks[day]['projectionSha256']}
     write_rows(folder / 'dataset.csv', dataset, dataset[0].keys())
     return {'source': 'historical', 'portfolioSource': classify(manifest.get('portfolioSource')), 'periods': periods,
             'scenario': scenario, 'uniqueDeals': len(ids), 'snapshotCount': len(dataset), 'method': METHOD}

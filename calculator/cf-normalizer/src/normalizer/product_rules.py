@@ -52,7 +52,7 @@ def apply_product_rule(row, rules, warnings):
     if rule is None:
         # Explicit opt-in for unclassified loans only. Never infer this from an ID or rate.
         rule = rules.get(("profile", SUBSIDY_PROFILE))
-        if (not rule or _text(row, "product") or _text(row, "account_cd")
+        if (not rule or _text(row, "product") or _text(row, "evr_product") or _text(row, "account_cd")
                 or _text(row, "rate_type_cd").upper() != "FLOAT"
                 or _text(row, "base_indicator").upper() != "CBKEY1M"
                 or not _text(row, "interest_payment")

@@ -50,6 +50,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--format", choices=("csv", "parquet", "arrow", "both"), default=None)
     parser.add_argument("--arrow-stream", action="store_true", help="передать Arrow IPC напрямую в stdin ядра")
     parser.add_argument("--flows-format", choices=("csv", "parquet", "arrow"), help="формат денежных потоков ядра")
+    parser.add_argument("--defer-discounting", action="store_true",
+                        help="Сохранить кривые для последующей оценки по бакетам без развёртки сценариев в CSV")
     parser.add_argument("--parquet-compression", choices=("none", "snappy", "zstd"), help="сжатие потоков Parquet")
     parser.add_argument("--cfcore", type=Path, help="путь к собранному C++-исполняемому файлу cfcore")
     parser.add_argument("--deal-base", type=Path, help="Excel с допущениями или CSV базы сделок")
@@ -92,6 +94,8 @@ def main(argv: list[str] | None = None) -> int:
         args.format = args.format or "csv"
     elif args.scenario_config or args.scenario_aggregate_only or args.curves_result or args.curves_run_id:
         parser.error("Новые параметры оценки требуют --scenario-mode")
+    if args.defer_discounting and (not args.curves_url or args.scenario_mode or args.curve_scenario != "all"):
+        parser.error("--defer-discounting требует --curves-url и --curve-scenario all без --scenario-mode")
     if args.curves_url and (args.cfcore is None or args.no_flows):
         parser.error('--curves-url требует --cfcore и запись денежных потоков')
     if args.curves_url and not args.format and not args.arrow_stream:
@@ -335,6 +339,9 @@ def main(argv: list[str] | None = None) -> int:
                     set_integration_status('failed', reason='CFCORE_INCOMPLETE', rejected=manifest['deals_failed'])
                     print(f"Оценка отменена. См. {core_dir / 'errors.csv'}", file=sys.stderr)
                     return 2
+                if args.defer_discounting:
+                    set_integration_status('curves_ready', **curve_reference)
+                    return 0
                 discount_flows(core_dir, result.deals.iter_rows(named=True), curve_result,
                                args.curve_scenario, flows_format=flows_format)
                 manifest['curves'] = curve_reference

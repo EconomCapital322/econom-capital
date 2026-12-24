@@ -484,6 +484,9 @@ def normalize_deals(
     duplicate_ids = _duplicate_ids(deals)
     explicit_portfolio_keys = _explicit_portfolio_keys(deals)
     use_external_fixings = use_external_fixings and not use_default_key_rate
+    columns = OUTPUT_COLUMNS_V3 if contractual_v3 else OUTPUT_COLUMNS_V2 if contractual_v2 else OUTPUT_COLUMNS
+    text_schema = {name: pl.String for name in columns}
+    batches = []
     accepted: list[dict[str, str | None]] = []
     rejected: list[dict[str, str | None]] = []
     portfolio_keys: dict[tuple[str, str], int] = {}
@@ -499,12 +502,16 @@ def normalize_deals(
                 use_external_fixings, contractual_v2, use_default_key_rate, contractual_v3, warnings
             ))
             notices.extend((accepted[-1]["deal_id"], field, code) for field, code in warnings)
+            # Do not retain millions of wide Python dictionaries alongside the input frame.
+            if len(accepted) == 8192:
+                batches.append(pl.DataFrame(accepted, schema=text_schema))
+                accepted.clear()
         except RowError as exc:
             rejected.append({"deal_id": _cell(row, "deal_id") or None, "reason_code": exc.code})
 
-    columns = OUTPUT_COLUMNS_V3 if contractual_v3 else OUTPUT_COLUMNS_V2 if contractual_v2 else OUTPUT_COLUMNS
-    text_schema = {name: pl.String for name in columns}
-    normalized = pl.DataFrame(accepted, schema=text_schema)
+    if accepted or not batches:
+        batches.append(pl.DataFrame(accepted, schema=text_schema))
+    normalized = pl.concat(batches, rechunk=False)
     quarantine = pl.DataFrame(rejected, schema={"deal_id": pl.String, "reason_code": pl.String})
     warnings = pl.DataFrame(notices, schema={"deal_id": pl.String, "field": pl.String,
                                             "warning_code": pl.String}, orient="row")

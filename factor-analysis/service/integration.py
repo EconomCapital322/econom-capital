@@ -149,7 +149,10 @@ def projection_for_snapshot(folder, day, contracts, snapshot, client, cache, sav
         source = "moex"
         if saved:
             if not nodes.is_file():
-                raise ValueError("Нет исходных точек MOEX для этого снимка. Повторите расчёт через API.")
+                nodes = cache / "demo" / f"{day}-{digest}.json"
+                if not nodes.is_file():
+                    raise ValueError("Нет исходных точек MOEX для этого снимка. Повторите расчёт через API.")
+                source = "demo_reconstructed"
             points = json.loads(nodes.read_text(encoding="utf-8"))
         else:
             points = client.input_rates(day)
@@ -251,16 +254,14 @@ def portfolio_history(settings, destination, progress):
             temporary = cache / f"{day}-{uuid4()}.tmp"
             temporary.write_bytes(raw)
             temporary.replace(cache / f"{day}.json")
-        fields = list(source.fieldnames)
-        if projection:
-            fields.extend(["v3_terms", "base_indicator"])
-            for contract in positions.values():
-                contract["v3_terms"] = "1"
-                contract["base_indicator"] = "CBKEY1M" if contract["rate_type_cd"] == "FLOAT" else ""
-        else:
-            for contract in positions.values():
-                contract.pop("v3_terms", None)
-                contract.pop("base_indicator", None)
+        # Every generated snapshot uses v3, regardless of the mix of fixed/floating loans.
+        # Generated deals have no bank-supplied accrued interest. A literal zero would
+        # discard the days since the previous coupon on a rolling report date.
+        fields = [*source.fieldnames, "v3_terms", "base_indicator"]
+        for contract in positions.values():
+            contract["v3_terms"] = "1"
+            contract["accrued_interest"] = ""
+            contract["base_indicator"] = "CBKEY1M" if contract["rate_type_cd"] == "FLOAT" else ""
         write_rows(input_path, positions.values(), fields,
                    delimiter=";")
         core_dir = folder / "core"

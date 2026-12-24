@@ -3,7 +3,7 @@ import { snapshotDates } from './portfolio-dates.mjs';
 
 const icon = (name) => `<svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-${name}"/></svg>`;
 
-export const pages = { analysis: 'Факторный анализ', scenarios: 'Стресс-сценарии', portfolio: 'Портфель', data: 'Данные и источники', curves: 'Кривые доходности' };
+export const pages = { curves: 'Кривые доходности', portfolio: 'Портфель', scenarios: 'Стресс-сценарии', analysis: 'Факторный анализ', data: 'Данные и источники' };
 const commonTabs = { timeline: 'Динамика', contributions: 'Вклады' };
 export const codes = { parallel_up: 'Общий рост ставок', parallel_down: 'Общее снижение ставок', steepener: 'Увеличение наклона кривой',
   flattener: 'Уменьшение наклона кривой', short_rate_up: 'Рост краткосрочных ставок', short_rate_down: 'Снижение краткосрочных ставок' };
@@ -280,6 +280,7 @@ function contributionRows(work) {
   const rows = bridge(work);
   return [...rows.slice(0, 2 + (work.report.structuralEffects?.length ?? 0)), ...work.report.factors.map((factor) => ({
     ...factor, key: 'factor:' + factor.key, label: titleOf(work, factor.key),
+    chartLabel: factor.key === 'discount_effect' && work.report.mode === 'valuation' ? 'Эффект кривой' : undefined,
   }))];
 }
 
@@ -362,12 +363,12 @@ function driverOverview(work, active) {
     </div>
     <div class="driver-links">
       <div class="driver-key"><b>№</b><span>Фактор</span><strong>Вклад${unit ? ', ' + esc(unit.trim()) : ''}</strong>
-        <em tabindex="0" title="Вклад со знаком в процентах от абсолютного изменения показателя. При нулевом изменении доля не определяется.">% от |Δ|</em></div>
-      ${rows.map(({ key, value, label }, index) => {
+        <em tabindex="0" title="Вклад со знаком в процентах от абсолютного изменения показателя. При нулевом изменении доля не определяется.">Доля изменения</em></div>
+      ${rows.map(({ key, value, label, chartLabel }, index) => {
         const part = change ? 100 * value / change : null;
         return `<button class="driver-row ${tone(value)}" type="button" data-action="factor" data-key="${esc(key)}"
           aria-pressed="${active === key}" aria-haspopup="dialog">
-          <b aria-hidden="true">${index + 1}</b><span>${esc(label)}</span>
+          <b aria-hidden="true">${index + 1}</b><span>${esc(label)}${chartLabel && chartLabel !== label ? `<small>На графике: ${esc(chartLabel)}</small>` : ''}</span>
           <strong>${delta(value, unit)}</strong><em>${delta(part, ' %')}</em>
           <i aria-hidden="true" style="--share:${50 * Math.abs(value) / max}%"></i>${icon('chevron')}
         </button>`;
@@ -477,7 +478,7 @@ function analysisHeader(state) {
     [['valuation', 'Расчётный'], ['ml', 'ML-анализ']], 'Сменить режим отчёта', generating) : '';
   return `<header class="overview-header">
     <div class="analysis-levels" role="group" aria-label="Факторный анализ">${levels}</div>
-    <div class="overview-tools">${originLabel(work)}${modes}
+    <div class="overview-tools">${originLabel(work)}${modes ? `<span class="mode-caption" aria-hidden="true">Метод</span>${modes}` : ''}
       <button class="button small" type="button" data-action="edit-parameters" aria-label="Изменить параметры" title="Изменить параметры">
         ${icon('sliders')}<span>Параметры</span></button>
     </div></header>`;
@@ -490,14 +491,14 @@ function reportSummary(work) {
   const numberKey = `${r.mode}:${r.target}:${r.scenario ?? 'base'}:${unit}`;
   const difference = resultDifference(r, changeUnit);
   const relative = relativeChange(r);
-  const period = (key, date) => `<div><dt><time datetime="${esc(date)}">${periodLabel(date)}</time></dt>
+  const period = (key, date) => `<div><dt><span class="period-role">${key === 'start' ? 'Начало' : 'Конец'}</span><time datetime="${esc(date)}">${periodLabel(date)}</time></dt>
     <dd tabindex="0" title="${fmt(r[key], unit)}">${numberMarkup(numberKey + ':' + key, r[key], unit, 'level')}</dd></div>`;
   const check = r.mode === 'ml'
     ? `<button type="button" class="quality-link" data-action="fact-source" data-key="#quality" title="Открыть проверку качества модели">${statusBadge(r.status)}${icon('chevron')}</button>`
     : statusBadge(r.status);
   return `<section class="report-summary" aria-label="Итог сравнения">
     <div class="report-hero">
-      <h1 aria-label="${esc(metricName(work))}">Изменение ${esc(metricName(work))}</h1>
+      <h2 class="hero-title" aria-label="${esc(metricName(work))}">Изменение ${esc(metricName(work))}</h2>
       <div class="hero-line"><strong class="hero-value" tabindex="0" title="${delta(r.change, changeUnit)}">${numberMarkup(numberKey + ':change', r.change, changeUnit, 'headline')}</strong>
       ${relative === null ? '' : `<span class="relative-change ${tone(relative)}" title="К началу периода">${delta(relative, ' %')}${relative ? icon('trend') : ''}</span>`}</div>
     </div>
@@ -518,7 +519,14 @@ export function analysisPage(state) {
           ${link('#data', 'Загрузить историю')}</div></div>
       <div><h2>Демонстрационный расчёт</h2><p class="sub">Синтетические сделки за семь дат и учебные кривые. Подключение к MOEX не требуется.</p>
         <button type="button" class="text-button" data-action="demo" ${state.generating ? 'disabled' : ''}>Рассчитать демопример${icon('arrow')}</button></div>
-      </section>`;
+      </section>
+      <section class="workflow" aria-labelledby="workflow-title"><h2 class="workflow-title" id="workflow-title">Как устроен расчёт</h2>
+        <ol class="workflow-steps">
+          <li><a href="#curves"><b>1</b><strong>Кривые доходности</strong><span>Ставки MOEX, базовая и шесть стрессовых кривых</span></a></li>
+          <li><a href="#portfolio"><b>2</b><strong>Портфель</strong><span>Сделки и договорные платежи на отчётные даты</span></a></li>
+          <li><a href="#scenarios"><b>3</b><strong>Стресс-сценарии</strong><span>PV базы и ΔPV для шести шоков ставок</span></a></li>
+          <li aria-current="step"><div><b>4</b><strong>Факторный анализ</strong><span>Что изменило NPV между двумя датами</span></div></li>
+        </ol></section>`;
   }
   const r = work.report;
   const header = analysisHeader(state);
@@ -528,9 +536,11 @@ export function analysisPage(state) {
     const menu = Object.entries(reportTabs(work)).map(([key, label]) =>
       `<button type="button" data-action="tab" data-key="${key}" aria-pressed="${tab === key}">${label}</button>`).join('');
     const content = `<div id="methodology-body">${methodologyContent(work)}</div>`;
-    return `<div class="report-layout research-view">${header}
+    return `<div class="report-layout research-view">${heading('Факторный анализ', method
+      ? 'Формулы, контрольные оценки и выгрузки текущего расчёта.'
+      : 'Сделки, вклады и денежные потоки в деталях. Выберите вкладку ниже.')}${header}
       <section class="report-sheet research-sheet">
-        <header class="report-header"><div><h1>${method ? 'Методика расчёта' : 'Подробный анализ'} · ${esc(metricName(work))}</h1>
+        <header class="report-header"><div><h2 class="report-title">${method ? 'Методика расчёта' : 'Подробный анализ'} · ${esc(metricName(work))}</h2>
           ${scope}</div>${assistantButton}</header>
         ${method ? `<section id="analysis-methodology">${content}</section>` : `
           <section id="analysis-tabs" aria-label="Детали факторного анализа">
@@ -540,11 +550,15 @@ export function analysisPage(state) {
           <details class="details technical" id="analysis-methodology"><summary>Методология и выгрузки</summary>${content}</details>`}
       </section></div>`;
   }
-  return `<div class="report-layout">${header}
+  const question = work.periods
+    ? `Что изменило ${esc(metricName(work))} с ${periodLabel(r.before)} по ${periodLabel(r.after)}. Нажмите на фактор, чтобы увидеть расчёт и пояснение.`
+    : `Какие факторы объясняют изменение показателя «${esc(metricName(work))}» между двумя датами.`;
+  return `<div class="report-layout">${heading('Факторный анализ', question)}${header}
     <div class="report-sheet overview-sheet">
       ${reportSummary(work)}
       <section class="attribution" id="waterfall">
-        <header class="chart-head"><h2 id="overview-chart-title">${reportChartTitles[chart]}</h2>
+        <header class="chart-head"><div class="chart-title"><h2 id="overview-chart-title">${reportChartTitles[chart]}</h2>
+          ${chart === 'timeline' ? '' : `<ul class="chart-key" aria-label="Обозначения"><li><i class="key-total"></i>Значение на дату</li><li><i class="key-up"></i>Увеличили показатель</li><li><i class="key-down"></i>Уменьшили показатель</li></ul>`}</div>
           <div class="chart-tools">
           ${segments('analysis-chart', chart, [['waterfall', 'Водопад'], ['contributions', 'Вклады'], ['timeline', 'Динамика']], 'Вид графика', false, 'bridge-chart')}
           ${expandChart('#bridge-chart')}</div></header>
@@ -1168,10 +1182,13 @@ function termLabel(label) {
   return label.replace(/(\d)([dmy])$/, (_, value, unit) => value + ' ' + units[unit]);
 }
 
+const discountMode = 'Стресс меняет только дисконтирование. Во всех семи сценариях график платежей одинаковый.';
+const demoProjectionNote = 'Для CBKEY1M использованы ставки, восстановленные из архивной базовой кривой для демо.';
+
 export function scenarioPage(state) {
   const { workspace: work } = state;
   const title = 'Стресс-сценарии';
-  if (!work?.periods?.length) return heading(title, '')
+  if (!work?.periods?.length) return heading(title, 'Как шесть шоков ставок меняют PV портфеля на выбранную дату.')
     + empty('Нужен портфель с рассчитанными потоками', 'Создайте тестовый портфель или загрузите архив со снимками калькулятора.',
       `<a href="#portfolio" data-action="new-run" class="button primary">Создать тестовый портфель</a>${uploadHistoryLink('Загрузить снимки')}`);
   const dates = work.periods.map((item) => item.date);
@@ -1186,7 +1203,7 @@ export function scenarioPage(state) {
   const scenarioNumber = (name, value, format) => numberMarkup(`${work.id}:${item.date}:${name}`, value, ' ₽', format);
   const buckets = (item.bucketDeltas?.[active.code] ?? []).filter((entry) => Math.abs(entry.value) >= 0.01)
     .map((entry) => ({ ...entry, label: termLabel(entry.label) }));
-  return heading(title, '', `<div class="page-actions">${originLabel(work)}${assistantButton}</div>`) + `
+  return heading(title, discountMode, `<div class="page-actions">${originLabel(work)}${assistantButton}</div>`) + `
     <section class="report-sheet stress-sheet" aria-label="Чувствительность к ставкам">
     <div class="scenario-toolbar toolbar"><label class="field">Отчётная дата<select id="scenario-date">${dateOpts(dates, item.date)}</select></label>
       <span class="scope-meta">${n(item.deals)} сделок · ${esc(curveSources[item.curveSource] ?? 'Сохранённый снимок')}</span>
@@ -1210,7 +1227,7 @@ export function scenarioPage(state) {
       <section class="rate-panel">
         <h2>Кривые ставок</h2>
         <ul class="legend"><li><i class="swatch"></i>Базовая</li><li><i class="swatch selected ${tone(active.delta)}"></i>${esc(codes[active.code])}</li></ul>
-        ${lineChart([{ name: 'Базовая', color: 'var(--chart-total)', points: plotted('base') },
+        ${lineChart([{ name: 'Базовая', color: 'var(--curve-base)', points: plotted('base') },
           { name: codes[active.code], color: active.delta < 0 ? 'var(--chart-negative)' : 'var(--chart-positive)', points: plotted(active.code), dash: '6 4', morph: true }],
           { title: 'Базовая и выбранная стрессовая кривые', unit: '%', xLabel: 'Срок (логарифмическая шкала)', yLabel: 'Доходность, % годовых', tall: true,
             domain: curveDomain, motionKey: `${work.id}:${item.date}:curves`, inspect: true })}
@@ -1361,10 +1378,50 @@ const bankFiles = [
 const scenarioName = code => code === 'base' ? 'Базовый' : codes[code] || code;
 const bankMoney = value => Number(value).toLocaleString('ru-RU', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' ₽';
 
+function bankPager(page, pages, field) {
+  if (!(pages > 1)) return '';
+  return `<div class="bank-pager"><strong>Страница ${n(page)} из ${n(pages)}</strong>
+    ${page > 2 ? `<button class="button" type="button" data-${field}="1">В начало</button>` : ''}
+    <button class="button" type="button" data-${field}="${page - 1}" ${page === 1 ? 'disabled' : ''}>Назад</button>
+    <button class="button" type="button" data-${field}="${page + 1}" ${page === pages ? 'disabled' : ''}>Далее</button>
+    ${page < pages - 1 ? `<button class="button" type="button" data-${field}="${pages}">В конец</button>` : ''}</div>`;
+}
+
+function bankNotices(data) {
+  const forecast = data.forecast || {};
+  const labels = {
+    INDEPENDENT_SUBSIDY_PROFILE: 'Для договора с отдельной плавающей субсидией клиентская ставка принята фиксированной. Проверьте условия договора.',
+    PRODUCT_RATE_TYPE_OVERRIDE: 'Применено правило продукта для клиентской ставки.',
+    ASSUMED_MONTHLY_RESET: 'Без явного графика принят ежемесячный пересмотр ставки.',
+    MISSING_PREPAYMENT_MODEL: 'Нет кода модели досрочного погашения. Использован договорный график.',
+    CONFLICTING_SUB_LIMITS_CLEARED: 'Противоречивые границы ставки субсидии сняты.',
+    FLAT_INDEX: 'Для будущих периодов применён постоянный индекс.',
+    MR8_MODEL_FROM_ACCOUNT: 'Модель MR8 определена по счёту.',
+    MR8_CONTRACT_RATE_USED: 'Для MR8 использована договорная ставка.',
+    ASSUMED_MR8_FIRST_YEAR_GRID: 'Для MR8 приняты даты досрочных погашений первого года.',
+    AMBIGUOUS_RATE_TYPE: 'Проверьте тип клиентской ставки.',
+    INVALID_ACCRUED_RECOMPUTED: 'Некорректный НКД рассчитан заново.',
+  };
+  const subsidy = data.warnings?.INDEPENDENT_SUBSIDY_PROFILE;
+  const warnings = Object.entries(data.warnings || {});
+  const flat = forecast.status === 'flat' || data.warnings?.FLAT_INDEX;
+  const source = forecast.source === 'moex' ? 'MOEX' : 'КБД Банка России';
+  return `${subsidy ? `<p class="status warn">В ${n(subsidy)} ${subsidy === 1 ? 'сделке' : 'сделках'} клиентская ставка принята фиксированной, субсидия остаётся плавающей. Проверьте условия договора.</p>` : ''}
+    ${flat ? '<p class="status warn">Для части расчёта применён постоянный индекс. Проверьте будущие купоны FLOAT.</p>' : ''}
+    ${forecast.status === 'projected' ? `<p class="note">Прогноз CBKEY1M · ${source} · ${day(data.report)}${forecast.beyondLastTenor ? ' · после последнего срока ставка постоянна' : ''}</p>` : ''}
+    ${warnings.length ? `<details class="bank-notices"><summary>Проверьте допущения расчёта · ${n(warnings.reduce((sum, [, count]) => sum + count, 0))}</summary>
+      <ul>${warnings.map(([code, count]) => {
+        const ids = data.warningSamples?.[code] || [];
+        return `<li>${esc(labels[code] || code)} ${n(count)}${ids.length ? ' · ID ' + ids.map(esc).join(', ') + (ids.length < count ? '…' : '') : ''}</li>`;
+      }).join('')}</ul></details>` : ''}`;
+}
+
 export function bucketView(data) {
   const pv = !data.flowsOnly;
-  const types = { PRINCIPAL: 'Основной долг', INTEREST: 'Проценты', SUBSIDY: 'Субсидия' };
-  return `<p class="note">${data.calendarMonths ? 'По месяцам · дата отчёта не сохранена' : 'По бакетам срока до платежа'} · раскройте для просмотра платежей</p>` +
+  const types = { PRINCIPAL: 'Основной долг', INTEREST: 'Проценты', SUBSIDY: 'Субсидия',
+    CLOSE: 'Погашение остатка', PREPAYMENT: 'Досрочное погашение', CAPITALIZATION: 'Капитализация' };
+  return bankPager(data.paymentPage, data.paymentPages, 'payment-page') +
+    `<p class="note">${data.paymentPages > 1 ? 'Суммы бакетов на этой странице · ' : ''}Раскройте бакет для просмотра платежей</p>` +
     data.buckets.map(([label, amount, value, rows]) => `<details class="bank-bucket">
       <summary>${esc(label)} · ${rows.length} плат. · CF ${bankMoney(amount)}${pv ? ' · PV ' + bankMoney(value) : ''}</summary>
       ${table([['Дата'],['Платёж'],['CF'],...(pv ? [['PV']] : [])], rows.map(([date,type,cf,v]) =>
@@ -1372,14 +1429,15 @@ export function bucketView(data) {
     </details>`).join('') || '<p>Нет платежей</p>';
 }
 
-function bankDeals(data) {
-  return `<section class="bank-deals"><h3>Сделки · ${data.ids.length}</h3>
-    <label class="field">Поиск по ID<input type="search" data-deal-search placeholder="Введите ID сделки"></label>
+function bankDeals(data, query) {
+  return `<section class="bank-deals"><h3>Сделки · ${n(data.total ?? data.ids.length)}</h3>
+    ${query.deal ? '' : `<label class="field">Поиск по ID<input type="search" data-deal-search maxlength="20" value="${esc(query.search || '')}" placeholder="Введите ID сделки"></label>`}
+    ${bankPager(data.page, data.pages, 'deal-page')}
     <div class="bank-list">${data.deals.map(([key,principal,interest,count,pv]) => `<details class="bank-deal" data-key="${esc(key)}">
       <summary><strong>№ ${esc(key)}</strong><span>Долг ${bankMoney(principal)}</span><span>Проценты ${bankMoney(interest)}</span>
       ${pv == null ? '' : `<span>PV ${bankMoney(pv)}</span>`}<span>Платежей: ${esc(count)}</span></summary>
       <div class="bank-detail" role="status"></div></details>`).join('')}</div>
-    <p hidden data-no-deals>Сделок с таким ID нет.</p></section>`;
+    <p ${data.deals.length ? 'hidden' : ''} data-no-deals>Сделок с таким ID нет.</p></section>`;
 }
 
 export function bankPlot(data, width, height) {
@@ -1399,7 +1457,7 @@ export function bankView(data, query, id) {
   const items = data.comparison;
   const select = (name, label, options) => `<label class="field">${label}<select data-bank="${name}">${options}</select></label>`;
   const months = data.months.map(row => row[0]);
-  return `<div class="bank-filters" data-native-select>
+  return `${bankNotices(data)}<div class="bank-filters" data-native-select>
     ${select('deal', 'Сделка', option('', 'Весь портфель', deal) + data.ids.map(key => option(key, key, deal)).join(''))}
     ${items.length ? select('scenario', 'Сценарий PV', items.map(([key]) => option(key, scenarioName(key), scenario)).join('')) : ''}
 
@@ -1411,17 +1469,21 @@ export function bankView(data, query, id) {
       <button type="button" class="button" data-reset>Весь период</button>
       <button type="button" class="button" data-enlarge aria-pressed="false">Развернуть</button>
     </div>
-    <p class="note">CF · договорные платежи${items.length ? ' с учётом стороны сделки · PV · приведённая стоимость' : ''}</p>
+    <p class="note">CF · чистые платежи с учётом стороны сделки${items.length ? ' · PV · приведённая стоимость' : ''}</p>
     <div class="bank-plot"></div><p class="note">Потяните нижний край графика, чтобы изменить высоту.</p></section>
     ${items.length ? `<section><h3>Сценарии · изменение PV к базе</h3>
+      <p class="note">${discountMode}</p>
       ${bars(items.map(([key,,delta]) => ({label: scenarioName(key), value: Number(delta)})), {unit:' ₽',label:'Изменение PV'})}
     </section>` : ''}
     ${items.length ? `<details class="bank-comparison"><summary>Сравнение сценариев в рублях</summary>
       ${table([['Сценарий'],['PV'],['Изменение к базе']], items.map(([key,pv,delta]) =>
         `<tr><td>${esc(scenarioName(key))}</td><td>${bankMoney(pv)}</td><td>${bankMoney(delta)}</td></tr>`), 'Сравнение сценариев')}</details>` : ''}
-    ${bankDeals(data)}
-    <details><summary>Скачать полные таблицы CSV</summary><div class="bank-downloads">${files.map(([key,label]) =>
-      `<a class="button" download href="/api/portfolio/${id}/${key}.csv">${label} ↓ CSV</a>`).join('')}</div></details>`;
+    ${bankDeals(data, query)}
+    <details><summary>Скачать полные таблицы портфеля</summary>
+      <p class="note">Parquet занимает меньше места. CSV загружается по частям. Выгрузка включает весь портфель.</p>
+      ${files.map(([key,label]) => `<div class="bank-downloads"><strong>${label}</strong>
+        ${(data.report ? ['parquet', 'csv'] : ['csv']).map(ext =>
+          `<a class="button" download aria-label="${label} · ${ext === 'csv' ? 'CSV' : 'Parquet'}" href="/api/portfolio/${id}/${key}.${ext}">↓ ${ext === 'csv' ? 'CSV' : 'Parquet'}</a>`).join('')}</div>`).join('')}</details>`;
 }
 
 function bankCalculator(state) {
@@ -1430,14 +1492,19 @@ function bankCalculator(state) {
   const disabled = state.bankBusy || state.generating ? 'disabled' : '';
   return `<section class="panel bank-calculator">
     <h2>Расчёт по CSV</h2>
-    <p class="note">Сделки в рублях на одну отчётную дату · CSV в UTF-8 до 6 МБ. Кривые и стресс-сценарии подбираются автоматически.</p>
-    <label class="check"><input type="checkbox" id="flows-only"> Только денежные потоки без кривых и PV</label>
+    <p class="note">Сделки в рублях на одну дату · CSV в UTF-8 до 1 ГиБ. Условия сделок и кривые для PV определяются по файлу. ${discountMode}</p>
+    <label class="check"><input type="checkbox" id="flows-only" ${state.flowsOnly ? 'checked' : ''} ${disabled}> Только денежные потоки без дисконтирования и PV</label>
+    <p class="note">В этом режиме для прогноза CBKEY1M возможен запрос ставок Банка России. При их отсутствии индекс остаётся постоянным.</p>
     ${work?.source === 'imported' ? `<form id="bank-current"><button type="submit" class="button primary" ${disabled}>Рассчитать ${esc(work.filename)}</button></form>` : ''}
     <form class="upload-form" id="bank-upload">
       ${filePicker('bankfile', work?.source === 'imported' ? 'Другой файл сделок' : 'Файл сделок', '.csv,text/csv')}
       <button type="submit" class="button ${work?.source === 'imported' ? '' : 'primary'}" disabled>Рассчитать CSV</button>
     </form>
-    <div role="status">${state.bankBusy ? 'Получаем кривые и рассчитываем потоки…' : esc(state.bankError || '')}</div>
+    <div id="bank-feedback" role="status">${state.bankBusy ? esc(state.bankProgress || 'Рассчитываем потоки…') : esc(state.bankError || '')}
+      ${state.bankIssues?.length ? table([['ID сделки'], ['Этап'], ['Поле'], ['Причина']], state.bankIssues.map(issue =>
+        `<tr><th scope="row">${esc(issue.dealId || '—')}</th><td>${issue.stage === 'normalization' ? 'Проверка CSV' : 'Расчёт'}</td>
+        <td>${esc(issue.field || '—')}</td><td>${esc(issue.reason)} <code>${esc(issue.code)}</code></td></tr>`), 'Ошибки сделок') : ''}
+    </div>
 
     <div id="bank-results"></div>
   </section>`;
@@ -1464,7 +1531,8 @@ export function portfolioPage(state) {
         <button class="button" type="button" data-action="curve-revalue" ${state.generating ? 'disabled' : ''}>Переоценить портфель</button>` : ''}
       <button class="text-button" type="button" data-action="curve-clear">Снять выбор</button></div>` : '';
     return title + progress + selection + `<section class="panel holdings" id="portfolio-holdings" data-date="${date.date}"><header class="panel-head holdings-head"><div><h2>Состав портфеля</h2>
-      <p class="note" data-holdings-date>${holdingsDateNote(date)}</p></div>
+      <p class="note" data-holdings-date>${holdingsDateNote(date)}</p>
+      ${work.periods.some(p => p.projection?.source === 'demo_reconstructed') ? `<p class="note">${demoProjectionNote}</p>` : ''}</div>
       <div class="data-actions">${link(exportUrl(work, date.date + '/calculator_input.csv'), 'CSV для калькулятора')}
         <a class="button small" href="#analysis" data-action="overview">Открыть факторный анализ</a></div></header>
       <div class="holdings-periods" role="group" aria-label="Снимки портфеля по датам и PV базы">${work.periods.map((period) => {
@@ -1504,7 +1572,7 @@ export function portfolioPage(state) {
   const previous = last?.curveSource;
   const uniform = ['fixture', 'saved'].includes(previous) && work.periods.every(period => period.curveSource === previous);
   const curve = settings.curveSource ?? (uniform ? previous : 'api');
-  return title + progress + `<details id="demo-builder"><summary>Создать тестовый портфель</summary>
+  return title + progress + `<details id="demo-builder" ${!state.bankResult ? 'open' : ''}><summary>Создать тестовый портфель</summary>
     <p class="note">Генератор создаёт вымышленные сделки на несколько дат для сравнения. Настройки не влияют на расчёт вашего CSV.</p>
     <div class="portfolio-layout">
     <form class="panel builder" id="generate-form">
@@ -1707,7 +1775,7 @@ export function dataPage(state) {
     ${link(exportUrl(work, 'history.zip'), 'Скачать историю ZIP')}</div>
     ${table([['Дата'], ['Сделок', 'num'], ['Строк платежей', 'num'], ['Источник кривых'], ['Выгрузки']],
       work.periods.map((period) => `<tr><th scope="row">${day(period.date)}</th><td class="num">${n(period.deals)}</td><td class="num">${n(period.flowRows)}</td>
-        <td>${esc(curveSources[period.curveSource] ?? 'Сохранённый снимок')}</td>
+        <td>${esc(curveSources[period.curveSource] ?? 'Сохранённый снимок')}${period.projection?.source === 'demo_reconstructed' ? `<p class="note">${demoProjectionNote}</p>` : ''}</td>
         <td class="table-links"><a href="${exportUrl(work, period.date + '/calculator_input.csv')}">Вход</a> <a href="${esc(snapshotUrl(work, period))}">Кривые</a>
         <a href="${exportUrl(work, period.date + '/cashflows.csv')}">Потоки</a> <a href="${exportUrl(work, period.date + '/discounted_deal_summary.csv')}">PV</a></td></tr>`), 'Источники расчёта')}
     <details class="details"><summary>Идентификаторы расчётов и контрольные суммы</summary>

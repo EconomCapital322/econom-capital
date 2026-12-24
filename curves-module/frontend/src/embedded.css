@@ -33,7 +33,7 @@
   --page-line: var(--rule);
   --page-focus: var(--accent-focus);
   --page-focus-shadow: 0 0 0 3px var(--accent-soft);
-  --chart-base: var(--chart-total);
+  --chart-base: var(--curve-base);
   --chart-parallel-up: var(--curve-up);
   --chart-parallel-down: var(--curve-up);
   --chart-steepener: var(--curve-slope);
@@ -50,8 +50,8 @@
 
 .curve-app::before { content: none; }
 .curve-app .curve-page { display: block; padding: 0; }
-.curve-page__heading h1 { font: 660 var(--type-page)/1.22 var(--font-heading); letter-spacing: -.032em; }
-.curve-page__heading p { margin-top: 5px; font-size: var(--curve-subtitle-size); font-weight: 400; }
+.curve-page__heading h1 { font: 700 var(--type-page)/1.12 var(--font-heading); letter-spacing: -.025em; }
+.curve-page__heading p { margin-top: 8px; color: var(--muted); font-size: clamp(14px, 1.15vw, 17px); font-weight: 500; }
 .curve-archive-head { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: var(--s3); margin-bottom: var(--s5); }
 .curve-archive-head .curve-page__heading { margin: 0; min-width: 0; }
 .calculation-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s3); margin-bottom: var(--s4); }
@@ -62,16 +62,18 @@
   flex-wrap: wrap;
   gap: var(--s3) var(--s5);
   min-height: 0;
-  padding: var(--s3) var(--s4);
+  padding: var(--s4) var(--s5);
   margin: 0;
-  border: 1px solid var(--rule);
+  border: 1px solid transparent;
   border-radius: var(--curve-panel-radius);
-  background: var(--surface);
+  background: var(--curve-controls-bg);
 }
 .parameters-control { flex: 1; }
 .parameters-control__value { gap: 10px; }
-.curve-app .form-label, .parameters-control__label { color: var(--muted-strong); font-size: var(--type-label); }
-.report-date__trigger, .run-history__trigger { min-height: var(--control-height); padding: 7px var(--s3); border: 1px solid var(--control-line); border-radius: var(--control); font-size: var(--type-body); }
+.curve-app .form-label, .parameters-control__label { color: var(--accent-dark); font-size: var(--type-label); font-weight: 550; }
+.report-date__trigger, .run-history__trigger { min-height: 44px; padding: 8px 14px; border: 1px solid var(--control-line); border-radius: 14px; background: var(--surface); font-size: var(--type-body); font-weight: 500; }
+.run-history__trigger { border-radius: var(--pill); padding-inline: 16px 14px; }
+.report-date__trigger:hover, .run-history__trigger:hover { border-color: var(--brand); }
 .date-calendar { width: min(300px, calc(100vw - 42px)); border-radius: var(--glass-inner-radius); }
 .date-calendar__day[aria-pressed="true"] { color: #fff; background: var(--accent-solid); }
 .run-history__label { font-size: var(--type-body); }
@@ -79,7 +81,7 @@
 .run-history__trigger svg { transition-duration: var(--fast); }
 
 .parameter-values { gap: 0 6px; }
-.pencil-button { width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--radius-sm); color: var(--accent-dark); background: var(--accent-soft); }
+.pencil-button { width: 36px; height: 36px; padding: 0; border: 0; border-radius: 10px; color: var(--accent-dark); background: var(--accent-soft); }
 .pencil-button:hover:not(:disabled) { background: var(--accent-line); }
 .app-button {
   --bs-btn-bg: var(--accent-solid);
@@ -92,10 +94,10 @@
   --bs-btn-active-color: #fff;
   --bs-btn-active-border-color: var(--accent-hover);
   --bs-btn-border-width: 1px;
-  --bs-btn-border-radius: var(--control);
+  --bs-btn-border-radius: var(--pill);
   --bs-btn-font-size: var(--type-label);
-  --bs-btn-font-weight: 620;
-  --bs-btn-padding-x: var(--s4);
+  --bs-btn-font-weight: 600;
+  --bs-btn-padding-x: 18px;
   --bs-btn-padding-y: 8px;
 }
 .app-button--outline {
@@ -103,22 +105,24 @@
   --bs-btn-hover-bg: var(--accent-soft);
   --bs-btn-color: var(--accent-dark);
   --bs-btn-hover-color: var(--accent-dark);
-  --bs-btn-border-color: var(--control-line);
-  --bs-btn-hover-border-color: var(--accent);
+  --bs-btn-border-color: var(--accent-line);
+  --bs-btn-hover-border-color: var(--brand);
+  --bs-btn-border-width: 1.5px;
 }
 .app-button { transition-duration: var(--fast); }
 .app-button:active:not(:disabled) { transform: translateY(1px) scale(.987); }
-.curve-app .run-calculation { align-self: end; width: auto; min-height: var(--control-height); padding-inline: var(--s3); font-size: var(--type-label); white-space: normal; }
+.curve-app .run-calculation { align-self: end; width: auto; min-height: 44px; margin-inline-start: auto; padding-inline: 26px; font-size: 15px; font-weight: 600; white-space: normal; box-shadow: 0 8px 20px -12px var(--brand); }
 .curve-app .run-calculation:disabled { --bs-btn-disabled-bg: var(--accent-solid); --bs-btn-disabled-color: #fff; }
 .curve-app .curve-preparation-error { padding: 10px 13px; border-radius: var(--control); background: var(--error-bg); }
 .curve-app .curve-preparation-error .run-calculation { margin-inline-start: auto; }
 .calculation-hint, .calculation-status { margin: 0 0 12px; }
 .curve-status, .data-availability { margin: 0; padding: 0; color: var(--muted-strong); font-size: 13px; }
-.curve-status { padding: 13px 0; border-top: 1px solid var(--rule); }
+.curve-status { display: inline-flex; align-items: center; gap: 8px; margin: 2px 0 12px; padding: 5px 12px; border-radius: var(--pill); background: var(--surface); border: 1px solid var(--glass-edge); color: var(--muted-strong); font-weight: 550; }
+.curve-status::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--brand); }
 .curve-result-message { margin: 0 0 10px; color: var(--muted-strong); overflow-wrap: anywhere; font-size: 13px; }
 .curve-result-message[role="alert"] { color: var(--negative); }
 .results-region { min-width: 0; margin: 0 0 12px; }
-.results-panel { border: 1px solid var(--rule); border-radius: var(--curve-panel-radius); background: var(--surface); }
+.results-panel { border: 1px solid var(--glass-edge); border-radius: var(--curve-panel-radius); background: var(--surface); box-shadow: var(--sheet-shadow); }
 .curve-app .results-panel--graph { height: auto; }
 .curve-app .results-panel--graph > [role="tabpanel"] { display: block; overflow: visible; }
 .curve-app .results-panel--table { height: 460px; }
@@ -149,10 +153,12 @@
   z-index: 2;
   color: var(--ink);
   background: var(--table-heading);
-  font-weight: 620;
+  font-weight: 550;
   border-radius: 0;
-  border-bottom: 1px solid var(--control-line);
+  border-bottom: 0;
 }
+.curve-table thead th:first-child { border-start-start-radius: 12px; border-end-start-radius: 12px; }
+.curve-table thead th:last-child { border-start-end-radius: 12px; border-end-end-radius: 12px; }
 .curve-table tbody tr + tr > * { border-top: 1px solid var(--rule); }
 .curve-table tbody tr:nth-child(even) > * { background: var(--surface-subtle); }
 .curve-table tbody tr:is(:hover, :focus-within) > * { background: var(--surface-hover); }
@@ -167,39 +173,40 @@
   flex-wrap: wrap;
   gap: 10px;
   min-height: 0;
-  padding: var(--s3) var(--s5);
-  margin-bottom: var(--s3);
-  border-bottom: 1px solid var(--rule);
+  padding: var(--s4) var(--s5) var(--s3);
+  margin-bottom: var(--s2);
+  border-bottom: 0;
 }
-.results-panel h2 { font: 650 var(--type-heading)/1.25 var(--font-ui); letter-spacing: -.027em; }
+.results-panel h2 { font: 700 clamp(20px, 1.8vw, 26px)/1.2 var(--font-heading); letter-spacing: -.02em; }
 .results-view-tabs {
   padding: 3px;
-  border: 1px solid var(--rule);
-  border-radius: var(--control);
+  border: 0;
+  border-radius: var(--pill);
   background: var(--surface-subtle);
 }
 .results-view-tabs::before {
   inset: 3px auto 3px 3px;
   width: calc(50% - 3px);
-  border: 1px solid var(--accent-line);
-  border-radius: var(--radius-sm);
-  background: var(--accent-soft);
+  border: 0;
+  border-radius: var(--pill);
+  background: var(--accent-solid);
+  box-shadow: 0 4px 12px -6px var(--brand);
   transition: transform var(--motion-tab) var(--ease-ui);
 }
 .results-view-tabs .nav-link {
-  width: 82px;
-  height: 32px;
+  width: 96px;
+  height: 34px;
   padding: 4px var(--s2);
-  border-radius: var(--radius-sm);
+  border-radius: var(--pill);
   color: var(--muted-strong);
   font-size: var(--type-label);
   font-weight: 595;
   line-height: 1.5;
   transition: color var(--fast) ease;
 }
-.results-view-tabs .nav-link.active { color: var(--accent-dark); }
+.results-view-tabs .nav-link.active { color: #fff; font-weight: 620; }
 .result-export { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
-.result-export .app-button { gap: 6px; min-height: var(--control-height); width: auto; border-radius: var(--control); font-size: var(--type-label); }
+.result-export .app-button { gap: 6px; min-height: var(--control-height); width: auto; border-radius: var(--pill); font-size: var(--type-label); white-space: nowrap; }
 .result-export img { width: 14px; }
 .curve-chart { padding: var(--s1) var(--s5) 0; overflow: visible; }
 .curve-chart__plot, .curve-chart svg { min-width: 0; }
@@ -207,7 +214,7 @@
 .curve-chart__plot > svg { height: 100%; }
 .curve-chart__plot > svg > g:not(.curve-crosshair) > path { stroke-dasharray: 4 4; }
 .curve-scale { margin-block: 4px 10px; }
-.curve-scale button { border-color: var(--rule); border-radius: var(--control); }
+.curve-scale button { border-color: var(--control-line); border-radius: var(--pill); }
 .curve-chart text { font: var(--type-caption) var(--font-ui); }
 .curve-chart__tooltip { max-width: min(85%, 280px); padding: var(--s2) var(--s3); color: var(--ink); font-size: var(--type-caption); }
 .curve-chart__tooltip small { display: block; margin-top: 4px; font-size: 11px; color: var(--muted-strong); }
@@ -220,20 +227,20 @@
 .curve-legend-toggle { display: inline-flex; align-items: center; gap: 8px; width: auto; min-height: 36px; margin: 4px 15px 0; color: var(--accent-dark); font-size: 13px; }
 .curve-legend[hidden] { display: none; }
 .scenario-option { font-size: 14px; gap: 7px; }
-.scenario-option span { justify-content: start; min-height: 30px; padding: 3px var(--s2); border-radius: var(--radius-sm); }
-.scenario-option[aria-pressed="true"] span { color: var(--accent-dark); border-color: var(--accent-line); }
+.scenario-option span { justify-content: start; min-height: 30px; padding: 3px 12px; border-radius: var(--pill); }
+.scenario-option[aria-pressed="true"] span { color: var(--accent-dark); border-color: var(--accent-line); background: var(--accent-soft); }
 .scenario-option:has(input:focus-visible) span { outline: 2px solid var(--accent); outline-offset: 1px; }
 .source-curve-toggle { color: var(--accent-dark); }
 .curve-table { font-variant-numeric: tabular-nums; }
 .result-parameters, .results-panel--table .result-parameters { margin: 13px 16px; color: var(--muted-strong); }
-.curve-integration { display: grid; justify-items: start; gap: 12px; margin-top: 16px; }
+.curve-integration { display: grid; justify-items: start; gap: 12px; margin-top: 12px; padding: var(--s4) var(--s5); border: 1px solid var(--glass-edge); border-radius: var(--curve-panel-radius); background: var(--surface); }
 .curve-integration p { margin: 6px 0; font-size: 13px; color: var(--muted-strong); }
 .curve-integration summary { color: var(--accent-dark); cursor: pointer; font-size: 13px; }
 .curve-integration code { overflow-wrap: anywhere; }
 .curve-archive-back { margin: 0; }
-.parameters-modal .modal-content { border-radius: var(--glass-radius); }
-.parameters-modal .modal-title { font: 600 var(--type-heading)/1.3 var(--font-heading); }
-.parameters-modal .app-button { min-height: 40px; border-radius: var(--control); color: var(--bs-btn-color); font-size: 13px; }
+.parameters-modal .modal-content { border-radius: var(--radius); }
+.parameters-modal .modal-title { font: 700 24px/1.25 var(--font-heading); letter-spacing: -.02em; }
+.parameters-modal .app-button { min-height: 46px; border-radius: var(--pill); color: var(--bs-btn-color); font-size: 15px; }
 .parameters-modal .dialog-close { color: var(--muted-strong); border-radius: var(--radius-sm); }
 .parameters-modal .dialog-close:hover { background-color: var(--accent-soft); color: var(--accent-dark); }
 .parameters-backdrop { --bs-backdrop-bg: var(--glass-veil); --bs-backdrop-opacity: 1; }
@@ -320,3 +327,24 @@
   .scenario-option, .scenario-option span { min-height: 44px; }
   .scenario-option { font-size: 13px; }
 }
+
+/* Source line under the results: a quiet status row. */
+.data-availability { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; padding: 4px 4px 0; }
+.data-availability > span:first-child { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); font-weight: 550; }
+.data-availability > span:first-child::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--brand); }
+.calculation-hint { padding: 10px 14px; border-radius: 14px; background: var(--accent-soft); color: var(--accent-dark); font-size: 13px; }
+/* Table view: inset like the graph, caption aligned with the panel padding. */
+.curve-app .results-panel--table .curve-table { margin-inline: var(--s5); width: auto; }
+.curve-table caption { caption-side: top; padding: 0 0 10px; color: var(--muted-strong); font-size: var(--type-caption); font-weight: 550; }
+.curve-table tbody tr:nth-child(even) > * { background: var(--surface); }
+.curve-table tbody tr + tr > * { border-top-color: var(--rule); }
+@container curve-ui (max-width: 550px) {
+  .curve-app .results-panel--table .curve-table { margin-inline: 8px; }
+}
+.curve-presets { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-inline-start: 4px; vertical-align: middle; }
+.curve-presets button { min-height: 30px; padding: 3px 14px; border: 1.5px solid var(--accent-line); border-radius: var(--pill); background: var(--surface); color: var(--accent-dark); font-size: 13px; font-weight: 600; transition: background-color var(--fast) ease, color var(--fast) ease; }
+.curve-presets button:hover { border-color: var(--brand); }
+.curve-presets button[aria-pressed="true"] { border-color: var(--accent-solid); background: var(--accent-solid); color: #fff; }
+.curve-legend-hint { display: inline-block; margin: 0 0 0 4px; color: var(--muted); font-size: 12.5px; }
+.result-export .app-button { min-width: 0; min-height: var(--control-height); padding-inline: 16px; }
+.curve-integration__title { margin: 0; font: 650 17px/1.3 var(--font-heading); letter-spacing: -.01em; }
