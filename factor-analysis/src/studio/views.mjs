@@ -3,7 +3,7 @@ import { snapshotDates } from './portfolio-dates.mjs';
 
 const icon = (name) => `<svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-${name}"/></svg>`;
 
-export const pages = { curves: 'Кривые доходности', portfolio: 'Портфель', scenarios: 'Стресс-сценарии', analysis: 'Факторный анализ', data: 'Данные и источники' };
+export const pages = { analysis: 'Факторный анализ', portfolio: 'Портфель', scenarios: 'Стресс-сценарии', curves: 'Кривые доходности', data: 'Данные и источники' };
 const commonTabs = { timeline: 'Динамика', contributions: 'Вклады' };
 export const codes = { parallel_up: 'Общий рост ставок', parallel_down: 'Общее снижение ставок', steepener: 'Увеличение наклона кривой',
   flattener: 'Уменьшение наклона кривой', short_rate_up: 'Рост краткосрочных ставок', short_rate_down: 'Снижение краткосрочных ставок' };

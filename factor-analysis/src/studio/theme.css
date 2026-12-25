@@ -173,76 +173,89 @@ dialog[data-glass], #assistant-drawer, #factor-drawer { border-radius: var(--rad
 .portfolio-preview .details { border-top-color: color-mix(in srgb, var(--brand) 22%, transparent); }
 
 /* ---------------------------------------------------------------------------
- * Calm product pass. One surface level for content, flat canvas, no glass,
- * no pills on every control, neutral labels and a single sky accent for actions.
+ * Figma pass: «Кривые доходности», «Результаты», «Смена параметров сценариев».
+ * Sky #1EAFF7 is the one action colour: filled pills for main actions, 2px sky
+ * outline pills for secondary ones. Labels are sky. Fields are #EEF3F6 with a
+ * #DEE2E6 hairline. Cards are white with a 3px #F5F5F5 frame, no shadow.
  * ------------------------------------------------------------------------- */
-:root { --field-bg: #f3f6f9; --field-bg-hover: #edf2f6; --card-shadow: 0 1px 2px #10283c0a, 0 2px 8px -4px #10283c0f; --btn-radius: 10px; }
-:root[data-theme="dark"] { --field-bg: #14202c; --field-bg-hover: #182736; --card-shadow: 0 1px 2px #0005; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --field-bg: #14202c; --field-bg-hover: #182736; --card-shadow: 0 1px 2px #0005; } }
+:root {
+  --fig-sky: #1eaff7; --fig-sky-hover: #12a2ea; --fig-sky-tint: rgba(0, 180, 251, .1);
+  --fig-ink: #35373a; --fig-muted: #848891; --fig-tray: #f5f5f5; --fig-frame: #f5f5f5;
+  --fig-field: #eef3f6; --fig-field-line: #dee2e6; --fig-chip-line: #d5dae0;
+  --ink: #35373a; --muted: #6e7889; --muted-strong: #555a63; --accent-dark: #129fe6; --accent: #129fe6;
+}
+:root[data-theme="dark"] {
+  --fig-sky: #2bb6fa; --fig-sky-hover: #4cc2fb; --fig-sky-tint: rgba(43, 182, 250, .14);
+  --fig-ink: #e7edf3; --fig-muted: #93a0ae; --fig-tray: #142130; --fig-frame: #1d2c3b;
+  --fig-field: #162433; --fig-field-line: #2a3c4f; --fig-chip-line: #34485c;
+  --ink: #e7edf3; --muted: #93a0ae; --muted-strong: #b4c0cc; --accent-dark: #4cc2fb; --accent: #4cc2fb;
+}
 
-body { background: var(--canvas); }
-
-/* Navigation: an opaque bar, no frosted glass. */
+/* Navigation: opaque bar, no frosted glass. */
 .navigation-shell, :root:not([data-transparency="reduced"]) .navigation-shell {
   background-color: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none;
-  border: 1px solid var(--rule); border-radius: 14px; box-shadow: var(--card-shadow);
+  border: 3px solid var(--fig-frame); border-radius: 20px; box-shadow: none;
 }
-.workspace-nav a, .rail-action { border-radius: var(--btn-radius); }
-.workspace-nav a[aria-current="page"] { color: var(--ink); font-weight: 620; }
-.workspace-nav .selection-pill, .workspace-nav:not([data-indicator-ready]) a[aria-current="page"] { border-radius: var(--btn-radius); background: var(--accent-soft); }
-.rail-action[data-action="commands"] { border-radius: var(--btn-radius); background: var(--field-bg); border-color: transparent; }
-.rail-action[data-action="open-global-assistant"], #assistant-restore { border-radius: var(--btn-radius); border: 1px solid var(--control-line); color: var(--ink); }
-.rail-action[data-action="open-global-assistant"] svg, #assistant-restore svg, .button.assistant-button svg { color: var(--brand-strong); }
+.workspace-nav a { border-radius: var(--pill); }
+.workspace-nav a[aria-current="page"] { color: #fff; font-weight: 600; }
+.workspace-nav .selection-pill, .workspace-nav:not([data-indicator-ready]) a[aria-current="page"] { border-radius: var(--pill); background: var(--fig-sky); }
+.rail-action[data-action="commands"] { border-radius: var(--pill); border-color: var(--fig-field-line); background: var(--fig-field); }
+.rail-action[data-action="open-global-assistant"], #assistant-restore { border-radius: var(--pill); border: 2px solid var(--fig-sky); color: var(--fig-sky); background: var(--surface); }
+.rail-action[data-action="open-global-assistant"]:hover, #assistant-restore:hover { background: var(--fig-sky-tint); }
 
-/* Cards: one level. Hairline border and a shadow you only notice when it is gone. */
-.report-sheet, .empty, .research-sheet, .holdings, .data-import, .scenario-buckets, .portfolio-layout > .builder, .portfolio-layout > .portfolio-preview {
-  border: 1px solid var(--rule); border-radius: 16px; box-shadow: var(--card-shadow);
+/* Cards: white, 3px light frame, no shadow (Figma «Результаты»). */
+.report-sheet, .empty, .research-sheet, .holdings, .scenario-buckets, .portfolio-layout > .builder, .portfolio-layout > .portfolio-preview {
+  border: 3px solid var(--fig-frame); border-radius: 20px; box-shadow: none; background: var(--surface);
 }
-.scenario-buckets { background: var(--surface); }
 
-/* Buttons: 10px corners. Primary is the only filled colour; everything else is quiet. */
-.button, .icon-button { border-radius: var(--btn-radius); }
-.button { border-color: var(--control-line); color: var(--ink); }
-.button:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--control-line); color: var(--ink); }
-.button.primary { color: #fff; box-shadow: none; }
-.button.assistant-button { border: 1px solid var(--control-line); color: var(--ink); }
-.button.assistant-button:hover:not(:disabled) { border-color: var(--control-line); background: var(--surface-hover); }
+/* Buttons: pills. Main action filled sky, every other button a sky outline. */
+.button, .icon-button { border-radius: var(--pill); }
+.button { border: 2px solid var(--fig-sky); background: var(--surface); color: var(--fig-sky); font-weight: 600; }
+.button:hover:not(:disabled) { border-color: var(--fig-sky); background: var(--fig-sky-tint); color: var(--fig-sky); }
+.button.primary { border-color: var(--fig-sky); background-color: var(--fig-sky); color: #fff; box-shadow: none; text-shadow: none; }
+.button.primary:hover:not(:disabled) { border-color: var(--fig-sky-hover); background-color: var(--fig-sky-hover); color: #fff; }
+.button.assistant-button { border: 2px solid var(--fig-sky); color: var(--fig-sky); }
+.button.assistant-button:hover:not(:disabled) { border-color: var(--fig-sky); background: var(--fig-sky-tint); }
+.button:disabled { border-color: var(--fig-chip-line); color: var(--fig-muted); background: var(--surface); }
+.icon-button { border-color: var(--fig-chip-line); color: var(--fig-ink); }
 .text-button, .ghost { color: var(--accent-dark); }
 
-/* Segmented controls: grey track, the chosen option is a white raised tab. */
-.segmented { border-radius: var(--btn-radius); background: var(--field-bg); }
-.segmented button { border-radius: 8px; color: var(--muted-strong); }
-.segmented button:hover:not([aria-pressed="true"]) { color: var(--ink); }
-.segmented .selection-pill { border-radius: 8px; background: var(--surface); box-shadow: 0 1px 2px #10283c1f, 0 1px 1px #10283c0d; }
-.segmented button[aria-pressed="true"], .segmented[data-indicator-ready] button[aria-pressed="true"] { color: var(--ink); font-weight: 650; }
-.segmented:not([data-indicator-ready]) button[aria-pressed="true"] { background: var(--surface); border-color: transparent; }
-.segmented button:active:not(:disabled):not([aria-pressed="true"]) { background: transparent; }
-:root[data-theme="dark"] .segmented .selection-pill { background: #22364a; }
+/* Segmented controls: no track; the chosen option is a filled sky pill (Figma «График / Таблица»). */
+.segmented { gap: 4px; padding: 0; border: 0; border-radius: var(--pill); background: none; }
+.segmented button { border-radius: var(--pill); padding-inline: 18px; color: var(--fig-ink); font-weight: 550; }
+.segmented button:hover:not([aria-pressed="true"]) { color: var(--fig-sky); }
+.segmented .selection-pill { border: 0; border-radius: var(--pill); background: var(--fig-sky); box-shadow: none; }
+.segmented button[aria-pressed="true"], .segmented[data-indicator-ready] button[aria-pressed="true"] { color: #fff; font-weight: 600; text-shadow: none; }
+.segmented:not([data-indicator-ready]) button[aria-pressed="true"] { background: var(--fig-sky); border-color: var(--fig-sky); }
+.segmented button:active:not(:disabled):not([aria-pressed="true"]) { background: var(--fig-sky-tint); }
 
-/* Fields: filled, no outline box. A border appears only on focus. */
-.field { color: var(--muted-strong); font-weight: 600; }
-.field input, .field select, .file-picker { border-color: transparent; border-radius: var(--btn-radius); background-color: var(--field-bg); }
-.field input:hover, .field select:hover, .file-picker:hover { border-color: transparent; background-color: var(--field-bg-hover); }
-.field input:focus-visible, .field select:focus-visible, .field select.is-open { background-color: var(--surface); border-color: var(--brand); }
-:root[data-theme="dark"] :is(.field select, .chart-range select) { background-color: var(--field-bg); }
+/* Fields: labels in sky; inputs filled #EEF3F6 with a hairline (Figma dialog). */
+.field { color: var(--fig-sky); font-weight: 500; font-size: 14px; }
+.field input, .field select, .file-picker { min-height: 46px; border: 1px solid var(--fig-field-line); border-radius: 10px; background-color: var(--fig-field); color: var(--fig-ink); }
+.field input:hover, .field select:hover, .file-picker:hover { border-color: var(--fig-chip-line); background-color: var(--fig-field); }
+.field input:focus-visible, .field select:focus-visible, .field select.is-open { border-color: var(--fig-sky); box-shadow: 0 0 0 3px var(--fig-sky-tint); }
+:root[data-theme="dark"] :is(.field select, .chart-range select) { background-color: var(--fig-field); }
+.builder fieldset legend, .builder h2 { color: var(--fig-ink); }
 
-/* Portfolio: the form and its summary are two equal cards side by side. */
-.portfolio-layout > .portfolio-preview { background: var(--surface); position: sticky; top: calc(var(--chrome-offset, 12px) + var(--chrome-height) + 16px); }
-.portfolio-plan > span { color: var(--muted-strong); }
-.portfolio-plan strong { color: var(--ink); }
-.portfolio-formula { margin: 10px 0 0; color: var(--muted-strong); font-size: 14px; line-height: 1.6; }
-.portfolio-formula button { padding: 0 2px; border: 0; border-bottom: 1px dashed var(--accent-line); border-radius: 0; background: none; color: var(--ink); font: inherit; font-weight: 650; cursor: pointer; }
-.portfolio-formula button:hover, .portfolio-formula button:focus-visible { color: var(--accent-dark); border-bottom-color: var(--brand); }
+/* Tables: sky-tint header band with 20px corners (Figma results table). */
+.datagrid thead th, table thead th { background: var(--fig-sky-tint); color: var(--fig-ink); font-weight: 500; }
+.datagrid thead th:first-child, table thead th:first-child { border-start-start-radius: 20px; border-end-start-radius: 20px; }
+.datagrid thead th:last-child, table thead th:last-child { border-start-end-radius: 20px; border-end-end-radius: 20px; }
+.table-wrap:has(.datagrid) { border: 0; border-radius: 0; }
+.holdings-ledger .deal-search, .deal-search { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+
+/* Portfolio: form and summary are two cards side by side; the plan reads as one sentence. */
+.portfolio-layout { padding: 0; border: 0; background: none; box-shadow: none; gap: var(--s4); align-items: start; }
+.portfolio-layout > .portfolio-preview { position: sticky; top: calc(var(--chrome-offset, 12px) + var(--chrome-height) + 16px); }
+.portfolio-plan > span { color: var(--fig-sky); font-weight: 500; }
+.portfolio-plan strong { color: var(--fig-ink); }
+.portfolio-formula { margin: 10px 0 0; color: var(--fig-muted); font-size: 15px; line-height: 1.6; }
+.portfolio-formula button { padding: 0 2px; border: 0; border-bottom: 1px dashed var(--fig-sky); border-radius: 0; background: none; color: var(--fig-ink); font: inherit; font-weight: 650; cursor: pointer; }
+.portfolio-formula button:hover, .portfolio-formula button:focus-visible { color: var(--fig-sky); }
 .portfolio-plan-range { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--rule); }
 .portfolio-preview .details { border-top-color: var(--rule); }
-.portfolio-layout > .builder section + section, .portfolio-layout > .builder .builder-advanced { border-top-color: var(--rule); }
-:root { --segment-track: #e9eff4; }
-:root[data-theme="dark"] { --segment-track: #1a2836; }
-.segmented { background: var(--segment-track); }
-
-/* Inside a card, filters and tables sit directly on the card: no second frame. */
-.holdings-ledger .deal-search, .deal-search { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
-.table-wrap:has(.datagrid) { border: 0; border-radius: 0; border-block-end: 1px solid var(--rule); }
-.datagrid thead th:first-child { border-start-start-radius: var(--btn-radius); border-end-start-radius: var(--btn-radius); }
-.datagrid thead th:last-child { border-start-end-radius: var(--btn-radius); border-end-end-radius: var(--btn-radius); }
 @container workspace (max-width: 860px) { .portfolio-layout > .portfolio-preview { position: static; padding: clamp(18px, 2.2vw, 28px); } }
+
+/* Scenario list: selected row in the sky tint, like the active legend chip. */
+.stress-list button[aria-pressed="true"] { background: var(--fig-sky-tint); box-shadow: none; }
+.stress-list button[aria-pressed="true"] strong, .stress-list button[aria-pressed="true"] > span:first-child { color: var(--fig-sky); }

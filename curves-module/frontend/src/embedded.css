@@ -349,39 +349,103 @@
 .result-export .app-button { min-width: 0; min-height: var(--control-height); padding-inline: 16px; }
 .curve-integration__title { margin: 0; font: 650 17px/1.3 var(--font-heading); letter-spacing: -.01em; }
 
-/* Calm product pass: same rules as the studio theme. */
+/* Figma pass: «Кривые доходности», «Результаты», «Смена параметров сценариев». */
+:host {
+  --color-primary: var(--fig-sky, #1eaff7);
+  --color-accent: var(--fig-sky, #1eaff7);
+  --curve-dialog-input-bg: var(--fig-field, #eef3f6);
+  --curve-dialog-input-border: var(--fig-field-line, #dee2e6);
+}
 
-/* Toolbar: one row on the canvas, every control on the same 44px baseline. */
-.calculation-toolbar { align-items: flex-end; gap: var(--s3) var(--s4); padding-bottom: var(--s4); border-bottom: 1px solid var(--rule); }
-.calculation-toolbar .calculation-controls { align-items: flex-end; padding: 0; border: 0; background: none; }
-.curve-app .run-calculation, .run-history__trigger { min-height: 44px; height: 44px; margin-block: 0; }
-.run-history { align-self: flex-end; }
-.curve-app .run-calculation { border-radius: var(--btn-radius); box-shadow: none; }
-.curve-app .form-label, .parameters-control__label { color: var(--muted-strong); font-weight: 600; }
-.report-date__trigger { border-color: transparent; border-radius: var(--btn-radius); background: var(--field-bg); }
-.report-date__trigger:hover { border-color: transparent; background: var(--field-bg-hover); }
-.run-history__trigger { border-radius: var(--btn-radius); border-color: var(--control-line); background: var(--surface); }
-.run-history__trigger:hover { border-color: var(--control-line); background: var(--surface-hover); }
-.pencil-button { border-radius: var(--btn-radius); color: var(--brand-strong); background: var(--field-bg); }
-.pencil-button:hover:not(:disabled) { background: var(--accent-soft); }
-
-/* Status shows only while something is happening; plain text, no chip. */
+/* Toolbar: grey tray (#F5F5F5, 24px corners) with date, parameters and the main action;
+   History sits beside the tray. Everything shares one centre line. */
+.calculation-toolbar { align-items: center; gap: var(--s3) 22px; padding: 0; border: 0; margin-bottom: 24px; }
+.calculation-toolbar .calculation-controls {
+  align-items: center; gap: var(--s3) clamp(24px, 3.4vw, 64px);
+  padding: 22px 30px; border: 1px solid var(--fig-frame); border-radius: 24px; background: var(--fig-tray);
+}
+.curve-app .form-label, .parameters-control__label { color: var(--fig-sky); font-size: 18px; font-weight: 500; margin-bottom: 10px; }
+.report-date { width: clamp(220px, 20vw, 260px); flex: none; }
+.report-date__trigger {
+  width: 100%; min-height: 56px; padding: 10px 18px 10px 20px; border: 0; border-radius: 20px;
+  background: var(--surface); color: var(--fig-ink); font-size: 18px; font-weight: 500; justify-content: space-between;
+}
+.report-date__trigger:hover { background: var(--surface); box-shadow: 0 0 0 2px var(--fig-sky-tint); }
+.date-calendar { width: 100%; max-width: none; }
+.parameters-control__value { font-size: 20px; font-weight: 600; color: var(--fig-ink); }
+.pencil-button { width: 42px; height: 38px; border-radius: 10px; color: var(--fig-sky); background: var(--fig-sky-tint); }
+.pencil-button:hover:not(:disabled) { background: color-mix(in srgb, var(--fig-sky) 20%, transparent); }
+.curve-app .run-calculation {
+  align-self: center; min-height: 60px; height: auto; padding-inline: 32px; margin-inline-start: auto;
+  border-radius: var(--pill); font-size: 20px; font-weight: 600; box-shadow: none;
+}
+.run-history { align-self: center; }
+.run-history__trigger {
+  min-height: 60px; height: 60px; padding-inline: 20px 18px; border: 1px solid var(--fig-muted); border-radius: var(--pill);
+  background: var(--surface); color: var(--fig-ink); font-size: 18px; font-weight: 500;
+}
+.run-history__trigger:hover { border-color: var(--fig-sky); background: var(--surface); }
+.run-history__label { font-size: 18px; }
+.run-history__icon { color: var(--fig-sky); width: 24px; height: 24px; flex-basis: 24px; }
 .curve-status { padding: 0; border: 0; background: none; font-weight: 500; }
 
-/* Results: one card, taller chart that uses the screen height. */
-.results-panel { border-color: var(--rule); border-radius: 16px; box-shadow: var(--card-shadow); }
-@container curve-ui (min-width: 701px) { .curve-chart__plot { height: clamp(320px, calc(100dvh - 430px), 680px); } }
-.app-button { --bs-btn-border-radius: var(--btn-radius); }
-.app-button--outline { --bs-btn-color: var(--ink); --bs-btn-hover-color: var(--ink); --bs-btn-border-color: var(--control-line); --bs-btn-hover-border-color: var(--control-line); --bs-btn-hover-bg: var(--surface-hover); --bs-btn-border-width: 1px; }
-.result-export .app-button { border-radius: var(--btn-radius); }
-.results-view-tabs, .results-view-tabs .nav-link { border-radius: var(--btn-radius); }
-.results-view-tabs { background: var(--field-bg); }
-.results-view-tabs::before { border-radius: 8px; background: var(--surface); box-shadow: 0 1px 2px #10283c1f, 0 1px 1px #10283c0d; }
-.results-view-tabs .nav-link.active { color: var(--ink); font-weight: 650; }
-.curve-presets button { border: 1px solid var(--control-line); border-radius: 8px; color: var(--ink); font-weight: 550; }
-.curve-presets button:hover { border-color: var(--control-line); background: var(--surface-hover); }
-.curve-presets button[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: var(--surface); }
-.scenario-option[aria-pressed="true"] span { color: var(--ink); border-color: var(--control-line); background: var(--field-bg); }
-.curve-integration { border-color: var(--rule); border-radius: 16px; box-shadow: var(--card-shadow); }
-.calculation-hint { border-radius: var(--btn-radius); color: var(--ink); }
-.results-view-tabs { background: var(--segment-track, var(--field-bg)); }
+/* Buttons: filled sky pill for the main action, 2px sky outline pill for the rest. */
+.app-button {
+  --bs-btn-bg: var(--fig-sky); --bs-btn-border-color: var(--fig-sky);
+  --bs-btn-hover-bg: var(--fig-sky-hover); --bs-btn-hover-border-color: var(--fig-sky-hover);
+  --bs-btn-active-bg: var(--fig-sky-hover); --bs-btn-active-border-color: var(--fig-sky-hover);
+  --bs-btn-border-radius: var(--pill); box-shadow: none;
+}
+.app-button--outline {
+  --bs-btn-bg: var(--surface); --bs-btn-color: var(--fig-sky); --bs-btn-border-color: var(--fig-sky); --bs-btn-border-width: 2px;
+  --bs-btn-hover-bg: var(--fig-sky-tint); --bs-btn-hover-color: var(--fig-sky); --bs-btn-hover-border-color: var(--fig-sky);
+  --bs-btn-active-bg: var(--fig-sky-tint); --bs-btn-active-color: var(--fig-sky);
+}
+.result-export .app-button { min-height: 48px; padding-inline: 20px; border-radius: var(--pill); font-size: 16px; font-weight: 600; }
+.result-export img { filter: none; }
+
+/* Results card: white, 3px #F5F5F5 frame, no shadow. Taller chart that uses the screen. */
+.results-panel { border: 3px solid var(--fig-frame); border-radius: 20px; box-shadow: none; }
+.results-panel h2 { color: var(--fig-ink); }
+@container curve-ui (min-width: 701px) { .curve-chart__plot { height: clamp(320px, calc(100dvh - 460px), 680px); } }
+
+/* «График / Таблица»: no track, the chosen tab is a filled sky pill. */
+.results-view-tabs { padding: 0; background: none; border-radius: var(--pill); }
+.results-view-tabs::before { inset: 0 auto 0 0; width: 50%; border-radius: var(--pill); background: var(--fig-sky); box-shadow: none; }
+.results-view-tabs .nav-link { width: 128px; height: 42px; border-radius: var(--pill); color: var(--fig-ink); font-size: 17px; font-weight: 500; }
+.results-view-tabs .nav-link.active { color: #fff; font-weight: 600; }
+
+/* Legend: outline pills; the shown curves get the sky tint, like «Базовая кривая» in Figma. */
+.scenario-option span { border: 1px solid var(--fig-chip-line); border-radius: var(--pill); color: var(--fig-ink); }
+.scenario-option[aria-pressed="true"] span { color: var(--fig-sky); border-color: var(--fig-sky-tint); background: var(--fig-sky-tint); }
+.curve-legend-toggle, .source-curve-toggle, .curve-integration summary { color: var(--fig-sky); }
+.curve-presets button { min-height: 32px; border: 2px solid var(--fig-sky); border-radius: var(--pill); background: var(--surface); color: var(--fig-sky); font-weight: 600; }
+.curve-presets button:hover { background: var(--fig-sky-tint); }
+.curve-presets button[aria-pressed="true"] { border-color: var(--fig-sky); background: var(--fig-sky); color: #fff; }
+
+/* Table header band: sky tint with 20px corners. */
+.curve-table thead th { background: var(--fig-sky-tint); color: var(--fig-ink); font-weight: 500; }
+
+/* Below-results card and hints follow the same card and tint. */
+.curve-integration { border: 3px solid var(--fig-frame); border-radius: 20px; box-shadow: none; }
+.calculation-hint { border-radius: 14px; background: var(--fig-sky-tint); color: var(--fig-ink); }
+
+/* Parameters dialog: Figma «Смена параметров сценариев». */
+.parameters-modal .modal-title { color: var(--fig-ink); font-size: 28px; }
+.parameter-input { height: 50px; border-radius: 6px; }
+.parameters-modal .app-button { min-height: 52px; font-size: 20px; font-weight: 600; }
+
+@container curve-ui (max-width: 760px) {
+  .calculation-toolbar .calculation-controls { padding: 16px 18px; }
+  .curve-app .run-calculation, .run-history__trigger { min-height: 52px; height: 52px; font-size: 17px; }
+  .curve-app .form-label, .parameters-control__label { font-size: 16px; }
+}
+@container curve-ui (max-width: 550px) {
+  .calculation-toolbar .calculation-controls { display: contents; }
+  .report-date { width: 100%; }
+}
+/* Labels on one line, values on one line: the parameters row is as tall as the date field. */
+.calculation-toolbar .calculation-controls { align-items: flex-start; }
+.calculation-toolbar .calculation-controls .run-calculation { align-self: center; }
+.parameters-control__value { min-height: 56px; align-items: center; }
+.curve-app .form-label, .parameters-control__label { min-height: 28px; display: flex; align-items: center; gap: 8px; }
