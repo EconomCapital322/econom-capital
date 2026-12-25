@@ -143,11 +143,149 @@ def write_group(writer, schema, rows):
         rows.clear()
 
 
-def create(output, folder, manifest, flows_only, progress):
+def successful_contracts(output, failed):
+    """Match only explicitly rejected kernel IDs. Never realign by position alone."""
+    if not failed:
+        yield from contracts(output)
+        return
+    with closing(sqlite3.connect(output / 'rejected.db')) as db:
+        db.execute("CREATE TABLE rejected(id TEXT PRIMARY KEY)")
+        db.executemany("INSERT INTO rejected VALUES (?)",
+                       ((row["instrument_id"],) for row in records(output / "core/errors.csv")))
+        if db.total_changes != failed:
+            raise ValueError("Неполный реестр отказов ядра.")
+        for item in contracts(output):
+            if not db.execute("DELETE FROM rejected WHERE id=?", (item[0],)).rowcount:
+                yield item
+        if db.execute("SELECT 1 FROM rejected LIMIT 1").fetchone():
+            raise ValueError("Неизвестный ID в отказах ядра.")
+
+
+def grouped_csv(path, schema, size):
+    """Preserve exact Parquet group boundaries used by deal_rows, including the last page."""
+    options = arrow_csv.ConvertOptions(column_types=schema, include_columns=schema.names)
+    with arrow_csv.open_csv(path, convert_options=options) as stream:
+        parts, used = [], 0
+        for batch in stream:
+            pos = 0
+            while pos < len(batch):
+                take = min(size - used, len(batch) - pos)
+                parts.append(batch.slice(pos, take))
+                pos += take
+                used += take
+                if used == size:
+                    yield pa.Table.from_batches(parts)
+                    parts, used = [], 0
+        if parts:
+            yield pa.Table.from_batches(parts)
+
+
+def native_store(output, folder, manifest, flows_only, progress):
+    """Only deal-sized metadata crosses Python. Payment rows stay in cfcore."""
+    core = output / "core"
+    count = manifest["deals_ok"]
+    offset = pos = 0
+    sides = Counter()
+    with ExitStack() as stack:
+        index = stack.enter_context(closing(sqlite3.connect(folder / "lookup.db")))
+        index.execute("CREATE TABLE deals (pos INTEGER PRIMARY KEY, id TEXT UNIQUE, first_flow INTEGER, n INTEGER, side TEXT)")
+        summary = stack.enter_context(pq.ParquetWriter(folder / "deal_summary.parquet", SUMMARY, compression="zstd"))
+        source = stack.enter_context(closing(successful_contracts(output, manifest["deals_failed"])))
+        prices = None
+        for batch in grouped_csv(core / "deal_summary.csv", SUMMARY, GROUP):
+            entries = []
+            for ident, length in zip(batch["instrument_id"].to_pylist(), batch["flow_count"].to_pylist()):
+                key, day, side = next(source, (None, None, None))
+                if key != str(ident) or side not in ("ASSET", "LIABILITY") or length < 0:
+                    raise ValueError("Состав и порядок сделок не совпадают с расчётом ядра.")
+                if not pos:
+                    report = day
+                    curves = {} if flows_only else grid(folder, report)
+                    if curves:
+                        path = folder / "discounted_deal_summary.parquet"
+                        (core / path.name).rename(path)
+                        prices = pq.read_metadata(path)
+                        if (prices.num_rows != count * len(curves) or
+                                prices.num_row_groups != (count + GROUP - 1) // GROUP):
+                            raise ValueError("Неполная таблица PV.")
+                if day != report:
+                    raise ValueError("Проверьте отчётную дату портфеля.")
+                entries.append((pos, key, offset, length, side))
+                sides[side] += 1
+                offset += length
+                pos += 1
+            index.executemany("INSERT INTO deals VALUES (?,?,?,?,?)", entries)
+            summary.write_table(batch)
+            if prices and prices.row_group((pos - 1) // GROUP).num_rows != len(batch) * len(curves):
+                raise ValueError("Нарушена группировка PV.")
+            progress(pos, count, f"Индексируем сделки {pos} из {count}")
+        if (pos != count or next(source, None) or offset != manifest["flows"] or
+                offset != pq.read_metadata(folder / "cashflows.parquet").num_rows):
+            raise ValueError("Количество платежей или сделок не совпадает с манифестом.")
+        index.commit()
+    with localcontext() as ctx:
+        ctx.prec = 60
+        meta = native_totals(core / "analytics.tsv", curves)
+    meta.update(count=count, report=report, flows=offset, sides=sides, groupSize=GROUP,
+                flowsOnly=flows_only, scenarioMode=None if flows_only else "discount_only", engine="cfcore")
+    save_meta(output, folder, manifest, meta)
+
+
+GAP_LABELS = ["До 1 мес.", "1–3 мес.", "3–6 мес.", "6–12 мес.", "1–3 года", "Свыше 3 лет"]
+
+
+def native_totals(path, curves):
+    def month(key):
+        return key[:-2].zfill(4) + "-" + key[-2:]
+
+    months = {key: [] for key in curves or ["base"]}
+    components = defaultdict(dict)
+    portfolio, rates = {}, {}
+    exposure = defaultdict(dict)
+    series = [dict() for _ in GAP_LABELS]
+    leaders = [[] for _ in GAP_LABELS]
+    indicators = None
+    with path.open(encoding="ascii") as stream:
+        for tag, *r in csv.reader(stream, delimiter="\t"):
+            if tag == "M":
+                for code, v in zip(months, r[2:] or ["0"], strict=True):
+                    months[code].append([month(r[0]), r[1], v])
+            elif tag == "C":
+                components[month(r[0])][r[1]] = r[2]
+            elif tag == "G":
+                series[int(r[0])][month(r[1])] = [Decimal(r[2]), Decimal(r[3])]
+            elif tag == "L":
+                _ranking(leaders[int(r[0])], r[1], Decimal(r[2]))
+            elif tag == "P":
+                portfolio[r[0]] = Decimal(r[1])
+            elif tag == "E":
+                exposure[r[0]][r[1]] = dict(total=r[2], rows=[])
+            elif tag == "T":
+                exposure[r[0]][r[1]]["rows"].insert(0, r[2:])
+            elif tag == "R":
+                with localcontext() as ctx:
+                    ctx.prec = 50
+                    rates[r[0]] = str(100 * Decimal(r[2]) / Decimal(r[1]))
+            elif tag == "A":
+                with localcontext() as ctx:
+                    ctx.prec = 50
+                    indicators = finish_analytics(series, leaders, rates, int(r[3]), Decimal(r[0]),
+                                                  Decimal(r[1]), Decimal(r[2]), not curves)
+            else:
+                raise ValueError("Неизвестный показатель ядра.")
+    if not indicators or list(portfolio) != list(curves):
+        raise ValueError("Неполная аналитика портфеля.")
+    return dict(months=months, components=components, comparison=comparison(portfolio),
+                analytics=indicators, exposures=exposure)
+
+
+def create(output, folder, manifest, flows_only, progress, *, accelerated=False):
     core = output / "core"
     store_flows(core, folder / "cashflows.parquet")
     if not flows_only:
         (output / "curves/standard-result.json").rename(folder / "curves.json")
+    if accelerated:
+        return native_store(output, folder, manifest, flows_only, progress)
     count = manifest["deals_ok"]
     offset = 0
     summaries, prices = [], []
@@ -166,7 +304,7 @@ def create(output, folder, manifest, flows_only, progress):
             discounted = stack.enter_context(pq.ParquetWriter(folder / "discounted_deal_summary.parquet", PRICES,
                                                               compression="zstd"))
         flows = stack.enter_context(closing(flow_rows(folder / "cashflows.parquet")))
-        source = stack.enter_context(closing(contracts(output)))
+        source = stack.enter_context(closing(successful_contracts(output, manifest.get("deals_failed", 0))))
         deals = stack.enter_context(closing(records(core / "deal_summary.csv")))
         ctx = stack.enter_context(localcontext())
         ctx.prec = 60
@@ -228,6 +366,10 @@ def create(output, folder, manifest, flows_only, progress):
                                               for m, parts in components.items()},
                     groupSize=GROUP,
                     flowsOnly=flows_only, scenarioMode=None if flows_only else "discount_only")
+    save_meta(output, folder, manifest, meta)
+
+
+def save_meta(output, folder, manifest, meta):
     warnings = Counter()
     samples = defaultdict(list)
     for row in records(output / "warnings.csv"):
@@ -394,7 +536,7 @@ def portfolio_analytics(folder, report, flows_only, stamp):
     start = date.fromisoformat(report)
     limits = boundaries(start)
     ends = [limits[i] for i in (1, 2, 3, 5, 8)]
-    labels = ["До 1 мес.", "1–3 мес.", "3–6 мес.", "6–12 мес.", "1–3 года", "Свыше 3 лет"]
+    labels = GAP_LABELS
     months = [defaultdict(lambda: [Decimal(0), Decimal(0)]) for _ in labels]
     leaders = [[] for _ in labels]
     weighted = defaultdict(Decimal)
@@ -445,22 +587,28 @@ def portfolio_analytics(folder, report, flows_only, stamp):
                 if net:
                     _ranking(leaders[bucket], key, net)
         rates = {side: str(100 * weighted[side] / weight) for side, weight in weights.items() if weight}
-        buckets = []
-        cumulative = Decimal(0)
-        for label, series, heap in zip(labels, months, leaders):
-            incoming = sum(v[0] for v in series.values())
-            outgoing = sum(v[1] for v in series.values())
-            net = incoming + outgoing
-            cumulative += net
-            buckets.append(dict(label=label, incoming=str(incoming), outgoing=str(outgoing),
-                                net=str(net), cumulative=str(cumulative), leaders=_leaders(heap),
-                                months=[[m, str(a), str(b)] for m, (a, b) in sorted(series.items())]))
-        return dict(pv01=None if flows_only else str(delta), wal=str(days / (365 * principal)) if principal else None,
-                    rates=rates, missingRates=sum(missing.values()), buckets=buckets)
+        return finish_analytics(months, leaders, rates, sum(missing.values()), delta, days, principal, flows_only)
+
+
+def finish_analytics(months, leaders, rates, missing, delta, days, principal, flows_only):
+    buckets = []
+    cumulative = Decimal(0)
+    for label, series, heap in zip(GAP_LABELS, months, leaders):
+        incoming = sum(v[0] for v in series.values())
+        outgoing = sum(v[1] for v in series.values())
+        net = incoming + outgoing
+        cumulative += net
+        buckets.append(dict(label=label, incoming=str(incoming), outgoing=str(outgoing),
+                            net=str(net), cumulative=str(cumulative), leaders=_leaders(heap),
+                            months=[[m, str(a), str(b)] for m, (a, b) in sorted(series.items())]))
+    return dict(pv01=None if flows_only else str(delta), wal=str(days / (365 * principal)) if principal else None,
+                rates=rates, missingRates=missing, buckets=buckets)
 
 
 def preview(folder, query):
     meta = read_meta(folder)
+    cached = meta.pop("analytics", None)
+    exposures = meta.pop("exposures", None)
     scenario = query.get("scenario", "base")
     deal, search = query.get("deal", ""), query.get("search", "")
     if not isinstance(scenario, str) or scenario not in meta["months"]:
@@ -510,13 +658,13 @@ def preview(folder, query):
             meta.update(months=meta["months"][scenario], buckets=[])
     if not deal and query.get("tab") in ("overview", "gap"):
         stamp = (folder / "cashflows.parquet").stat().st_mtime_ns
-        analytics = portfolio_analytics(folder, meta["report"], meta["flowsOnly"], stamp)
+        analytics = cached or portfolio_analytics(folder, meta["report"], meta["flowsOnly"], stamp)
         if query["tab"] == "gap":
             meta["liquidity"] = analytics["buckets"]
         else:
             meta["indicators"] = {k: v for k, v in analytics.items() if k != "buckets"}
             if curves:
-                meta["concentration"] = concentration(folder, scenario, stamp)
+                meta["concentration"] = exposures[scenario] if exposures is not None else concentration(folder, scenario, stamp)
     rows = deal_rows(folder, positions, scenario, curves, meta.pop("groupSize"))
     return dict(meta, deals=rows, ids=[r[0] for r in rows], total=total, page=page, pages=pages)
 

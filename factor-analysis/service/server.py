@@ -780,6 +780,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/favicon.ico":
                 return self.send_data(204, b"", "image/x-icon")
             if match := re.fullmatch(r"/api/portfolio/([0-9a-f]{32})/([a-z_]+)[.](csv|parquet)", path):
+                if match[2] == "errors" and match[3] == "csv":
+                    return self.bank_download(DATA / ("portfolio-" + match[1]), "errors", "csv")
                 if match[2] in bank_store.FILES:
                     folder = DATA / ("portfolio-" + match[1])
                     if (folder / "portfolio.json").is_file():
@@ -982,8 +984,8 @@ class Handler(BaseHTTPRequestHandler):
         meta = bank_store.read_meta(folder)
         if meta["flowsOnly"] and name.startswith("discounted_"):
             raise FileNotFoundError
-        path = folder / (name + ".parquet")
-        direct = fmt == "parquet" and name != "discounted_cashflows"
+        path = folder / ("errors.csv" if name == "errors" else name + ".parquet")
+        direct = name == "errors" or (fmt == "parquet" and name != "discounted_cashflows")
         size = path.stat().st_size if direct else None
         self.close_connection = True
         chunked = not direct and self.request_version == "HTTP/1.1"

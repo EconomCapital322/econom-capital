@@ -1,4 +1,5 @@
 #include "cfcore/engine.hpp"
+#include "cfcore/portfolio.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -25,6 +26,7 @@ constexpr int kUpperMonths[kBucketCount - 2] = {1,  3,  6,  9,  12, 18,  24,  36
 constexpr size_t kChunkSize = 1024;
 
 struct ChunkResult {
+    std::unique_ptr<PortfolioChunk> portfolio;
     Accumulator accumulator;
     std::vector<CashFlow> flows;
     std::vector<DealSummary> summaries;
@@ -39,6 +41,7 @@ void process_chunk(std::span<const Deal> deals, const DealArena& arena, const Po
     std::vector<CashFlow> flows;
     EventTrace trace;
     Bucketizer bucketizer(deals.front().report_date);
+    if (options.portfolio) result.portfolio = options.portfolio->chunk();
     for (const Deal& deal : deals) {
         flows.clear();
         DealSummary summary;
@@ -60,6 +63,7 @@ void process_chunk(std::span<const Deal> deals, const DealArena& arena, const Po
         }
         aggregate(deal, flows, bucketizer, result.accumulator);
         result.summaries.push_back(summary);
+        if (result.portfolio) result.portfolio->add(deal, summary, flows);
         if (options.prepayment_rates && options.prepayment_rates->contains(deal.portfolio_key)) {
             result.prepayment_portfolios[deal.portfolio_key].add(deal, flows, summary.closing_balance);
         }
@@ -237,6 +241,7 @@ PortfolioResult run_portfolio(std::span<const Deal> deals, const DealArena& aren
     result.event_details.reserve(events);
     result.risk_allocations.reserve(risks);
     for (ChunkResult& chunk : chunks) {
+        if (chunk.portfolio) options.portfolio->merge(*chunk.portfolio);
         result.accumulator.merge(chunk.accumulator);
         result.flows.insert(result.flows.end(), chunk.flows.begin(), chunk.flows.end());
         // Release consumed chunks instead of holding a second full flow copy.

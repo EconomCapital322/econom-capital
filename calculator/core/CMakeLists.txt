@@ -7,6 +7,7 @@ add_library(cfcore STATIC
   src/columnar_io.cpp
   src/date.cpp
   src/engine.cpp
+  src/portfolio.cpp
   src/finance.cpp
   src/prepayment.cpp
   src/risk.cpp
@@ -36,6 +37,17 @@ else()
   endif()
 endif()
 target_link_libraries(cfcore PUBLIC cfcore_options)
+find_path(MPDEC_INCLUDE decimal.hh)
+find_library(MPDEC_CPP NAMES mpdec++)
+find_library(MPDEC_C NAMES mpdec)
+option(CFCORE_REQUIRE_PORTFOLIO "Require native portfolio analytics" OFF)
+if(CFCORE_WITH_ARROW AND MPDEC_INCLUDE AND MPDEC_CPP AND MPDEC_C)
+  target_include_directories(cfcore SYSTEM PRIVATE ${MPDEC_INCLUDE})
+  target_link_libraries(cfcore PRIVATE ${MPDEC_CPP} ${MPDEC_C})
+  target_compile_definitions(cfcore PUBLIC CFCORE_PORTFOLIO=1)
+elseif(CFCORE_REQUIRE_PORTFOLIO)
+  message(FATAL_ERROR "Enable Arrow and install libmpdec and libmpdec++ with decimal.hh")
+endif()
 
 add_executable(cfcore_cli cli/main.cpp cli/prepayment_cli.cpp)
 set_target_properties(cfcore_cli PROPERTIES OUTPUT_NAME cfcore)

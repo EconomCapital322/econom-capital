@@ -1,3 +1,4 @@
+#include "cfcore/portfolio.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cctype>
@@ -39,6 +40,7 @@ constexpr size_t kFixedDoubleLength = std::numeric_limits<double>::max_exponent1
 constexpr size_t kMaxRowLength = 48 + 3 * (kFixedDoubleLength + 1);
 
 struct Arguments {
+    std::string portfolio_grid;
     std::string input;
     std::string output_dir;
     std::string input_format = "auto";
@@ -106,6 +108,7 @@ Arguments parse_arguments(std::span<const std::string> argv) {
         };
         if (name == "--input") args.input = value();
         else if (name == "--output-dir") args.output_dir = value();
+        else if (name == "--portfolio-grid") args.portfolio_grid = value();
         else if (name == "--input-format") args.input_format = value();
         else if (name == "--flows-format") args.flows_format = value();
         else if (name == "--parquet-compression") args.parquet_compression = value();
@@ -397,8 +400,13 @@ bool write_risk_allocation(FILE* file, const RiskAllocation& row, Accumulator& t
 
 int run_cli(std::span<const std::string> argv) {
     if (argv.size() == 2 && argv[1] == "--features") {
-        std::printf("{\"arrow\":%s,\"parquet\":%s,\"arrow_stream\":%s}\n",
-                    columnar_available() ? "true" : "false", columnar_available() ? "true" : "false",
+#ifdef CFCORE_PORTFOLIO
+        constexpr auto has_portfolio = "true";
+#else
+        constexpr auto has_portfolio = "false";
+#endif
+        std::printf("{\"portfolio\":%s,\"arrow\":%s,\"parquet\":%s,\"arrow_stream\":%s}\n",
+                    has_portfolio, columnar_available() ? "true" : "false", columnar_available() ? "true" : "false",
                     columnar_available() ? "true" : "false");
         return 0;
     }
@@ -511,6 +519,11 @@ int run_cli(std::span<const std::string> argv) {
         Accumulator accumulator;
         size_t deals_ok = 0, flow_count = 0;
         RunOptions options;
+        std::unique_ptr<PortfolioSink> portfolio;
+        if (!args.portfolio_grid.empty()) {
+            portfolio = open_portfolio(std::filesystem::path(std::u8string(args.portfolio_grid.begin(), args.portfolio_grid.end())), out_dir);
+            options.portfolio = portfolio.get();
+        }
         options.threads = threads;
         options.keep_flows = args.write_flows;
         options.keep_repricing = args.write_events;
@@ -623,6 +636,7 @@ int run_cli(std::span<const std::string> argv) {
             if (output.valid()) output.get();
             const auto finalize_started = std::chrono::steady_clock::now();
             if (columnar_flows) columnar_flows->close();
+            if (portfolio) portfolio->finish();
             if (flows_file && std::fflush(flows_file.get()) != 0)
                 throw std::runtime_error("failed to flush cashflows.csv");
             output_seconds += std::chrono::duration<double>(

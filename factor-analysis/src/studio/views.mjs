@@ -1466,6 +1466,12 @@ function liquidityPanel(rows) {
     </section><div class="econ-drill" aria-live="polite"></div></div>`;
 }
 
+function issueTable(issues) {
+  return table([['ID сделки'], ['Этап'], ['Поле'], ['Причина']], issues.map(issue =>
+        `<tr><th scope="row">${esc(issue.dealId || '—')}</th><td>${issue.stage === 'normalization' ? 'Проверка CSV' : 'Расчёт'}</td>
+        <td>${esc(issue.field || '—')}</td><td>${esc(issue.reason)} <code>${esc(issue.code)}</code></td></tr>`), 'Ошибки сделок');
+}
+
 export function bankView(data, query, id) {
   const { deal, scenario } = query;
   const files = bankFiles.slice(0, data.flowsOnly ? 2 : 4);
@@ -1485,6 +1491,13 @@ export function bankView(data, query, id) {
     ${detail ? '<button class="button" data-bc="list">← К сделкам</button>' : ''}
     <button class="button primary" data-bc="export">Скачать ↓</button>
     <button class="button" data-bc="new">Новый расчёт</button></div>
+    ${data.rejectedDeals ? `<section class="bc-card" role="status">
+      <h3>Портфель рассчитан частично</h3>
+      <p>Загружено ${n(data.totalDeals)} · Рассчитано ${n(data.count)} · Отклонено ${n(data.rejectedDeals)}</p>
+      <p>Итоги и выгрузки учитывают только рассчитанные сделки.</p>
+      <a class="button" download href="/api/portfolio/${id}/errors.csv">Скачать ошибки CSV</a>
+      <details><summary>Причины отказов · ${data.issues.length} из ${n(data.rejectedDeals)}</summary>
+      ${issueTable(data.issues)}</details></section>` : ''}
     <div class="bc-metrics">${metrics.map(([k,v]) => `<div>${esc(k)}<strong>${v}</strong></div>`).join('')}</div>
     ${bankNotices(data)}
     <div class="bc-tools" data-native-select><nav class="bc-tabs">${tabs.map(([k,label]) =>
@@ -1553,9 +1566,7 @@ function bankCalculator(state) {
       </section></aside>
     </div></div>
     <div id="bank-feedback" role="status">${state.bankBusy ? esc(state.bankProgress || 'Рассчитываем потоки…') : esc(state.bankError || '')}
-      ${state.bankIssues?.length ? table([['ID сделки'], ['Этап'], ['Поле'], ['Причина']], state.bankIssues.map(issue =>
-        `<tr><th scope="row">${esc(issue.dealId || '—')}</th><td>${issue.stage === 'normalization' ? 'Проверка CSV' : 'Расчёт'}</td>
-        <td>${esc(issue.field || '—')}</td><td>${esc(issue.reason)} <code>${esc(issue.code)}</code></td></tr>`), 'Ошибки сделок') : ''}
+      ${state.bankIssues?.length ? issueTable(state.bankIssues) : ''}
     </div>
 
     <div id="bank-results"></div>

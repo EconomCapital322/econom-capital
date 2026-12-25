@@ -1921,8 +1921,15 @@ test('bank CSV shows signed cash flows, per-deal rejection reasons and the disco
     };
     await upload(csv.replace('2;RUB', '2;USD'));
     const issues = page.getByRole('table', {name: 'Ошибки сделок'});
+    await page.getByText('Портфель рассчитан частично').waitFor();
+    await page.getByText(/Причины отказов/).click();
+    const errors = await page.request.get(await page.locator('#bank-results a[href$="errors.csv"]').getAttribute('href')
+      .then(path => origin + path));
+    assert.equal(errors.status(), 200);
+    assert.match(await errors.text(), /2,normalization,UNSUPPORTED_CURRENCY/);
     await issues.getByText('UNSUPPORTED_CURRENCY').waitFor();
     assert.equal(await issues.getByRole('rowheader').innerText(), '2');
+    await page.locator('[data-bc=new]').click();
     await page.getByText('Если кривые недоступны').click();
     await page.locator('#flows-only').check();
     await upload(csv);

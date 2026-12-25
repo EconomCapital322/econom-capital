@@ -39,8 +39,10 @@ REASONS = {
 class PortfolioRejected(ValueError):
     def __init__(self, path):
         self.issues = []
+        self.counts = defaultdict(int)
         count = 0
         for row in records(path):
+            self.counts[row["stage"]] += 1
             count += 1
             if count <= MAX_ISSUES:
                 code = row["error_code"]
@@ -77,6 +79,10 @@ def calculate_file(source, data, *, flows_only, progress=lambda *_: None):
                 "--cfcore", str(binary), "--format", fmt, "--flows-format", fmt,
                 "--product-rules", str(ROOT.parent / "calculator/examples/independent-subsidy.csv"),
                 "--fallback-fixings", str(ROOT.parent / "calculator/data/input/key_rate.csv")]
+        args.append("--web-portfolio")
+        accelerated = bool(features.get("portfolio"))
+        if accelerated:
+            args.extend(["--native-portfolio", str(bank_store.GROUP)])
         if native:
             args += ["--parquet-compression", "zstd"]
         if not flows_only:
@@ -97,23 +103,43 @@ def calculate_file(source, data, *, flows_only, progress=lambda *_: None):
                 proc.communicate()
                 raise ValueError("Расчёт превысил два часа. Проверьте кривые или уменьшите файл.") from None
         errors = out / "errors.csv"
-        if errors.exists():
-            rejection = PortfolioRejected(errors)
-            if rejection.issues:
-                raise rejection
+        rejection = PortfolioRejected(errors) if errors.exists() else None
+        manifest_path = out / "core/run_manifest.json"
+        manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else None
+        if rejection and rejection.issues and (
+                (manifest and not manifest["deals_ok"]) or not (out / "input_count.txt").exists()):
+            raise rejection
         if proc.returncode:
             detail = next((line for line in error.splitlines() if line.startswith("Ошибка:")), "")
             raise ValueError(detail.replace(tmp, "CSV")[:350] or "Проверьте формат сделок и доступность кривых на дату отчёта.")
-        manifest = json.loads((out / "core/run_manifest.json").read_text())
-        if not manifest["deals_ok"] or manifest["deals_failed"]:
-            raise ValueError("Не все сделки удалось рассчитать. Проверьте условия и ставки.")
+        if not manifest or not manifest["deals_ok"] or rejection is None:
+            raise ValueError("Нет рассчитанных договоров или отсутствует отчёт ядра.")
+        rejected = sum(rejection.counts.values())
+        total = int((out / "input_count.txt").read_text())
+        if (rejection.counts["calculation"] != manifest["deals_failed"] or
+                total != manifest["deals_ok"] + rejected):
+            raise ValueError("Не совпадает количество рассчитанных и отклонённых договоров.")
         result = folder / "result"
         result.mkdir()
         progress(0, manifest["deals_ok"], "Собираем сводку и индексируем платежи")
-        bank_store.create(out, result, manifest, flows_only, progress)
+        bank_store.create(out, result, manifest, flows_only, progress, accelerated=accelerated)
+        if rejected:
+            with (result / "errors.csv").open("w", encoding="utf-8-sig", newline="") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(("deal_id", "stage", "error_code"))
+                for row in records(errors):
+                    key = row["deal_id"]
+                    if key.lstrip().startswith(("=", "+", "-", "@")) and not key.removeprefix("-").isdigit():
+                        key = "'" + key
+                    writer.writerow((key, row["stage"], row["error_code"]))
+        meta = bank_store.read_meta(result)
+        meta.update(totalDeals=total, rejectedDeals=rejected, issues=rejection.issues,
+                    calculationStatus="partial_success" if rejected else "success")
+        (result / "portfolio.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
         token = uuid4().hex
         result.rename(data / ("portfolio-" + token))
-        return {"id": token, "flowsOnly": flows_only, "count": manifest["deals_ok"]}
+        return {"id": token, "flowsOnly": flows_only, "count": manifest["deals_ok"], "totalDeals": total, "rejectedDeals": rejected,
+                "calculationStatus": meta["calculationStatus"]}
 
 
 def records(path):

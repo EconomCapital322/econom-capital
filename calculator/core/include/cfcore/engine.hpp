@@ -16,6 +16,7 @@
 namespace cfcore {
 
 class TaskPool;
+struct PortfolioSink;
 
 enum class ErrorCode : uint8_t {
     Ok,
@@ -126,6 +127,7 @@ struct RunOptions {
     const RiskCoupons* risk_coupons = nullptr;
     const PrepaymentRates* prepayment_rates = nullptr;
     TaskPool* task_pool = nullptr;  // Optional shared read/compute/format executor.
+    PortfolioSink* portfolio = nullptr;
 };
 
 struct PortfolioResult {

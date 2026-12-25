@@ -70,7 +70,7 @@ class SingleDateTest(unittest.TestCase):
 
     def test_pv_rejection_before_curve_fetch(self):
         with self.assertRaises(bank.PortfolioRejected) as caught:
-            bank.calculate(PAIR.replace('2;RUB', '2;USD'), self.root)
+            bank.calculate(HEADER + f"2;{FIXED.replace('RUB', 'USD')}ASSET;\n", self.root)
         issue = caught.exception.issues[0]
         self.assertEqual((issue['dealId'], issue['code'], issue['field']), ('2', 'UNSUPPORTED_CURRENCY', 'currency_id'))
         self.assertFalse(list(self.root.iterdir()))
@@ -221,3 +221,70 @@ class SingleDateTest(unittest.TestCase):
         (result / "curves.json").rename(self.root / "missing.json")
         with self.assertRaises(FileNotFoundError):
             bank.preview(result, {})
+
+    def test_partial_with_grid_matches_clean_reference_and_skips_payment_scan(self):
+        import json
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from zipfile import ZipFile
+        import pyarrow.parquet as pq
+        from examples.serve_demo import BUNDLE
+        from service import bank_store as store
+
+        with ZipFile(BUNDLE) as archive:
+            raw = archive.read("2026-09-30.json")
+
+        class Snapshot(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(raw)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Snapshot)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        day = FIXED.replace("2023-12-31", "2026-09-30").replace("2024-02-01", "2027-01-30")
+        clean = [f"{i};{day.replace('36500', str(35000+i))}{'ASSET' if i%3 else 'LIABILITY'};\n"
+                 for i in range(1, 1031)]
+        mixed = clean.copy()
+        mixed.insert(0, f"1500;{day}ASSET;2027-01-30,40000\n")
+        mixed.insert(1024, f"1501;{day}ASSET;2027-01-30,40000\n")
+        mixed.extend(f"{i};{day.replace('RUB', 'USD')}ASSET;\n" for i in range(2000, 2055))
+        flags = json.loads(bank.subprocess.check_output([str(bank.core_path()), "--features"]))
+        with patch.dict(os.environ, {"SPECTRUM_CURVES_URL": f"http://127.0.0.1:{server.server_port}"}):
+            result = bank.calculate(HEADER + ''.join(mixed), self.root)
+            with patch.object(bank.subprocess, "check_output", return_value=json.dumps(dict(flags, portfolio=False))):
+                ref = bank.calculate(HEADER + ''.join(clean), self.root)
+        self.assertEqual((result["totalDeals"], result["count"], result["rejectedDeals"]), (1087, 1030, 57))
+        self.assertEqual(result["calculationStatus"], "partial_success")
+        folder, baseline = [self.root / ("portfolio-" + run["id"]) for run in (result, ref)]
+        errors = list(bank.records(folder / "errors.csv"))
+        self.assertEqual(len(errors), 57)
+        self.assertEqual({row["deal_id"] for row in errors if row["stage"] == "calculation"}, {"1500", "1501"})
+        if flags.get("portfolio"):
+            with patch.object(store, "portfolio_analytics", side_effect=AssertionError("repeated payment scan")), \
+                    patch.object(store, "concentration", side_effect=AssertionError("repeated PV scan")):
+                overview = bank.preview(folder, {"tab": "overview"})
+                bank.preview(folder, {"tab": "gap"})
+                self.assertEqual(overview["engine"], "cfcore")
+        for table in ("cashflows", "deal_summary", "discounted_deal_summary"):
+            left, right = [pq.read_table(d / (table + ".parquet")) for d in (folder, baseline)]
+            if table == "discounted_deal_summary":
+                self.assertEqual([Decimal(x) for x in left["present_value"].to_pylist()],
+                                 [Decimal(x) for x in right["present_value"].to_pylist()])
+                left, right = [t.drop(["present_value"]) for t in (left, right)]
+            self.assertTrue(left.equals(right), table)
+        view, expected = [bank.preview(d, {"tab": "overview"}) for d in (folder, baseline)]
+        self.assertEqual(len(view["issues"]), 50)
+        self.assertEqual(view["comparison"], expected["comparison"])
+        self.assertEqual(view["months"], expected["months"])
+        self.assertEqual(view["concentration"], expected["concentration"])
+        for name in ("wal", "pv01"):
+            self.assertLess(abs(Decimal(view["indicators"][name]) - Decimal(expected["indicators"][name])),
+                            Decimal("1e-25"))
+        self.assertEqual(bank.preview(folder, {"tab": "gap"})["liquidity"],
+                         bank.preview(baseline, {"tab": "gap"})["liquidity"])
+        self.assertEqual(bank.preview(folder, {"deal": "1025"})["buckets"],
+                         bank.preview(baseline, {"deal": "1025"})["buckets"])

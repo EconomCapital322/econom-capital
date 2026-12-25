@@ -2,7 +2,7 @@
 
 import argparse
 import csv
-from decimal import DecimalException
+from decimal import Decimal, DecimalException, localcontext
 from datetime import date
 import json
 import os
@@ -16,7 +16,7 @@ import pyarrow as pa
 
 from normalizer.assumptions import read_assumptions
 from normalizer.curves import CODES, CurvesClient, save_curves
-from normalizer.discounting import discount_flows
+from normalizer.discounting import discount_flows, LABELS, boundaries
 from normalizer.forwards import prepare_projection, record_projection
 from normalizer.manual import read_manual_deal_with_policy
 from normalizer.processor import normalize_deals
@@ -42,6 +42,24 @@ def write_errors(output_dir, quarantine, kernel=None):
                                  for r in csv.DictReader(inp))
 
 
+def write_grid(path, day, result, group):
+    """Transmit the validated snapshot, in its original scenario order."""
+    curves = result["curves"] if result else []
+    if any(tuple(point["bucketLabel"] for point in c["points"]) != LABELS for c in curves):
+        raise ValueError("Сетка API не соответствует правилу calendar-bucket-v1.")
+    epoch = date(1970, 1, 1)
+    with path.open("w", encoding="ascii") as f, localcontext() as ctx:
+        ctx.prec = 50
+        print((day - epoch).days, len(curves), group, *(c["curveCode"] for c in curves), file=f)
+        base = next((c for c in curves if c["curveCode"] == "base"), None)
+        for i, limit in enumerate(boundaries(day)):
+            shift = 0
+            if base:
+                pt = base["points"][i]
+                shift = Decimal(pt["discountFactor"]) * ((-Decimal(pt["tenorYears"]) / 10000).exp() - 1)
+            print((limit - epoch).days, shift, *(c["points"][i]["discountFactor"] for c in curves), file=f)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Нормализация входных сделок CF")
     parser.add_argument("input", type=Path, help="банковский CSV или JSON при --manual")
@@ -50,6 +68,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--format", choices=("csv", "parquet", "arrow", "both"), default=None)
     parser.add_argument("--arrow-stream", action="store_true", help="передать Arrow IPC напрямую в stdin ядра")
     parser.add_argument("--flows-format", choices=("csv", "parquet", "arrow"), help="формат денежных потоков ядра")
+    parser.add_argument("--web-portfolio", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--native-portfolio", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--defer-discounting", action="store_true",
                         help="Сохранить кривые для последующей оценки по бакетам без развёртки сценариев в CSV")
     parser.add_argument("--parquet-compression", choices=("none", "snappy", "zstd"), help="сжатие потоков Parquet")
@@ -94,6 +114,11 @@ def main(argv: list[str] | None = None) -> int:
         args.format = args.format or "csv"
     elif args.scenario_config or args.scenario_aggregate_only or args.curves_result or args.curves_run_id:
         parser.error("Новые параметры оценки требуют --scenario-mode")
+    if args.native_portfolio and not args.web_portfolio:
+        parser.error("--native-portfolio requires --web-portfolio")
+    if args.web_portfolio and (not args.cfcore or args.manual or args.scenario_mode or
+                               (args.curves_url and not args.defer_discounting)):
+        parser.error("Invalid web portfolio options")
     if args.defer_discounting and (not args.curves_url or args.scenario_mode or args.curve_scenario != "all"):
         parser.error("--defer-discounting требует --curves-url и --curve-scenario all без --scenario-mode")
     if args.curves_url and (args.cfcore is None or args.no_flows):
@@ -234,11 +259,21 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Карантин: {quarantine_path}")
         print(f"Обработано: {source.height}; принято: {result.deals.height}; отклонено: {result.quarantine.height}")
 
+        if args.web_portfolio:
+            if source.height != result.deals.height + result.quarantine.height:
+                raise ValueError("Не совпадает количество договоров после нормализации.")
+            if not result.deals.height:
+                return 2
+            dates = result.deals["report_dttm"].unique().to_list()
+            if len(dates) != 1:
+                raise ValueError("Нужна единая отчётная дата портфеля.")
+            report_date = date.fromisoformat(str(dates[0]))
+            (output_dir / "input_count.txt").write_text(str(source.height), encoding="ascii")
         client = None
         curve_result = None
         curve_reference = None
         if args.curves_url:
-            if result.quarantine.height:
+            if result.quarantine.height and not args.web_portfolio:
                 set_integration_status('failed', reason='NORMALIZER_QUARANTINE', rejected=result.quarantine.height)
                 print(f"Для оценки нужен полный портфель. См. {quarantine_path}", file=sys.stderr)
                 return 2
@@ -269,6 +304,10 @@ def main(argv: list[str] | None = None) -> int:
             extension = "csv" if args.format == "both" else args.format
             core_input = "-" if args.arrow_stream else str((output_dir / f"normalized_deals.{extension}").resolve())
             command = [str(args.cfcore.resolve()), "--input", core_input, "--output-dir", str(core_dir.resolve())]
+            if args.native_portfolio:
+                grid_path = output_dir / "grid.txt"
+                write_grid(grid_path, report_date, curve_result, args.native_portfolio)
+                command.extend(["--portfolio-grid", str(grid_path.resolve())])
             if args.arrow_stream:
                 command.extend(["--input-format", "arrow-stream"])
             if flows_format != "csv" or args.flows_format is not None:
@@ -335,7 +374,8 @@ def main(argv: list[str] | None = None) -> int:
                 if not manifest['deals_ok']:
                     set_integration_status('failed', reason='CFCORE_NO_VALID_DEALS')
                     return 2
-                if manifest['deals_failed'] or manifest['deals_ok'] != result.deals.height:
+                if (manifest['deals_failed'] and not args.web_portfolio) or (
+                        manifest['deals_ok'] + manifest['deals_failed'] != result.deals.height):
                     set_integration_status('failed', reason='CFCORE_INCOMPLETE', rejected=manifest['deals_failed'])
                     print(f"Оценка отменена. См. {core_dir / 'errors.csv'}", file=sys.stderr)
                     return 2
