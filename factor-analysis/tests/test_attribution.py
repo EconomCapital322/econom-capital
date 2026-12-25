@@ -49,7 +49,7 @@ class AttributionTest(unittest.TestCase):
         self.assertGreater(strongest["strength"], 2)
         self.assertTrue(all(row["trainedThrough"] < row["date"] for row in result["quality"]))
         self.assertTrue(all(day < result["before"] for day in result["trainingDates"]))
-        self.assertLess(sum(row["forest"] for row in result["quality"]), sum(row["linear"] for row in result["quality"]))
+        self.assertLess(sum(row["extra"] for row in result["quality"]), sum(row["linear"] for row in result["quality"]))
         effects = next(row for row in result["effects"] if row["key"] == "rate")
         self.assertGreaterEqual(len(effects["points"]), 3)
 

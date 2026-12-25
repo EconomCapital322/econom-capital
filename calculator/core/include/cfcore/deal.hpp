@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <memory>
 #include <vector>
 
 namespace cfcore {
@@ -59,7 +60,44 @@ struct DealArena {
     std::vector<PrincipalItem> principal_items;
     std::vector<ResetItem> reset_items;
     std::vector<RateFixing> indicator_fixings;  // по возрастанию даты
+    std::vector<RateFixing> projection;  // сценарий, отдельно от наблюдений
     bool external_fixings = false;
+    bool fallback_fixings = false;  // история применяется только без ставки в сделке
+    bool require_projection = false;
+};
+
+struct FixingLag {
+    int months = 0;
+    int days = 0;
+};
+
+struct Subsidy {
+    RateType type = RateType::Fixed;
+    double rate = 0.0;
+    double multiplier = 1.0;
+    std::optional<double> cap, floor;
+    PaymentRule payment, reset;
+    FixingLag lag;
+    std::optional<double> accrued, current_margin, current_index, indicator;
+    DayCount basis = DayCount::Act365;
+    bool plain_act_act = false;
+};
+
+enum class PrepaymentModel { None, MonthlyPercent, AnnualizedPercent, Mr8Credit };
+
+// Разреженное расширение. Старые форматы не выделяют память под условия v3.
+struct ContractTerms {
+    bool key_monthly = false;
+    bool capitalize = false;
+    bool plain_act_act = false;
+    double multiplier = 1.0;
+    std::optional<double> current_margin, current_index;
+    int lag_months = 0;
+    std::optional<Subsidy> subsidy;
+    Span prepayments;
+    PrepaymentModel model = PrepaymentModel::None;
+    std::optional<double> prepayment_rate;
+    Span monthly_rates, prepayment_dates;
 };
 
 // Внутренняя модель сделки. Не зависит от названий колонок CSV и Parquet:
@@ -95,6 +133,7 @@ struct Deal {
     Span final_rate_schedule;
     std::optional<int32_t> indicator_lag_days;
     bool unsupported_indicator_lag = false;
+    std::shared_ptr<const ContractTerms> terms;
 };
 
 }  // namespace cfcore

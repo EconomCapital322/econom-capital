@@ -181,6 +181,30 @@ class CurvesClient:
             # A lost response is not proof the server rejected the job.
             pass
 
+    def input_rates(self, day: date):
+        """Raw market tenors before mapping to discount buckets."""
+        data, _ = self.request("/input-rates?" + urlencode({"reportDate": day.isoformat()}))
+        if (not isinstance(data, dict) or data.get("reportDate") != day.isoformat()
+                or data.get("source") != "moex" or data.get("dataProvenance") != "market"
+                or data.get("available") is not True or not isinstance(data.get("points"), list)):
+            raise CurvesError(f"Нет подтверждённых рыночных точек MOEX за {day}.")
+        try:
+            return [(float(number(p["tenorYears"])), float(number(p["ratePercent"])))
+                    for p in data["points"]]
+        except (KeyError, TypeError, OverflowError) as exc:
+            raise CurvesError("Некорректные точки MOEX.") from exc
+
+    def result_by_id(self, day: date, run_id: str):
+        try:
+            run_id = str(UUID(run_id))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise CurvesError("Некорректный идентификатор расчёта.") from exc
+        value, raw = self.request("/curve-runs/" + run_id + "/result")
+        validate_result(value, day)
+        if value["runId"] != run_id:
+            raise CurvesError("Результат относится к другому запуску.")
+        return value, raw
+
     def result(self, day: date):
         report_date = day.isoformat()
         query = "?" + urlencode({"reportDate": report_date})

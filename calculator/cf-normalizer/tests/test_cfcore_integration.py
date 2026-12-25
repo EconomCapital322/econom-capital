@@ -8,11 +8,15 @@ import csv
 import hashlib
 import json
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from normalizer.__main__ import main
+from normalizer.reader import read_csv
+from normalizer.processor import normalize_deals
+from normalizer.writer import write_csv, write_quarantine
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,10 +61,13 @@ def test_pinned_cfcore_on_all_55_deals(tmp_path, cfcore):
     )
 
     out = tmp_path / "result"
-    assert main([
-        str(SAMPLE), "--output-dir", str(out), "--format", "both",
-        "--cfcore", str(cfcore), "--fixings", str(fixings), "--threads", "1",
-    ]) == 0
+    # INP-4 is the pinned v1 contract. Replay the original adapter independently
+    # of the new bank CLI, keeping its entire golden and all 3965 flows.
+    legacy = normalize_deals(read_csv(SAMPLE), use_external_fixings=True, contractual_v3=False)
+    write_csv(legacy.deals, out / "normalized_deals.csv")
+    write_quarantine(legacy.quarantine, out / "quarantine.csv")
+    subprocess.run([cfcore, "--input", out / "normalized_deals.csv", "--output-dir", out / "core",
+                    "--fixings", fixings, "--threads", "1"], check=True)
 
     with (out / "normalized_deals.csv").open(encoding="utf-8", newline="") as file:
         assert len(list(csv.DictReader(file, delimiter=";"))) == 45
@@ -130,7 +137,63 @@ def _run_deals(cfcore, source, out, *options):
 
 
 def _amounts(flows, kind):
-    return [float(row["amount"]) for row in flows if row["cash_flow_type"] == kind]
+    kinds = {"PRINCIPAL", "CLOSE"} if kind == "PRINCIPAL" else {kind}
+    return [float(row["amount"]) for row in flows if row["cash_flow_type"] in kinds]
+
+
+def test_deal_9_last_day_interest_with_explicit_principal(tmp_path, cfcore):
+    source = tmp_path / "deal9.csv"
+    _bank_csv(source, {
+        "deal_id": "9", "report_dttm": "31.08.2022", "discriminator": "SIMPLE",
+        "currency_id": "RUB", "current_principal_amt": "500000.00",
+        "deal_dttm": "01.08.2022", "maturity_dttm": "01.01.2023",
+        "rate_type_cd": "FIXED", "interest_rate": "0.05", "accrued_interest": "0.00",
+        "interest_payment_rule_start_dttm": "01.07.2022",
+        "interest_payment_rule_period_cd": "1M", "interest_payment_rule_day_num": "-1",
+        "day_convention_cd": "ACT/365",
+        "principal_payment": "2022-09-01,100000.0 2022-10-01,100000.0 "
+                             "2022-11-01,100000.0 2022-12-01,100000.0 2023-01-01,100000.0",
+    })
+    out = tmp_path / "out"
+    assert _run_deals(cfcore, source, out) == 0
+    assert _read_csv(out / "quarantine.csv") == []
+    assert _read_csv(out / "core/errors.csv") == []
+    flows = _read_csv(out / "core/cashflows.csv")
+    assert [row["payment_date"] for row in flows if row["cash_flow_type"] == "INTEREST"] == [
+        "2022-09-30", "2022-10-31", "2022-11-30", "2022-12-31", "2023-01-01",
+    ]
+    assert [row["payment_date"] for row in flows if row["cash_flow_type"] in {"PRINCIPAL", "CLOSE"}] == [
+        "2022-09-01", "2022-10-01", "2022-11-01", "2022-12-01", "2023-01-01",
+    ]
+    assert _amounts(flows, "PRINCIPAL") == [100000] * 5
+
+
+def test_fallback_history_preserves_explicit_rates_and_rejects_other_indices(tmp_path, cfcore):
+    source = tmp_path / "portfolio.csv"
+    floating = BANK_DEAL | {"rate_type_cd": "FLOAT", "interest_rate": "0.05", "base_indicator": "CBKEY1M"}
+    _bank_csv(source,
+              floating,
+              floating | {"deal_id": 106, "base_indicator": "OTHER", "base_indicator_rate": "0.06"},
+              floating | {"deal_id": 107, "base_indicator": "OTHER"},
+              floating | {"deal_id": 108, "report_dttm": "2022-09-02"},
+              floating | {"deal_id": 109, "base_indicator": ""})
+    fixings = tmp_path / "key_rate.csv"
+    fixings.write_text("date,value\n2022-08-01,0.08\n2022-08-31,0.08\n", encoding="utf-8")
+    output = tmp_path / "out"
+
+    assert _run_deals(cfcore, source, output, "--fallback-fixings", str(fixings)) == 0
+    assert _read_csv(output / "quarantine.csv") == [
+        {"deal_id": "107", "reason_code": "UNSUPPORTED_BASE_INDICATOR"},
+        {"deal_id": "109", "reason_code": "MISSING_BASE_INDICATOR"},
+    ]
+    assert _read_csv(output / "core/errors.csv") == [
+        {"instrument_id": "108", "error_code": "MISSING_RATE"},
+    ]
+    interest_rates = {(row["instrument_id"], float(row["rate_used"]))
+                      for row in _read_csv(output / "core/cashflows.csv") if row["cash_flow_type"] == "INTEREST"}
+    assert interest_rates == {("105", 0.13), ("106", 0.11)}
+    manifest = json.loads((output / "core/run_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["fixings"] == {"mode": "fallback", "path": str(fixings.resolve())}
 
 
 @pytest.mark.parametrize("example", ["simple-fixed", "rgm-fixed", "ann-fixed", "ann-float", "simple-irregular"])
@@ -196,6 +259,48 @@ def test_manual_matches_deal_in_bank_portfolio(tmp_path, cfcore):
     assert [row for row in bucket_rows if row["portfolio_key"] == "0"] == _read_csv(manual / "core/buckets.csv")
 
 
+
+def test_prepayment_manual_and_bank_agree(tmp_path, cfcore):
+    source = tmp_path / "Банк.csv"
+    _bank_csv(source, BANK_DEAL, BANK_DEAL | {"deal_id": 900, "product": "Другой портфель"})
+    eligible = tmp_path / "Портфели.csv"
+    eligible.write_text("portfolio_key,recast\n0,proportional\n", encoding="utf-8")
+    options = ("--prepayment-model", "bvdpk", "--prepayment-eligible", str(eligible), "--bvdpk", "0.02")
+    manual, bank = tmp_path / "manual", tmp_path / "bank"
+    assert _run_deals(cfcore, EXAMPLES / "simple-irregular.json", manual, "--manual", *options) == 0
+    assert _run_deals(cfcore, source, bank, *options) == 0
+    buckets = _read_csv(bank / "core/behavioral_buckets.csv")
+    assert buckets == _read_csv(manual / "core/behavioral_buckets.csv")
+    assert {r["portfolio_key"] for r in buckets} == {"0"}
+    assert sum(float(r["principal_cf"]) for r in buckets) == pytest.approx(100000)
+    assert buckets[1]["scheduled_principal_cf"] == "30000"
+    assert buckets[1]["prepayment_cf"] == "2000"
+    assert buckets[1]["closing_balance"] == "68000"
+    assert float(buckets[2]["interest_cf"]) == pytest.approx(68000 * 0.10 / 365)
+    assert (manual / "core/deal_trace.csv").exists()
+    assert {row["instrument_id"] for row in _read_csv(bank / "core/cashflows.csv")} == {"105", "900"}
+
+
+def test_irrbb_portfolio_pipeline(tmp_path, cfcore):
+    source = tmp_path / "bank.csv"
+    _bank_csv(source, BANK_DEAL | {"rate_type_cd": "FLOAT", "base_indicator_rate": "0.08",
+                                  "interest_rate": "0.02", "repricing_dttm_schedule": "2022-10-15"})
+    coupons = tmp_path / "Coupons.csv"
+    coupons.write_text("instrument_id,payment_date,known_interest\n105,2022-09-30,500\n105,2022-10-31,\n",
+                       encoding="utf-8")
+    output = tmp_path / "out"
+    assert _run_deals(cfcore, source, output, "--risk-buckets", "8mr", "--risk-coupons", str(coupons)) == 0
+    allocations = _read_csv(output / "core/risk_bucket_allocations.csv")
+    principal = [row for row in allocations if row["flow_type"] == "PRINCIPAL"]
+    assert {(row["payment_date"], row["risk_date"]) for row in principal} == {
+        ("2022-09-10", "2022-09-10"), ("2022-10-01", "2022-10-01"),
+    }
+    interest = {row["coupon_status"]: row for row in allocations if row["flow_type"] == "INTEREST"}
+    assert interest["KNOWN"]["risk_date"] == "2022-10-15"
+    assert float(interest["KNOWN"]["risk_amount"]) == 500
+    assert float(interest["UNKNOWN"]["risk_amount"]) == pytest.approx(70000 * 0.02 / 365)
+
+
 def test_combined_diagnostics_without_cashflows(tmp_path, cfcore):
     source = tmp_path / "deals.csv"
     _bank_csv(source, BANK_DEAL | {"repricing_dttm_rate_schedule_fixed": "2022-09-30,0.20"})
@@ -230,16 +335,38 @@ def test_first_coupon_current_vs_working_rule(tmp_path, cfcore, state, excel):
         "zero": 0, "reported": 123.45,
     }.get(state, post_report))
     first = _amounts(_read_csv(out / "core/cashflows.csv"), "INTEREST")[0]
-    assert first == pytest.approx(post_report * 2)
-    proposed_coupon = post_report + (123.45 if state == "reported" else 0)
-    assert first != pytest.approx(proposed_coupon)
+    expected = post_report * 2
+    if not excel and state in ("zero", "reported"):
+        expected = post_report + float(input_values[state])
+    assert first == pytest.approx(expected)
 
 
 def test_manual_kernel_rejection_is_reported(tmp_path, cfcore):
     source = tmp_path / "bad.json"
     deal = json.loads((EXAMPLES / "simple-irregular.json").read_text(encoding="utf-8"))
-    deal["principal_payments"][-1]["amount"] = 50000
+    deal["principal_payments"][-1]["amount"] = 80000
     source.write_text(json.dumps(deal), encoding="utf-8")
     out = tmp_path / "out"
     assert _run_deals(cfcore, source, out, "--manual") == 2
-    assert _read_csv(out / "core/errors.csv") == [{"instrument_id": "105", "error_code": "SCHEDULE_ENDS_EARLY"}]
+    assert _read_csv(out / "core/errors.csv") == [{"instrument_id": "105", "error_code": "SCHEDULE_SUM_MISMATCH"}]
+
+
+def test_deal_23_replay_preserves_zero_and_explicit_history(tmp_path, cfcore):
+    """The same source mode must survive normalization and direct replay."""
+    with SAMPLE.open(encoding="utf-8-sig") as file:
+        deal = next(row for row in csv.DictReader(file, delimiter=";") if row["deal_id"] == "23")
+    source = tmp_path / "source.csv"
+    _bank_csv(source, deal)
+    # RGM has nine principal dates. May 30 is merged into May 31 before
+    # the equal instalment is calculated. No rate changes after the report.
+    days = (31, 30, 31, 30, 31, 29, 30, 31, 31)
+    for mode, rate in (("--fallback-fixings", .11), ("--fixings", .19)):
+        expected = sum(1_000_000 * (9-i)/9 * rate * n/365 for i, n in enumerate(days))
+        out = tmp_path / mode
+        assert _run_deals(cfcore, source, out, mode, str(DEFAULT_FIXINGS)) == 0
+        assert float(_read_csv(out / "core/deal_summary.csv")[0]["total_interest"]) == pytest.approx(expected)
+        replay = out / "replay"
+        subprocess.run([cfcore, "--input", out / "normalized_deals.csv", "--output-dir", replay,
+                        mode, DEFAULT_FIXINGS], check=True)
+        for name in ("cashflows.csv", "deal_summary.csv"):
+            assert (out / "core" / name).read_bytes() == (replay / name).read_bytes()

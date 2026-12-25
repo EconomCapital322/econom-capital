@@ -6,7 +6,15 @@ from html import escape
 from io import StringIO
 import json
 
+from .balance import SIDES
 from .panel import number
+
+
+def significant_pairs(report):
+    """Keep the strongest validated pairs, restricted to the eight balance factors when applicable."""
+    keys = report.get('primaryKeys')
+    return [p for p in report.get('interactions', []) if p.get('stable')
+            and (keys is None or p['a'] in keys and p['b'] in keys)][:3]
 
 
 def format_number(value, precision=2):
@@ -46,14 +54,28 @@ def safe_dataset(path, delimiter=','):
         return csv_bytes(csv.reader(source, delimiter=delimiter), delimiter)
 
 
+def is_csv_report(report):
+    # Uploaded ZIPs may also have dataSource=external. Only the table importer
+    # supplies a single filename instead of dated calculator snapshots.
+    sources = report.get('sources', [])
+    return report.get('mode') == 'ml' and len(sources) == 1 and 'filename' in sources[0]
+
+
+def composition_labels(report):
+    if is_csv_report(report):
+        return {'added': 'Новые наблюдения', 'removed': 'Выбывшие наблюдения'}
+    return {'added': 'Новые сделки', 'removed': 'Выбывшие сделки'}
+
+
 def factor_rows(report):
     exact = report['mode'] == 'valuation'
     labels = report.get('labels', {})
     exact_values = report.get('decimal', {})
+    composition = composition_labels(report)
     rows = [
         ('start', 'Начало', exact_values.get('start', report['start']), None, None),
-        ('added', 'Новые сделки', exact_values.get('additions', report['additions']), None, None),
-        ('removed', 'Выбывшие сделки', exact_values.get('exclusions', report['exclusions']), None, None),
+        ('added', composition['added'], exact_values.get('additions', report['additions']), None, None),
+        ('removed', composition['removed'], exact_values.get('exclusions', report['exclusions']), None, None),
     ]
     rows.extend((item['key'], item['label'], item['decimal'], None, None) for item in report.get('structuralEffects', []))
     exact_keys = {'cash_effect': 'cash', 'discount_effect': 'discount'}
@@ -140,6 +162,60 @@ def html_report(report, ai):
         blocks.extend(['<h2>Числитель и знаменатель</h2>', html_table(['Дата', 'Числитель', 'Знаменатель'],
             [(report[stamp], aggregation[stamp]['numerator'], aggregation[stamp]['denominator'])
              for stamp in ('before', 'after')])])
+    if balance := report.get('balance'):
+        blocks.extend(['<h2>Структура баланса</h2>',
+                       '<p>Вес равен модулю остатка. Изменения средних включают движение состава. '
+                       'Денежные вклады ниже детализируют общее разложение.</p>'])
+        for key, side in balance.items():
+            fields = [('count', 'Сделки', 0), ('balance', 'Остаток, ₽', 2),
+                      ('rate', 'Ставка, % (изменение в п. п.)', 4), ('days', 'До погашения, дни', 2)]
+            blocks.extend([f'<h3>{SIDES[key]}</h3>',
+                html_table(['Показатель', report['before'], report['after'], 'Изменение', 'К началу, %'],
+                    [(title, *(fmt(side['metrics'][field][k], digits) for k in ('start', 'end', 'change')),
+                      fmt(side['metrics'][field]['relative'], 4)) for field, title, digits in fields]),
+                html_table(['Состав', 'Количество', 'Остаток, ₽', 'Вклад в изменение оценки, ₽'],
+                    [(title, side[event]['count'], fmt(side[event]['balance']), fmt(side['decimal'][component]))
+                     for event, title, component in [('added', 'Новые на конец', 'additions'),
+                                                     ('removed', 'Выбывшие на начало', 'exclusions')]] +
+                    [('Общие на конец', side['common']['count']['end'], fmt(side['common']['balance']['end']),
+                      fmt(side['decimal']['commonChange']))])])
+    if study := report.get('structureML'):
+        blocks.extend(['<h2>ML баланса</h2>',
+            '<p>Синтетические портфели</p>' if study['synthetic'] else '<p>Загруженная история</p>',
+            html_table(['Последовательное разложение NPV', 'Изменение, ₽'],
+                       [('Фиксированная начальная кривая', fmt(study['fixedChange'])),
+                        ('Переоценка конечных потоков', fmt(study['repricing']))])])
+        if local := study.get('local'):
+            adjusted = 'correction' in local
+            if adjusted:
+                blocks.append(html_table(['Оценка при начальной кривой', 'Сумма, ₽'], [
+                    ('Изменение чистого остатка', fmt(local['principal'])),
+                    ('Поправка на проценты и дисконтирование', fmt(local['correction'])),
+                    ('Полная оценка', fmt(local['prediction'])),
+                    ('Необъяснённый остаток', fmt(local['residual']))]))
+                if local.get('residualPercent') is not None:
+                    blocks.append(f'<p>Модуль остатка составляет {fmt(local["residualPercent"])}% '
+                                  'модуля изменения NPV при начальной кривой.</p>')
+            else:
+                blocks.append(f'<p>Прогноз {fmt(local["prediction"])} ₽. Остаток {fmt(local["residual"])} ₽.</p>')
+            blocks.extend([f'<p>Выбранная модель — {escape(study["model"])}. '
+                           'Связь в модели требует проверки причинности.</p>',
+                html_table(['MAE, ₽ на млн ₽', 'Подбор', 'Контроль 1', 'Контроль 2'],
+                           [(row['name'], fmt(row.get('selectionMae')), *(fmt(test['mae']) for test in row['tests']))
+                            for row in [*study['scores'], *study.get('benchmarks', {}).values()]]),
+                html_table(['Признак', 'Вклад в поправку, ₽' if adjusted else 'Вклад в прогноз, ₽'],
+                           ([('Базовая поправка', fmt(local['correctionBaseline']))] if adjusted else
+                            [('Базовый прогноз', fmt(local['baseline']))]) +
+                           [(study['labels'][item['key']], fmt(item['value'])) for item in local['factors']])])
+            if adjusted:
+                blocks.append('<p>Базовая поправка и вклады признаков дают поправку модели. '
+                              'Чистый остаток включён в оценку один раз.</p>')
+            elif benchmarks := study.get('benchmarks'):
+                blocks.append(f'<p>Ориентир по изменению чистого остатка — {fmt(benchmarks["principal"]["prediction"])} ₽. '
+                              'Он не учитывает проценты и дисконтирование.</p>')
+        else:
+            blocks.append('<p>Недостаточно данных для обучения.</p>')
+        blocks.extend(f'<p>{escape(message)}</p>' for message in study['warnings'])
     if detail := report.get('cashDetails'):
         blocks.extend(['<h2>Детализация денежных потоков</h2>',
                        f'<p>Проверено договорных изменений для {detail["covered"]} из {detail["common"]} общих сделок.</p>',
@@ -152,25 +228,14 @@ def html_report(report, ai):
     blocks.append('<h2>Взаимодействия</h2>')
     if exact:
         blocks.append(f'<p>Совместный эффект потоков и весов {fmt(report["joint"])}. Он уже распределён между обоими вкладами.</p>')
-    elif pairs := report.get('interactions'):
+    elif pairs := significant_pairs(report):
         blocks.append(html_table(['Первый фактор', 'Второй фактор', 'Сила в начале', 'Сила в конце', f'Изменение, {model_unit}', 'Наблюдений'],
             [(labels.get(p['a'], p['a']), labels.get(p['b'], p['b']), fmt(p['strengthBefore']), fmt(p['strength']),
               fmt(p['change']), p['rows']) for p in pairs]))
     elif report.get('diagnosticsReady') is False:
         blocks.append('<p>Детализация взаимодействий ещё не рассчитана.</p>')
     else:
-        blocks.append('<p>Оценённых взаимодействий в отчёте нет.</p>')
-    if triples := report.get('higherOrder', {}).get('triples'):
-        if report.get('validationLoss') == 'weighted_mae':
-            blocks.append('<p>В проверке троек обучение и MAE используют равные веса строк.</p>')
-        blocks.extend(['<h2>Тройные взаимодействия</h2>',
-                       '<p>Выигрыш в прогнозе измерен на сопоставимых контрольных строках для выбранных факторов и формы модели.</p>',
-                       html_table(['Комбинация', 'Дата', 'Строк', 'MAE без пар', 'MAE с парами', 'MAE с тройкой',
-                                   'Нижняя граница выигрыша', 'Последовательно подтверждено'],
-                                  [(' × '.join(labels.get(name, name) for name in triple['keys']), row['date'], row['rows'],
-                                    fmt(row.get('additiveMae')), fmt(row.get('pairMae')), fmt(row.get('tripleMae')),
-                                    fmt(row.get('interval', [None])[0]), 'Да' if triple['confirmed'] else 'Нет')
-                                   for triple in triples for row in triple['validation']])])
+        blocks.append('<p>Устойчивых парных эффектов не выявлено.</p>')
     if validation := report.get('validationPeriods', report.get('validation')):
         weighted = report.get('validationLoss') == 'weighted_mae'
         loss = 'Взвешенная MAE' if weighted else 'MAE'
@@ -243,7 +308,7 @@ def export(report, filename, ai=None):
                   'changeLow', 'changeHigh', 'changeStable', 'holdoutGain')
         unit = report.get('modelUnit', report.get('unit', ''))
         return csv_bytes([(*fields, 'unit'), *[(*(item.get(key) for key in fields), unit)
-                                               for item in report['interactions']]]), 'text/csv'
+                                               for item in significant_pairs(report)]]), 'text/csv'
     fields = ('date', 'mae', 'rmse', 'r2', 'rows', 'bias', 'aggregateError', 'observedTotal', 'predictedTotal')
     if filename == 'quality.csv':
         validation = report.get('validationPeriods', report.get('validation', []))

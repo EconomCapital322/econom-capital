@@ -6,8 +6,10 @@ from pathlib import Path
 from subprocess import TimeoutExpired
 from tempfile import TemporaryDirectory
 
-from .integration import core_path, read_rows, run, write_rows
-from .valuation import BUCKETS, FILES, TOLERANCE, ZERO, load_snapshot, money, pv, report_date, weights
+from .balance import SIDES, compare, public_numbers
+from .integration import VALUATION_PRECISION, core_path, read_rows, run, write_rows
+from .valuation import (BUCKETS, FILES, TOLERANCE, ZERO, instrument_bridge, load_snapshot, money, pv,
+                        report_date, verify_snapshot_source, weights)
 from normalizer.discounting import bucket_for
 
 GROUPS = {
@@ -68,6 +70,8 @@ def old_forecast(rows, before, after, sides, avg):
         amount = money(row['amount'])
         sign = -1 if sides[key] == 'LIABILITY' else 1
         kind = row['cash_flow_type']
+        if kind in {'CLOSE', 'PREPAYMENT', 'CAPITALIZATION'}:
+            kind = 'PRINCIPAL'
         if payment not in bucket_start:
             bucket_start[payment] = bucket_for(report_date(payment), before)
         if payment <= after.isoformat():
@@ -83,6 +87,45 @@ def old_forecast(rows, before, after, sides, avg):
     return remaining, principal_paid, totals
 
 
+def balance_report(folder, report):
+    first, last = (load_snapshot(folder, report[key]) for key in ('before', 'after'))
+    for snapshot, source in zip((first, last), report['sources'], strict=True):
+        verify_snapshot_source(snapshot, source)
+    before, after = report_date(first.day), report_date(last.day)
+    result = compare(first.positions, last.positions, before, after)
+    instruments = instrument_bridge(first, last, report['scenario'])
+    flows = read_rows(folder / first.day / FILES[1])
+    with localcontext(prec=VALUATION_PRECISION):
+        w0, w1 = weights(first, report['scenario']), weights(last, report['scenario'])
+        avg = {bucket: (w0[bucket] + w1[bucket]) / 2 for bucket in BUCKETS}
+        for side in SIDES:
+            rows = [row for row in instruments if row['side'] == side]
+            common = {row['id']: side for row in rows if row['group'] == 'common'}
+            totals = {key: sum((row[key] for row in rows), ZERO) for key in
+                      ('start', 'end', 'change', 'cash', 'discount', 'reconciliation')}
+            for group, key in (('added', 'additions'), ('removed', 'exclusions')):
+                totals[key] = sum((row['composition'] for row in rows if row['group'] == group), ZERO)
+            if abs(totals['reconciliation']) > TOLERANCE:
+                raise ValueError('Вклады по стороне баланса расходятся с выгрузкой калькулятора.')
+            _, planned, parts = old_forecast(flows, before, after, common, avg)
+            # Only the surviving contracts enter this schedule. Exits already carry their entire opening PV.
+            due = sum(planned.values(), ZERO)
+            principal_change = result[side]['common']['balance']['change']
+            result[side]['principal'] = {'scheduled': due,
+                                         'deviation': principal_change + due if principal_change is not None else None}
+            totals['scheduled'] = parts['paid_principal'] + parts['paid_interest'] + parts['elapsed_other']
+            totals['calendar'] = parts['calendar_shift']
+            totals['revision'] = totals['cash'] - totals['scheduled'] - totals['calendar']
+            totals['commonChange'] = totals['cash'] + totals['discount']
+            result[side]['valuation'] = totals
+            result[side]['decimal'] = {key: str(value) for key, value in totals.items()}
+        for key in ('start', 'end', 'change', 'cash', 'discount', 'additions', 'exclusions'):
+            combined = sum((side['valuation'][key] for side in result.values()), ZERO)
+            if abs(combined - Decimal(report['decimal'][key])) > TOLERANCE:
+                raise ValueError('Сумма активов и пассивов расходится с разложением по портфелю.')
+    return public_numbers(result)
+
+
 def rolled_contract(first, last, principal_paid, day):
     if set(first) != set(last) or first.get('deal_dttm') != last.get('deal_dttm'):
         return None, 'Различаются схема входных файлов или дата выдачи'
@@ -96,12 +139,15 @@ def rolled_contract(first, last, principal_paid, day):
     return {**first, 'report_dttm': day.isoformat(), 'current_principal_amt': str(baseline)}, None
 
 
-def rerun(core, directory, rows, sides):
+def rerun(core, directory, rows, sides, projection):
     directory.mkdir()
     source = directory / 'input.csv'
     write_rows(source, rows, tuple(rows[0]), ';')
     output = directory / 'core'
-    run([str(core), '--input', str(source), '--output-dir', str(output), '--threads', '2'], timeout=30)
+    command = [str(core), '--input', str(source), '--output-dir', str(output), '--threads', '2']
+    if projection.is_file() and 'v3_terms' in rows[0]:
+        command.extend(['--projection', str(projection)])
+    run(command, timeout=30)
     good = {row['instrument_id'] for row in read_rows(output / 'deal_summary.csv')}
     return dated_flows(read_rows(output / 'cashflows.csv'), {key: sides[key] for key in good})
 
@@ -157,7 +203,7 @@ def portfolio_structure(before, after):
     return result
 
 
-def counterfactuals(folder, candidates, contracts0, contracts1, first_rows, last_rows, day, avg, common, update):
+def counterfactuals(folder, candidates, contracts0, contracts1, first_rows, last_rows, before, day, avg, common, update):
     """Verify original C++ output on both dates and validate each hybrid via the real engine."""
     if not candidates:
         return {}, set(), 0, None
@@ -174,7 +220,8 @@ def counterfactuals(folder, candidates, contracts0, contracts1, first_rows, last
             update(1, 9, 'Проверка исходных условий в C++')
             archive0 = dated_flows(first_rows, sides)
             archive1 = dated_flows(last_rows, sides)
-            original = rerun(binary, base / 'original', [contracts0[key] for key in candidates], sides)
+            original = rerun(binary, base / 'original', [contracts0[key] for key in candidates], sides,
+                             folder / before.isoformat() / 'curves/cbkey1m.csv')
             mismatched = {key for key in candidates if key not in original or not same_flows(original[key], archive0[key])}
             completed += 1
             worlds, buckets = {}, {}
@@ -182,7 +229,8 @@ def counterfactuals(folder, candidates, contracts0, contracts1, first_rows, last
                 update(mask + 1, 9, f'Пересчёт условий в C++ · вариант {mask + 1} из 8')
                 fields = [field for idx, group in enumerate(GROUPS.values()) if mask & (1 << idx) for field in group]
                 rows = [{**baseline, **{field: contracts1[key][field] for field in fields}} for key, baseline in candidates.items()]
-                replay = rerun(binary, base / str(mask), rows, sides)
+                replay = rerun(binary, base / str(mask), rows, sides,
+                               folder / day.isoformat() / 'curves/cbkey1m.csv')
                 completed += 1
                 if mask == 7:
                     mismatched.update(key for key in candidates if key not in replay or not same_flows(replay[key], archive1[key]))
@@ -221,7 +269,7 @@ def calculate_cash_details(folder, report, update=lambda *_: None):
             else:
                 candidates[key] = row
         worlds, mismatched, completed, unavailable = counterfactuals(
-            folder, candidates, contracts0, contracts1, flows0, flows1, after, avg, common, update)
+            folder, candidates, contracts0, contracts1, flows0, flows1, before, after, avg, common, update)
         covered = 0
         revision = ZERO
         for key in common:

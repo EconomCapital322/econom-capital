@@ -1,6 +1,9 @@
 .git
 .idea
 .venv
+**/.venv
+**/*.egg-info
+**/.pytest_cache
 .integration-check
 **/node_modules
 **/dist
@@ -11,6 +14,7 @@
 **/__pycache__
 curves-module/*
 !curves-module/frontend
+!curves-module/backend/examples/moex-excel-grid-spec.json
 **/.local
 **/.env
 **/.env.*

@@ -14,7 +14,7 @@ from service.panel import extract_csv
 
 SETTINGS = {'dateColumn': 'Дата', 'idColumn': 'Ключ', 'target': 'Метрика', 'unit': 'ед.'}
 SHAPES = {name: name for name in ('linear', 'threshold', 'saturation', 'u', 'inverted_u', 'regimes')}
-CASES = (*SHAPES, 'pair', 'three_way', 'correlated', 'dirty', 'leakage', 'drift', 'noise', 'few')
+CASES = (*SHAPES, 'pair', 'correlated', 'dirty', 'leakage', 'drift', 'noise', 'few')
 
 
 def build_panel(case, rows, seed):
@@ -43,10 +43,8 @@ def build_panel(case, rows, seed):
         z_effect = z * 4
         categorical = segment * 3
         signal = 120 + x_effect + z_effect + categorical
-        if case in ('pair', 'three_way'):
+        if case == 'pair':
             signal = 120 + 3 * x + 3 * z + 29 * x * z
-        if case == 'three_way':
-            signal = 120 + 3 * x + 3 * z + 33 * x * z * w
         if case == 'noise':
             signal = np.full(rows, 120.)
         y = signal + rng.normal(0, 22 if case == 'noise' else 1.0, size=rows)
@@ -69,7 +67,7 @@ def build_panel(case, rows, seed):
             structural.append(signal)
             oracle.append({'x': fsum(x_effect), 'z': fsum(z_effect), 'Сегмент': fsum(categorical)})
     truth = {'structuralChange': fsum(structural[-1] - structural[-2]), 'shape': SHAPES.get(case),
-             'interaction': ['x', 'z'] if case == 'pair' else ['x', 'z', 'w'] if case == 'three_way' else None}
+             'interaction': ['x', 'z'] if case == 'pair' else None}
     if case in SHAPES:
         truth['additiveContributions'] = {key: oracle[-1][key] - oracle[-2][key] for key in oracle[0]}
     return extract_csv(raw.getvalue()), truth
@@ -86,7 +84,7 @@ def run_case(case, rows, seed):
         'case': case, 'seed': seed, 'rows': len(panel.rows), 'seconds': round(elapsed, 3), 'truth': truth,
         'selectedModel': report.get('model', {}).get('key'), 'status': report['status'],
         'searchMae': {name: fsum(row[name] for row in folds) / len(folds)
-                      for name in ('median', 'linear', 'forest', 'extra')} if folds else {},
+                      for name in ('median', 'linear', 'extra')} if folds else {},
         'outOfTimeMae': [{'date': row['date'], 'model': row['mae'], 'median': row['median']['mae']}
                          for row in report.get('validation', [])],
         'observedChange': report['change'], 'modelChange': report['modelChange'], 'residual': report['residual'],
@@ -95,7 +93,6 @@ def run_case(case, rows, seed):
         'shape': shape.get('shape'), 'shapeConfirmed': shape.get('confirmed'),
         'topInteractions': [{key: item[key] for key in ('a', 'b', 'strength', 'stable', 'changeStable')}
                             for item in report['interactions'][:3]],
-        'higherOrder': report.get('higherOrder'),
         'excluded': {item['name']: item['reason'] for item in report['featureAudit'] if not item['eligible']},
         'drift': report.get('drift', []), 'warnings': report['warnings'],
     }

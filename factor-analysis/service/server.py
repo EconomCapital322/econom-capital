@@ -11,6 +11,7 @@ from decimal import Decimal
 from hashlib import sha256
 import csv
 import json
+import io
 import logging
 import math
 import os
@@ -28,19 +29,21 @@ from uuid import uuid4
 from .assistant_context import (curve_evidence, data_evidence, pair_key, portfolio_distributions, portfolio_evidence,
                                 scenario_evidence, stable_key)
 from .assistant_privacy import policy
+from .balance import optional_number
 from .aggregation import Aggregation
 from .attribution import MODEL_VERSIONS, SELECTION_VERSION, analyze, feature_strings, pick_features
 from .config import load_env
-from .cash_details import calculate_cash_details
-from .explanations import QUESTION_LIMIT, StaleDialog, analysis_sources, asks_for_deals, explain
+from .cash_details import balance_report, calculate_cash_details
+from .explanations import QUESTION_LIMIT, StaleDialog, analysis_sources, asks_for_deals, balance_filters, explain
 from .history import MAX_ARCHIVE, pack, revalue, unpack
-from .llm import flag, provider, model_endpoint
-from .reporting import csv_bytes, export, safe_dataset
+from .llm import provider, model_endpoint
+from .reporting import csv_bytes, export, safe_dataset, significant_pairs
+from .structure_ml import STRUCTURE_VERSION, analyze_structure
 from .integration import (CODES, FEATURES, LABELS, ROOT, SCENARIOS, TARGETS, CurvesClient, core_path,
                           curves_url, market_curve_run, portfolio_history, read_rows, selected_curve_ref, validated_snapshot_curves)
 from .panel import discover, extract_csv, iso_date, number, profile_column, resolve_rows
 from .valuation import actual_pv, analyze_valuation, load_snapshot, report_instruments, verify_snapshot_source
-from . import curve_ui
+from . import curve_ui, single_date, bank_store
 
 load_env(ROOT)
 DATA = Path(os.environ.get("SPECTRUM_DATA_DIR", ROOT / ".local" / "runs")).resolve()
@@ -57,7 +60,8 @@ EXPLANATIONS = {}
 LOG = logging.getLogger("spectrum")
 ARCHIVE_BODY = (MAX_ARCHIVE * 4 // 3) + 8192
 REPORT_EXPORTS = r"analysis\.json|analysis\.html|factors\.csv|interactions\.csv|quality\.csv|cash-details\.csv|deal-attribution\.csv"
-DEAL_FIELDS = ('id', 'side', 'group', 'start', 'end', 'change', 'cash', 'discount', 'composition', 'joint', 'reconciliation')
+DEAL_FIELDS = ('id', 'side', 'group', 'start', 'end', 'change', 'cash', 'discount', 'composition', 'joint', 'reconciliation',
+               'balanceBefore', 'balanceAfter', 'rateBefore', 'rateAfter', 'daysBefore', 'daysAfter')
 INTEGRATED = {"integrated", "historical"}
 
 
@@ -182,7 +186,9 @@ def assistant_context(workspace, folder, request, page):
         context = {}
         report = workspace.get('report')
         if report and report['mode'] == 'valuation' and asks_for_deals(request.get('question')):
-            context = {'dealRows': instrument_page(folder, report, {'sort': ['change']})['rows'][:3], 'private': True}
+            side, group, _, _ = balance_filters(request['question'].casefold())
+            filters = {'sort': ['change'], 'side': [side], 'group': [group]}
+            context = {'dealRows': instrument_page(folder, report, filters)['rows'][:3], 'private': True}
         selection = request.get('analysisFocus')
         if selection is None:
             return context
@@ -192,8 +198,8 @@ def assistant_context(workspace, folder, request, page):
         report = workspace['report']
         if kind == 'effect' and isinstance(item, str) and any(row['key'] == item for row in report.get('effects', [])):
             key = 'effect.' + stable_key(item)
-        elif kind == 'interaction' and type(item) is int and 0 <= item < len(report['interactions']):
-            pair = report['interactions'][item]
+        elif kind == 'interaction' and type(item) is int and 0 <= item < len(significant_pairs(report)):
+            pair = significant_pairs(report)[item]
             key = pair_key(pair['a'], pair['b'])
         else:
             raise ValueError('Выбранная детализация отсутствует в текущей ревизии.')
@@ -447,6 +453,7 @@ def compute(folder, dataset, workspace, settings, *, diagnostics=False, revision
             raise ValueError('Для расчётного режима выберите NPV или ΔPV и загрузите снимки калькулятора и кривых.')
         report = analyze_valuation(folder, workspace['periods'], settings.get('before'), settings.get('after'),
                                    'base' if target == 'npv' else scenario)
+        report['balance'] = balance_report(folder, report)
         if workspace.get('source') == 'historical':
             report['limitations'].append('Отсутствующий в снимке ID трактуется как выбытие. Проверьте полноту поставленных данных.')
     else:
@@ -494,25 +501,28 @@ def compute(folder, dataset, workspace, settings, *, diagnostics=False, revision
 def instrument_page(folder, report, query):
     search = query.get('q', [''])[0].strip().casefold()
     group = query.get('group', [''])[0]
+    side = query.get('side', [''])[0]
     sort = query.get('sort', ['change'])[0]
     try:
         page = int(query.get('page', ['1'])[0])
     except ValueError as error:
         raise ValueError('Некорректный номер страницы сделок.') from error
-    if len(search) > 120 or group not in ('', 'common', 'added', 'removed') or sort not in ('id', 'change', 'cash', 'discount'):
+    if (len(search) > 120 or group not in ('', 'common', 'added', 'removed') or side not in ('', 'ASSET', 'LIABILITY')
+            or sort not in ('id', 'change', 'cash', 'discount')):
         raise ValueError('Проверьте параметры поиска сделок.')
     rows = [row for row in report_instruments(folder, report)
-            if (not group or row['group'] == group) and search in row['id'].casefold()]
+            if (not group or row['group'] == group) and (not side or row['side'] == side) and search in row['id'].casefold()]
     if sort != 'id':
         rows.sort(key=lambda row: row[sort].copy_abs(), reverse=True)
     size = 25
     pages = max(1, (len(rows) + size - 1) // size)
     page = max(1, min(pages, page))
-    payload = [{key: str(value) for key, value in row.items()} for row in rows[(page - 1) * size:page * size]]
+    payload = [{key: str(value) if value is not None else None for key, value in row.items()}
+               for row in rows[(page - 1) * size:page * size]]
     return {'rows': payload, 'page': page, 'pages': pages, 'total': len(rows)}
 
 
-def start_job(task, initial="Подготовка портфеля"):
+def start_job(task, initial="Подготовка портфеля", *, bank=False):
     if not WORKSPACE_WRITE.acquire(blocking=False):
         raise ValueError("Дождитесь окончания текущего расчёта.")
     with LOCK:
@@ -531,6 +541,8 @@ def start_job(task, initial="Подготовка портфеля"):
         except ValueError as error:
             with LOCK:
                 JOBS[ident].update(state="failed", message=str(error))
+                if isinstance(error, single_date.PortfolioRejected):
+                    JOBS[ident]["issues"] = error.issues
         except (OSError, subprocess.TimeoutExpired) as error:
             LOG.error("Local task failed: %s", type(error).__name__)
             with LOCK:
@@ -541,8 +553,11 @@ def start_job(task, initial="Подготовка портфеля"):
                 JOBS[ident].update(state="failed", message="Внутренняя ошибка аналитики. Подробности в журнале сервера.")
         else:
             with LOCK:
-                JOBS[ident].update(state="ready", message="Расчёт готов", workspaceId=workspace["id"],
-                                   analysisId=workspace["report"]["analysisId"])
+                JOBS[ident].update(state="ready", message="Расчёт готов")
+                if bank:
+                    JOBS[ident]["portfolio"] = workspace
+                else:
+                    JOBS[ident].update(workspaceId=workspace["id"], analysisId=workspace["report"]["analysisId"])
         finally:
             WORKSPACE_WRITE.release()
 
@@ -564,6 +579,15 @@ def analysis_task(request, *, diagnostics=False, update=lambda *_: None):
         report = workspace.get('report')
         if not report or not report.get('analysisId'):
             raise ValueError('Сначала рассчитайте основной отчёт.')
+        if request.get('kind') == 'structure':
+            if not request.get('analysisId') or report['mode'] != 'valuation' or report['scenario'] != 'base':
+                raise ValueError('Для исследования баланса выберите расчёт NPV базы.')
+            if report.get('structureML', {}).get('methodVersion') == STRUCTURE_VERSION:
+                return workspace
+            study = analyze_structure(folder, workspace, update)
+            workspace = {**workspace, 'report': {**report, 'analysisId': uuid4().hex, 'structureML': study}}
+            publish(folder, workspace)
+            return workspace
         if report['mode'] == 'valuation':
             if report.get('cashDetails') and not report['cashDetails'].get('message'):
                 return workspace
@@ -585,7 +609,7 @@ def preview_config(request):
     rows, dates = resolve_rows(panel, request)
     aggregation.prepare(rows, request['target'])
     if len(dates) < 2:
-        raise ValueError('Нужны наблюдения на двух разных датах.')
+        raise ValueError('Для сравнения нужны две отчётные даты. Для расчёта одной даты откройте «Портфель» → «Расчёт по CSV».')
     before, after = request.get('before') or dates[-2], request.get('after') or dates[-1]
     if before not in dates or after not in dates or before >= after:
         raise ValueError('Выберите даты в хронологическом порядке.')
@@ -613,6 +637,22 @@ def preview_config(request):
 
 def available_backup():
     workspace = current()
+    report = (workspace or {}).get('report') or {}
+    cached = report.get('structureML')
+    if cached and cached.get('methodVersion', 0) < STRUCTURE_VERSION and report.get('analysisId'):
+        # Leave the previous report downloadable. Only the ML study must be recomputed.
+        updated = {**report, 'analysisId': uuid4().hex}
+        del updated['structureML']
+        publish(run_folder(workspace['id']), {**workspace, 'report': updated})
+        return
+    if report.get('analysisId') and report.get('mode') == 'valuation' and 'balance' not in report:
+        folder = run_folder(workspace['id'])
+        try:
+            updated = {**report, 'balance': balance_report(folder, report), 'analysisId': uuid4().hex}
+            publish(folder, {**workspace, 'report': updated})
+        except (ValueError, FileNotFoundError, KeyError):
+            LOG.warning('Could not restore balance analysis from archived snapshots.')
+        return
     if workspace and workspace.get('report') and not workspace['report'].get('analysisId'):
         settings = workspace['report']
         source = workspace.get('options', {})
@@ -645,8 +685,28 @@ def services():
     if selected.name == "deepseek" and status == "available":
         status = "configured"
     return {"calculator": calculator, "curves": live_ok(curves_url().rstrip("/") + "/openapi.json"),
-            "researchModes": selected.name == "deepseek" and status == "configured" and not flag("SPECTRUM_AI_LEGACY"),
             "llm": status in ("available", "configured"), "ai": {"provider": selected.name, "status": status}}
+
+
+class ChunkStream(io.RawIOBase):
+    """Write an HTTP chunk per buffer without seeking or retaining the download."""
+    def __init__(self, stream):
+        self.stream = stream
+        self.offset = 0
+
+    def writable(self):
+        return True
+
+    def tell(self):
+        return self.offset
+
+    def write(self, data):
+        if data:
+            self.stream.write(f"{len(data):x}\r\n".encode())
+            self.stream.write(data)
+            self.stream.write(b"\r\n")
+            self.offset += len(data)
+        return len(data)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -703,6 +763,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.static("index.html", "text/html")
             mime = {"/studio.css": "text/css", "/glass.css": "text/css", "/studio.mjs": "text/javascript",
                     "/appearance.js": "text/javascript", "/tooltips.mjs": "text/javascript", "/motion.mjs": "text/javascript",
+                    "/balance.mjs": "text/javascript",
                     "/assistant-dock.mjs": "text/javascript", "/command-palette.mjs": "text/javascript",
                     "/portfolio-dates.mjs": "text/javascript", "/select-menu.mjs": "text/javascript", "/select-menu.css": "text/css", "/polish.css": "text/css", "/theme.css": "text/css",
                     "/charts.mjs": "text/javascript", "/chart-interaction.mjs": "text/javascript", "/views.mjs": "text/javascript",
@@ -718,6 +779,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.curve_request("GET", url)
             if path == "/favicon.ico":
                 return self.send_data(204, b"", "image/x-icon")
+            if match := re.fullmatch(r"/api/portfolio/([0-9a-f]{32})/([a-z_]+)[.](csv|parquet)", path):
+                if match[2] == "errors" and match[3] == "csv":
+                    return self.bank_download(DATA / ("portfolio-" + match[1]), "errors", "csv")
+                if match[2] in bank_store.FILES:
+                    folder = DATA / ("portfolio-" + match[1])
+                    if (folder / "portfolio.json").is_file():
+                        return self.bank_download(folder, match[2], match[3])
+                    if match[3] == "csv":
+                        return self.download(folder / (match[2] + ".csv"), match[2] + ".csv")
             if path == "/api/workspace":
                 return self.reply(workspace_view(current()))
             if path == "/api/services":
@@ -762,7 +832,8 @@ class Handler(BaseHTTPRequestHandler):
                 workspace = load(folder)
                 if not workspace.get('periods'):
                     raise ValueError('В этом наборе есть только аналитическая таблица.')
-                return self.send_data(200, pack(folder, workspace['periods'], workspace.get('portfolioSource', 'synthetic')),
+                return self.send_data(200, pack(folder, workspace['periods'], workspace.get('portfolioSource', 'synthetic'),
+                                                workspace.get('scenario', 'parallel_up')),
                                       'application/zip', 'spectrum-history.zip')
             if (match := re.fullmatch(r"/api/export/(" + ID + r")/(dataset\.csv|workspace\.json)", path)):
                 folder = run_folder(match[1])
@@ -791,8 +862,27 @@ class Handler(BaseHTTPRequestHandler):
             path = url.path
             if path.startswith("/api/v1/"):
                 return self.curve_request("POST", url, json_bytes(self.payload(curve_ui.MAX_CURVE_REQUEST)))
+            if path == "/api/portfolio" and self.headers.get_content_type() == "text/csv":
+                return self.bank_upload(parse_qs(url.query).get("flowsOnly") == ["true"])
             max_body = {'/api/import-history': ARCHIVE_BODY, '/api/explain': 32_768}.get(path, MAX_BODY)
             request = self.payload(max_body)
+            if match := re.fullmatch(r"/api/portfolio/([0-9a-f]{32})/preview", path):
+                return self.reply(single_date.preview(DATA / ("portfolio-" + match[1]), request))
+            if path == "/api/portfolio":
+                if not WORKSPACE_WRITE.acquire(blocking=False):
+                    return self.reply({"error": "Дождитесь окончания текущего расчёта."}, 409)
+                try:
+                    text = request.get("text")
+                    if request.get("workspaceId"):
+                        folder = run_folder(request["workspaceId"])
+                        if load(folder)["source"] != "imported":
+                            raise ValueError("Выберите банковский CSV.")
+                        text = text_of(folder)
+                    return self.reply(single_date.calculate(text, DATA, flows_only=request.get("flowsOnly") is True))
+                except single_date.PortfolioRejected as error:
+                    return self.reply({"error": str(error), "issues": error.issues}, 400)
+                finally:
+                    WORKSPACE_WRITE.release()
             if path == "/api/run":
                 return self.reply({"job": start_job(lambda update: save_integration(request, update))}, 202)
             if path == "/api/revalue":
@@ -838,7 +928,7 @@ class Handler(BaseHTTPRequestHandler):
                     rendered = explain(
                         workspace, question, allow_external=request.get('allowExternal') is True,
                         focus_factor=request.get('focusFactor'), page=page, context=context,
-                        dialog_id=request.get('dialogId'), summary=summary, ai_mode=request.get('aiMode', 'fast'),
+                        dialog_id=request.get('dialogId'), summary=summary,
                         regenerate=request.get('regenerate') is True, progress=progress,
                         cross_section=assistant_section_reader(workspace, folder, request, page, context)
                         if request.get('allowExternal') is True else None)
@@ -857,6 +947,78 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as error:
             LOG.error("Request failed: %s", type(error).__name__)
             self.reply({"error": "Внутренняя ошибка. Подробности в журнале сервера."}, 500)
+
+    def bank_upload(self, flows_only):
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        if not 0 < length <= single_date.MAX_UPLOAD or self.headers.get("Transfer-Encoding"):
+            return self.reply({"error": "Выберите CSV в UTF-8 до 1 ГиБ."}, 413)
+        if WORKSPACE_WRITE.locked():
+            return self.reply({"error": "Дождитесь окончания текущего расчёта."}, 409)
+        with NamedTemporaryFile(dir=DATA, suffix=".csv", delete=False) as upload:
+            path = Path(upload.name)
+        try:
+            with path.open("wb") as stream:
+                while length:
+                    block = self.rfile.read(min(length, 1024 * 1024))
+                    if not block:
+                        raise ValueError("CSV загружен не полностью.")
+                    stream.write(block)
+                    length -= len(block)
+
+            def task(update):
+                try:
+                    return single_date.calculate_file(path, DATA, flows_only=flows_only, progress=update)
+                finally:
+                    path.unlink(missing_ok=True)
+
+            job = start_job(task, "CSV загружен", bank=True)
+        except Exception:
+            path.unlink(missing_ok=True)
+            raise
+        self.reply({"job": job}, 202)
+
+    def bank_download(self, folder, name, fmt):
+        meta = bank_store.read_meta(folder)
+        if meta["flowsOnly"] and name.startswith("discounted_"):
+            raise FileNotFoundError
+        path = folder / ("errors.csv" if name == "errors" else name + ".parquet")
+        direct = name == "errors" or (fmt == "parquet" and name != "discounted_cashflows")
+        size = path.stat().st_size if direct else None
+        self.close_connection = True
+        chunked = not direct and self.request_version == "HTTP/1.1"
+        if chunked:
+            self.protocol_version = "HTTP/1.1"
+        self.send_response(200)
+        self.send_header("Content-Type", "application/vnd.apache.parquet" if fmt == "parquet" else "text/csv; charset=utf-8")
+        self.send_header("Content-Disposition", f'attachment; filename="{name}.{fmt}"')
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Connection", "close")
+        if direct:
+            self.send_header("Content-Length", str(size))
+        elif chunked:
+            self.send_header("Transfer-Encoding", "chunked")
+        try:
+            self.end_headers()
+            if direct:
+                with path.open("rb") as source:
+                    shutil.copyfileobj(source, self.wfile, length=1024 * 1024)
+            else:
+                stream = ChunkStream(self.wfile) if chunked else self.wfile
+                if fmt == "csv":
+                    bank_store.write_csv(folder, name, stream)
+                else:
+                    bank_store.write_discounted_parquet(folder, stream)
+                if chunked:
+                    self.wfile.write(b"0\r\n\r\n")
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+            return
+        except Exception:
+            # Headers are already sent. Never append a JSON error to a partial download.
+            LOG.exception("Portfolio export interrupted")
 
     def download(self, path, filename):
         mime = "text/csv" if filename.endswith(".csv") else "application/json"
@@ -923,9 +1085,14 @@ class Handler(BaseHTTPRequestHandler):
             contracts = read_rows(folder / selected / 'calculator_input.csv', ';')
             principal = {'ASSET': Decimal(0), 'LIABILITY': Decimal(0)}
             for contract in contracts:
-                principal[contract['side']] += Decimal(contract['current_principal_amt'])
+                side = contract['side']
+                value = optional_number(contract.get('current_principal_amt'))
+                if value is None:
+                    principal[side] = None
+                elif principal[side] is not None:
+                    principal[side] += abs(value)
             result['overview'] = {'distributions': portfolio_distributions(selected, contracts),
-                                  'principal': {side: str(value) for side, value in principal.items()}}
+                                  'principal': {side: str(value) if value is not None else None for side, value in principal.items()}}
         return result
 
     def log_request(self, code='-', size='-'):

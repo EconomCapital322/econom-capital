@@ -420,17 +420,6 @@ export function installChartInteraction(scope) {
     active = control;
   }
 
-  function selectHeat(control) {
-    if (active === control) return;
-    hide();
-    const cell = control.closest('td');
-    const table = cell.closest('table');
-    linked = [...table.rows].flatMap((row) => row === cell.parentElement
-      ? [...row.cells] : [row.cells[cell.cellIndex]].filter(Boolean));
-    linked.forEach(item => item.classList.add('is-linked'));
-    active = control;
-  }
-
   function showBucket(control) {
     const panel = control.closest('.workspace');
     const svg = panel?.querySelector('.rate-panel svg[data-crosshair]');
@@ -462,25 +451,23 @@ export function installChartInteraction(scope) {
     if (drag) return;
     const chart = event.target.closest('[data-crosshair]');
     const factor = event.target.closest('[data-action="factor"]');
-    const heat = event.target.closest('.heat-cell');
     const bucket = event.target.closest('[data-plot-match]');
-    if (!chart && !factor && !heat && !bucket) {
+    if (!chart && !factor && !bucket) {
       if (active || pending) resetHover();
       return;
     }
-    pending = { chart, factor, heat, bucket, x: event.clientX, y: event.clientY };
+    pending = { chart, factor, bucket, x: event.clientX, y: event.clientY };
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
       if (!pending) return;
-      const { chart, factor, heat, bucket, x, y } = pending;
+      const { chart, factor, bucket, x, y } = pending;
       if (chart?.isConnected) {
         const view = viewport(chart)?.view;
         const pin = view?.rangeOpen ? null : view?.pinned;
         const next = pin != null ? plotPoints(chart).findIndex(point => point.key === pin) : pointerIndex(chart, x, y);
         selectPoint(chart, next);
       } else if (factor?.isConnected) selectFactor(factor, x, y);
-      else if (heat?.isConnected) selectHeat(heat);
       else if (bucket?.isConnected) showBucket(bucket);
     });
   }, { passive: true });
@@ -489,12 +476,10 @@ export function installChartInteraction(scope) {
   scope.addEventListener('focusin', (event) => {
     if (!event.target.matches(':focus-visible')) return;
     const factor = event.target.closest('[data-tip-title]');
-    const heat = event.target.closest('.heat-cell');
     if (factor) {
       const rect = factor.getBoundingClientRect();
       selectFactor(factor, rect.left + rect.width / 2, rect.top);
     }
-    if (heat) selectHeat(heat);
   });
 
   function updateGuide(svg) {
@@ -721,20 +706,6 @@ export function installChartInteraction(scope) {
         event.preventDefault();
       }
       hide();
-      return;
-    }
-    const heat = event.target.closest('.heat-cell');
-    const directions = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] };
-    if (heat && directions[event.key]) {
-      const [row, column] = directions[event.key];
-      const cell = heat.closest('td');
-      const rows = cell.closest('tbody').rows;
-      const i = cell.parentElement.sectionRowIndex;
-      const j = cell.cellIndex;
-      for (let distance = 1; distance < rows.length; distance++) {
-        const next = rows[i + row * distance]?.cells[j + column * distance]?.querySelector('button');
-        if (next) { event.preventDefault(); next.focus(); break; }
-      }
       return;
     }
     if (!event.target.matches('.chart-scroll')) return;

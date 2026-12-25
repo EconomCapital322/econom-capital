@@ -9,7 +9,7 @@ namespace cfcore {
 
 // Порядок значений задаёт порядок обработки на одной дате:
 // сначала проценты по остатку до погашения, затем погашение, затем новая ставка.
-enum class EventType : uint8_t { InterestPayment, PrincipalPayment, RateReset };
+enum class EventType : uint8_t { InterestPayment, PrincipalPayment, RateReset, SubsidyPayment, SubsidyReset, Prepayment };
 
 struct Event {
     Date date = 0;
@@ -17,7 +17,7 @@ struct Event {
     std::optional<double> amount;  // пусто: сумма считается в цикле (например, в ANN)
 };
 
-enum class RateSource : uint8_t { None, ContractRate, ContractSchedule, FixingHistory, DealIndicator };
+enum class RateSource : uint8_t { None, ContractRate, ContractSchedule, FixingHistory, DealIndicator, Projection, CurrentPeriod, FlatIndex };
 
 // Состояние расчёта на событии. rate_before действует на интервале [period_start, period_end).
 struct EventDetail {
@@ -42,14 +42,18 @@ struct EventDetail {
     std::optional<double> pmt_after;
 };
 
-enum class FlowType : uint8_t { Principal, Interest };
+enum class FlowType : uint8_t { Principal, Interest, Subsidy, Prepayment, Capitalization, Close };
+
+inline constexpr const char* flow_names[] = {
+    "PRINCIPAL", "INTEREST", "SUBSIDY", "PREPAYMENT", "CAPITALIZATION", "CLOSE"
+};
 
 // Фактический платёж по договору. Бакет считается отдельно.
 struct CashFlow {
     int64_t instrument_id = 0;
     Date date = 0;
     FlowType type = FlowType::Principal;
-    double amount = 0.0;         // всегда >= 0, направление задаёт Deal::side
+    double amount = 0.0;         // знак стороны задаёт Deal::side, капитализация уменьшает чистое погашение
     double rate_used = 0.0;      // для процентов
     double year_fraction = 0.0;  // для процентов
 };
