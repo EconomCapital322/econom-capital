@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react'
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactElement } from 'react'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { CurveCalculation, CurvePreview, StressScenarioCode } from '../../utils/curveTypes'
 import { formatRate, formatParameter } from '../../utils/parameters'
@@ -10,6 +10,8 @@ const tenor = new Intl.NumberFormat('ru-RU', { style: 'unit', unit: 'year', unit
 const years = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 4 })
 const rateTicks = new Intl.NumberFormat('ru-RU', { maximumSignificantDigits: 10 })
 const reportDay = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+const VIEW_HEIGHT_KEY = 'curve-view-height'
+const clampViewHeight = (value: number) => Math.round(Math.min(900, Math.max(220, value)))
 const legendOrder = ['base', 'parallel-up', 'parallel-down', 'short-up', 'short-down', 'steepener', 'flattener']
 const exportIcon = new URL('../../assets/images/export.svg', import.meta.url).href
 const chevronIcon = new URL('../../assets/images/curves-chevron.svg', import.meta.url).href
@@ -126,6 +128,33 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
   const plotRef = useRef<HTMLDivElement | null>(null)
   const [plotSize, setPlotSize] = useState({ width: 1319, height: 263 })
   const panelId = useId()
+  const [viewHeight, setViewHeight] = useState<number | null>(() => {
+    try { const stored = Number(window.localStorage.getItem(VIEW_HEIGHT_KEY)); return stored > 0 ? stored : null } catch { return null }
+  })
+  useEffect(() => {
+    try { if (viewHeight) window.localStorage.setItem(VIEW_HEIGHT_KEY, String(viewHeight)); else window.localStorage.removeItem(VIEW_HEIGHT_KEY) } catch { /* Keep the size for this page only. */ }
+  }, [viewHeight])
+  function resizeTarget() { return view === 'graph' ? plotRef.current : tableRef.current }
+  function startResize(event: ReactPointerEvent<HTMLDivElement>) {
+    const target = resizeTarget()
+    if (!target) return
+    event.preventDefault()
+    const startY = event.clientY
+    const startHeight = target.getBoundingClientRect().height
+    const move = (next: PointerEvent) => setViewHeight(clampViewHeight(startHeight + next.clientY - startY))
+    const stop = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', stop); window.removeEventListener('pointercancel', stop) }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', stop)
+    window.addEventListener('pointercancel', stop)
+  }
+  function resizeWithKeys(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const current = viewHeight ?? resizeTarget()?.getBoundingClientRect().height ?? 320
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      setViewHeight(clampViewHeight(current + (event.key === 'ArrowDown' ? 32 : -32)))
+    }
+    if (event.key === 'Home' || event.key === 'Escape') { event.preventDefault(); setViewHeight(null) }
+  }
   useEffect(() => {
     const plot = plotRef.current?.querySelector('svg')
     if (!plot) return
@@ -256,7 +285,7 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
   }
 
   return (
-    <section className={`results-panel results-panel--${view}`} aria-label={heading}>
+    <section className={`results-panel results-panel--${view}${viewHeight ? ' results-panel--sized' : ''}`} aria-label={heading} style={viewHeight ? { '--curve-view-height': `${viewHeight}px` } as CSSProperties : undefined}>
       <div className="results-panel__header">
         <div>
           <h2>{compact ? heading : 'Результаты'}</h2>
@@ -364,6 +393,11 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
             </table>
           </div>
         )}
+      {(view === 'table' || visibleCurves.length > 0) && <div className="curve-resize" role="separator" aria-orientation="horizontal" tabIndex={0}
+        aria-label="Высота графика и таблицы. Потяните вниз или используйте стрелки, Home — вернуть исходную"
+        aria-valuemin={220} aria-valuemax={900} aria-valuenow={viewHeight ?? undefined}
+        title="Потяните, чтобы изменить высоту. Двойной щелчок — исходная высота"
+        onPointerDown={startResize} onKeyDown={resizeWithKeys} onDoubleClick={() => setViewHeight(null)}><span aria-hidden="true" /></div>}
       {view === 'graph' && !showSource && <>
       <button type="button" className="curve-legend-toggle" aria-label={legendExpanded ? 'Свернуть выбор кривых' : 'Развернуть выбор кривых'} aria-expanded={legendExpanded} aria-controls={`${panelId}-legend`} onClick={() => setLegendExpanded(current => !current)}>
         {compact && 'Выбор кривых'}

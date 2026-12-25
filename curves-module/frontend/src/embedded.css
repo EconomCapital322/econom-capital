@@ -513,3 +513,55 @@
   .run-history__trigger { width: 100%; justify-content: center; }
   .curve-app .run-calculation, .run-history__trigger { min-height: 52px; height: 52px; }
 }
+
+/* Compact vertical rhythm so the whole results card fits on a laptop screen. */
+.curve-page__heading { margin-bottom: 14px; }
+.curve-page__heading p { margin-top: 4px; }
+.calculation-toolbar { margin-bottom: 14px; row-gap: 12px; }
+.curve-app .form-label, .parameters-control__label { margin-bottom: 6px; min-height: 24px; font-size: 16px; }
+.report-date__trigger { min-height: 50px; }
+.parameters-control__value { min-height: 50px; }
+.curve-app .run-calculation, .run-history__trigger { min-height: 50px; height: 50px; font-size: 18px; }
+.results-panel__header { padding: 14px var(--s5) 0; margin-bottom: 0; }
+.curve-chart { padding-top: 0; }
+@container curve-ui (min-width: 701px) { .curve-chart__plot { height: clamp(240px, calc(100dvh - 590px), 460px); } }
+
+/* Height handle under the graph or table: drag down to make the block taller. */
+.curve-resize { display: flex; justify-content: center; align-items: center; height: 18px; margin: 2px var(--s5) 0; cursor: ns-resize; touch-action: none; border-radius: 9px; }
+.curve-resize span { width: 44px; height: 5px; border-radius: var(--pill); background: var(--fig-chip-line); transition: background-color var(--fast) ease, width var(--fast) ease; }
+.curve-resize:hover span, .curve-resize:focus-visible span { width: 64px; background: var(--fig-sky); }
+.curve-resize:focus-visible { outline: 2px solid var(--fig-sky); outline-offset: 2px; }
+.results-panel--sized .curve-chart__plot { height: var(--curve-view-height) !important; }
+.results-panel--sized .curve-chart__plot > svg { height: 100%; }
+.curve-app .results-panel--sized.results-panel--table { height: auto; }
+.results-panel--sized .curve-table { height: var(--curve-view-height); }
+
+/* Legend as in the mockup: base curve on the left, centred between the rows,
+   then the six scenarios in pairs (rise above fall) spread across the width. */
+.curve-legend { display: grid; grid-template-columns: minmax(150px, .8fr) repeat(3, minmax(0, 1fr)); grid-template-rows: auto auto; grid-auto-flow: column; gap: 8px clamp(16px, 3vw, 40px); margin: 8px var(--s5) 0; }
+.scenario-option--base { grid-row: span 2; align-self: center; }
+.scenario-option { min-width: 0; }
+.scenario-option span { flex: 1; justify-content: center; min-height: 32px; }
+.curve-legend-toggle { margin-top: 2px; }
+@container curve-ui (max-width: 820px) {
+  .curve-legend { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: none; grid-auto-flow: row; }
+  .scenario-option--base { grid-row: auto; grid-column: 1 / -1; justify-self: center; width: min(100%, 320px); }
+}
+@container curve-ui (max-width: 550px) {
+  .curve-legend { grid-template-columns: minmax(0, 1fr); }
+  .scenario-option--base { width: 100%; }
+}
+@container curve-ui (min-width: 701px) { .curve-chart__plot { height: clamp(240px, calc(100dvh - 610px), 460px); } }
+.curve-legend { grid-template-columns: minmax(130px, .6fr) repeat(3, minmax(0, 1fr)); row-gap: 6px; }
+.scenario-option span { min-height: 30px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@container curve-ui (max-width: 1240px) { .scenario-option { font-size: 13px; gap: 6px; } .scenario-option svg { flex-basis: 18px; width: 18px; } }
+@container curve-ui (max-width: 820px) {
+  .curve-legend { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: none; grid-auto-flow: row; }
+  .scenario-option--base { grid-row: auto; grid-column: 1 / -1; justify-self: center; width: min(100%, 320px); }
+}
+@container curve-ui (max-width: 550px) {
+  .curve-legend { grid-template-columns: minmax(0, 1fr); }
+  .scenario-option--base { width: 100%; }
+  .scenario-option span { white-space: normal; }
+}
+.results-panel--sized .curve-table { flex: none; overflow-y: auto; }
