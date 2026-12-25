@@ -1317,10 +1317,9 @@ export function portfolioPreview(raw) {
     ['monthly', 'Новых в месяц', validMonthly ? n(monthly) : '—'], ['periods', 'Отчётных дат', validPeriods ? n(periods) : '—']];
   return `<div class="portfolio-plan"><span>Запланировано уникальных сделок</span>
     <strong>${planned == null ? '—' : n(planned)}</strong>
-    <p class="note">${planned > 1500 ? 'Допустимо до 1 500 сделок за весь период.'
-      : 'Стартовый набор и все новые выдачи за период.'}</p>
-    <div class="portfolio-preview-figures">${periodValues.map(([field, label, value]) => `<button type="button" data-action="edit-portfolio" data-key="${field}">
-      <span>${label}</span><b>${value}</b></button>`).join('')}</div>
+    ${planned > 1500 ? '<p class="note">Допустимо до 1 500 сделок за весь период.</p>' : ''}
+    <p class="portfolio-formula">${(([count, monthly, periods]) => `${figure(count)} на старте + ${figure(monthly)} новых в месяц, ${figure(periods)} отчётных дат`)(
+      periodValues.map(([field, label, value]) => ({ field, label, value })))}</p>
     ${dates.length ? `<div class="portfolio-plan-range" role="group" aria-label="Границы календаря выдач">
       <time datetime="${dates[0]}">${day(dates[0])}</time><span aria-hidden="true">${dates.map(() => '<i></i>').join('')}</span>
       <time datetime="${dates.at(-1)}">${day(dates.at(-1))}</time></div>` : ''}</div>
@@ -1337,6 +1336,10 @@ export function portfolioPreview(raw) {
       ${distribution('Тип ставки', [['Фиксированная', ratio('fixed'), 'fixed'], ['Плавающая', ratio('floating'), 'floating']])}
       ${terms.length ? distribution('Сроки при генерации', terms) : '<section class="distribution"><h3>Сроки при генерации</h3><p class="note">Проверьте диапазон сроков.</p></section>'}
     </div></details>`;
+}
+
+function figure({ field, label, value }) {
+  return `<button type="button" data-action="edit-portfolio" data-key="${field}" aria-label="${label}: ${value}. Изменить">${value}</button>`;
 }
 
 export function portfolioProgress(job) {
@@ -1372,7 +1375,7 @@ export function portfolioPage(state) {
     ? portfolioSources[work.portfolioSource] ?? 'Загруженные сделки'
     : 'Тестовые сделки и договорные платежи';
   const navigation = last ? segments('portfolio-tab', selected, [['builder', 'Конструктор'], ['holdings', 'Состав портфеля']], 'Портфель') : '';
-  const title = heading('Портфель', esc(subtitle), last ? `<div class="page-actions">${navigation}${selected === 'holdings' ? assistantButton : ''}</div>` : '');
+  const title = heading('Портфель', esc(subtitle), last ? `<div class="page-actions">${navigation}${assistantButton}</div>` : '');
   const progress = `<div id="portfolio-progress" aria-live="polite">${portfolioProgress(state.portfolioJob)}</div>`;
   if (selected === 'holdings') {
     const date = work.periods.find((period) => period.date === state.portfolioDay) ?? last;

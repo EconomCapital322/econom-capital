@@ -155,3 +155,94 @@ dialog[data-glass], #assistant-drawer, #factor-drawer { border-radius: var(--rad
 .stress-list button[aria-pressed="true"] { border-inline-start-color: transparent; box-shadow: inset 3px 0 0 var(--brand); }
 .stress-list button[aria-pressed="true"] + button, .stress-list button:hover + button { box-shadow: none; }
 @container report (max-width: 690px) { .mode-caption { display: none; } .chart-key { font-size: 12px; gap: 2px 12px; } }
+
+/* Portfolio builder: two sibling surfaces instead of a box inside a box. */
+.portfolio-layout { padding: 0; border: 0; background: none; box-shadow: none; gap: var(--s4); align-items: start; }
+.portfolio-layout > .builder {
+  padding: clamp(18px, 2.6vw, 32px); border: 1px solid var(--glass-edge); border-radius: var(--radius);
+  background: var(--surface); box-shadow: var(--sheet-shadow);
+}
+.portfolio-layout > .portfolio-preview {
+  padding: clamp(18px, 2.2vw, 28px); border: 0; border-radius: var(--radius);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--brand) 13%, var(--surface)) 0%, color-mix(in srgb, var(--brand) 5%, var(--surface)) 100%);
+}
+.portfolio-plan strong { color: var(--ink); font-family: var(--font-heading); font-weight: 700; letter-spacing: -.03em; }
+.portfolio-preview-figures { border-block-color: color-mix(in srgb, var(--brand) 22%, transparent); }
+.portfolio-preview-figures button + button { border-inline-start-color: color-mix(in srgb, var(--brand) 22%, transparent); }
+.portfolio-preview-figures button:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--surface) 60%, transparent); }
+.portfolio-preview .details { border-top-color: color-mix(in srgb, var(--brand) 22%, transparent); }
+
+/* ---------------------------------------------------------------------------
+ * Calm product pass. One surface level for content, flat canvas, no glass,
+ * no pills on every control, neutral labels and a single sky accent for actions.
+ * ------------------------------------------------------------------------- */
+:root { --field-bg: #f3f6f9; --field-bg-hover: #edf2f6; --card-shadow: 0 1px 2px #10283c0a, 0 2px 8px -4px #10283c0f; --btn-radius: 10px; }
+:root[data-theme="dark"] { --field-bg: #14202c; --field-bg-hover: #182736; --card-shadow: 0 1px 2px #0005; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --field-bg: #14202c; --field-bg-hover: #182736; --card-shadow: 0 1px 2px #0005; } }
+
+body { background: var(--canvas); }
+
+/* Navigation: an opaque bar, no frosted glass. */
+.navigation-shell, :root:not([data-transparency="reduced"]) .navigation-shell {
+  background-color: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none;
+  border: 1px solid var(--rule); border-radius: 14px; box-shadow: var(--card-shadow);
+}
+.workspace-nav a, .rail-action { border-radius: var(--btn-radius); }
+.workspace-nav a[aria-current="page"] { color: var(--ink); font-weight: 620; }
+.workspace-nav .selection-pill, .workspace-nav:not([data-indicator-ready]) a[aria-current="page"] { border-radius: var(--btn-radius); background: var(--accent-soft); }
+.rail-action[data-action="commands"] { border-radius: var(--btn-radius); background: var(--field-bg); border-color: transparent; }
+.rail-action[data-action="open-global-assistant"], #assistant-restore { border-radius: var(--btn-radius); border: 1px solid var(--control-line); color: var(--ink); }
+.rail-action[data-action="open-global-assistant"] svg, #assistant-restore svg, .button.assistant-button svg { color: var(--brand-strong); }
+
+/* Cards: one level. Hairline border and a shadow you only notice when it is gone. */
+.report-sheet, .empty, .research-sheet, .holdings, .data-import, .scenario-buckets, .portfolio-layout > .builder, .portfolio-layout > .portfolio-preview {
+  border: 1px solid var(--rule); border-radius: 16px; box-shadow: var(--card-shadow);
+}
+.scenario-buckets { background: var(--surface); }
+
+/* Buttons: 10px corners. Primary is the only filled colour; everything else is quiet. */
+.button, .icon-button { border-radius: var(--btn-radius); }
+.button { border-color: var(--control-line); color: var(--ink); }
+.button:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--control-line); color: var(--ink); }
+.button.primary { color: #fff; box-shadow: none; }
+.button.assistant-button { border: 1px solid var(--control-line); color: var(--ink); }
+.button.assistant-button:hover:not(:disabled) { border-color: var(--control-line); background: var(--surface-hover); }
+.text-button, .ghost { color: var(--accent-dark); }
+
+/* Segmented controls: grey track, the chosen option is a white raised tab. */
+.segmented { border-radius: var(--btn-radius); background: var(--field-bg); }
+.segmented button { border-radius: 8px; color: var(--muted-strong); }
+.segmented button:hover:not([aria-pressed="true"]) { color: var(--ink); }
+.segmented .selection-pill { border-radius: 8px; background: var(--surface); box-shadow: 0 1px 2px #10283c1f, 0 1px 1px #10283c0d; }
+.segmented button[aria-pressed="true"], .segmented[data-indicator-ready] button[aria-pressed="true"] { color: var(--ink); font-weight: 650; }
+.segmented:not([data-indicator-ready]) button[aria-pressed="true"] { background: var(--surface); border-color: transparent; }
+.segmented button:active:not(:disabled):not([aria-pressed="true"]) { background: transparent; }
+:root[data-theme="dark"] .segmented .selection-pill { background: #22364a; }
+
+/* Fields: filled, no outline box. A border appears only on focus. */
+.field { color: var(--muted-strong); font-weight: 600; }
+.field input, .field select, .file-picker { border-color: transparent; border-radius: var(--btn-radius); background-color: var(--field-bg); }
+.field input:hover, .field select:hover, .file-picker:hover { border-color: transparent; background-color: var(--field-bg-hover); }
+.field input:focus-visible, .field select:focus-visible, .field select.is-open { background-color: var(--surface); border-color: var(--brand); }
+:root[data-theme="dark"] :is(.field select, .chart-range select) { background-color: var(--field-bg); }
+
+/* Portfolio: the form and its summary are two equal cards side by side. */
+.portfolio-layout > .portfolio-preview { background: var(--surface); position: sticky; top: calc(var(--chrome-offset, 12px) + var(--chrome-height) + 16px); }
+.portfolio-plan > span { color: var(--muted-strong); }
+.portfolio-plan strong { color: var(--ink); }
+.portfolio-formula { margin: 10px 0 0; color: var(--muted-strong); font-size: 14px; line-height: 1.6; }
+.portfolio-formula button { padding: 0 2px; border: 0; border-bottom: 1px dashed var(--accent-line); border-radius: 0; background: none; color: var(--ink); font: inherit; font-weight: 650; cursor: pointer; }
+.portfolio-formula button:hover, .portfolio-formula button:focus-visible { color: var(--accent-dark); border-bottom-color: var(--brand); }
+.portfolio-plan-range { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--rule); }
+.portfolio-preview .details { border-top-color: var(--rule); }
+.portfolio-layout > .builder section + section, .portfolio-layout > .builder .builder-advanced { border-top-color: var(--rule); }
+:root { --segment-track: #e9eff4; }
+:root[data-theme="dark"] { --segment-track: #1a2836; }
+.segmented { background: var(--segment-track); }
+
+/* Inside a card, filters and tables sit directly on the card: no second frame. */
+.holdings-ledger .deal-search, .deal-search { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.table-wrap:has(.datagrid) { border: 0; border-radius: 0; border-block-end: 1px solid var(--rule); }
+.datagrid thead th:first-child { border-start-start-radius: var(--btn-radius); border-end-start-radius: var(--btn-radius); }
+.datagrid thead th:last-child { border-start-end-radius: var(--btn-radius); border-end-end-radius: var(--btn-radius); }
+@container workspace (max-width: 860px) { .portfolio-layout > .portfolio-preview { position: static; padding: clamp(18px, 2.2vw, 28px); } }

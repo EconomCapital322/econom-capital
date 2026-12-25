@@ -154,9 +154,8 @@ function App({ embedding }: { embedding?: CurveEmbedding } = {}): ReactElement {
           {state.status === 'ready' && 'Расчёт готов: базовая и шесть стрессовых кривых.'}
         </div>}
         {server.enabled ? <div className="results-region" aria-busy={isRunning || sourceQuery.isFetching}>
-          {embedding && <div className="curve-status" role="status">
-            {displayedCalculation ? `Расчёт готов · ${run?.dataProvenance === 'market' ? 'MOEX' : 'учебные ставки'}`
-              : server.isPreparing ? 'Загружаем исходные ставки' : isRunning ? 'Сервер рассчитывает кривые' : 'Источник ставок · MOEX'}
+          {embedding && !displayedCalculation && <div className="curve-status" role="status">
+            {server.isPreparing ? 'Загружаем исходные ставки' : isRunning ? 'Сервер рассчитывает кривые' : 'Источник ставок · MOEX'}
           </div>}
           {preparationFailure && <div className="curve-preparation-error">
             <p className="curve-result-message" role="alert">{state.message}</p>
