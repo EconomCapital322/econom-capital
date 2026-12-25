@@ -392,3 +392,6 @@ progress:indeterminate::-webkit-progress-bar { background: transparent; }
 /* Wordmark always on one line; it shrinks a little before it would wrap. */
 .brand-title { white-space: nowrap; font-size: clamp(16px, 1.45vw, 21px); }
 .brand { flex-shrink: 0; }
+
+/* Research tabs (Вклады · Важность · Зависимости · Взаимодействия · Качество): more air under the report title. */
+.research-view #analysis-tabs > .tabs { margin-top: 36px; }
