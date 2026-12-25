@@ -145,8 +145,8 @@ test('workspace keeps report context and adapts panels to motion and display pre
       }
     }
     assert.equal(await page.getByRole('link', { name: 'Т1 Спектр Econom Capital · К обзору', exact: true }).count(), 1);
-    const launchCommands = page.getByRole('button', { name: 'Поиск Ctrl K · Быстрые действия', exact: true });
-    await launchCommands.click();
+    assert.equal(await page.locator('[data-action="commands"]').count(), 0, 'the header has no search button');
+    await page.keyboard.press('Control+k');
     const commands = page.getByRole('combobox', { name: 'Поиск действий' });
     await commands.fill('Непрозрачные панели');
     await commands.press('Enter');

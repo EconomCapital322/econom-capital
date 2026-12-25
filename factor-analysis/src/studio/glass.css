@@ -86,7 +86,6 @@ body {
 .workspace-nav a:last-child::before { content: ''; position: absolute; left: -9px; top: 8px; bottom: 8px; border-left: 1px solid var(--rule); }
 .rail-controls { display: flex; align-items: center; gap: 7px; }
 .rail-action { min-width: var(--control-height); padding: 6px 9px; font-size: 14px; }
-.rail-action[data-action="commands"] { color: var(--muted-strong); border: 1px solid var(--rule); border-radius: var(--control); }
 .rail-action kbd { font: 500 11px var(--font-ui); color: var(--muted); margin-left: var(--s2); }
 .rail-action[data-action="open-global-assistant"], #assistant-restore { color: var(--accent-dark); border: 1px solid var(--accent-line); font-weight: 600; }
 .rail-action[aria-expanded="true"] { background: var(--accent-soft); }
@@ -853,8 +852,6 @@ dialog[data-closing]::backdrop { opacity: 0; transition: opacity var(--motion-ex
 }
 
 @media (max-width: 1250px) {
-  .rail-action[data-action="commands"] { border-color: transparent; }
-  .rail-action[data-action="commands"] :is(span,kbd) { display: none; }
   .navigation-shell { gap: var(--s2); padding-inline: var(--s3); }
   .workspace-nav a { padding-inline: var(--s2); }
 }
