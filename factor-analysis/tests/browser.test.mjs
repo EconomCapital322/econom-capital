@@ -358,7 +358,7 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     await page.getByLabel('Архив снимков').waitFor({ state: 'attached' });
     assert.equal(await page.getByRole('button', { name: 'Загрузить ZIP' }).isDisabled(), true);
     await page.getByRole('link', { name: 'Портфель', exact: true }).click();
-    await page.locator('#demo-builder:not([open]) > summary').click();
+    await page.locator('#demo-builder[open]').waitFor();
     await page.getByLabel('Источник кривых').selectOption('fixture');
     await page.getByLabel('Сделок на старте', { exact: true }).fill('80');
     await page.getByLabel('Число отчётных дат').fill('8');
