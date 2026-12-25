@@ -63,10 +63,10 @@ kbd { font-family: var(--font-ui); }
 .tabs .selection-pill { border-bottom: 3px solid var(--brand); border-radius: 2px; }
 .analysis-levels button[aria-pressed="true"]::after { background: var(--brand); height: 3px; border-radius: 2px; }
 
-.balance-overview {
-  border-bottom: 1px solid var(--rule);
-  padding-block: var(--s4);
-}
+.overview-sheet:has(.balance-overview) .report-summary { padding-block: 16px; }
+.overview-sheet:has(.balance-overview) .attribution { padding-top: 12px; }
+.overview-sheet:has(.balance-overview) .chart-waterfall { height: clamp(240px, 21cqi, 298px); }
+.balance-overview { border-top: 1px solid var(--rule); padding-top: 14px; }
 .balance-overview > header, .balance-side header, .balance-actions {
   display: flex;
   flex-wrap: wrap;
@@ -93,56 +93,181 @@ kbd { font-family: var(--font-ui); }
 .balance-reading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; }
 .balance-reading .driver-reading { flex: 1 1 26rem; }
 .balance-reading .text-button { font-size: 14px; }
-.balance-factors { display: grid; gap: 4px; }
-.balance-factors .text-button { font-size: inherit; justify-self: start; text-align: left; }
-.balance-factors > div {
-  display: grid;
-  grid-template-columns: minmax(7.2em, 1fr) auto minmax(7em, auto);
-  align-items: center;
-  min-height: 28px;
-  gap: 4px 12px;
-  text-align: right;
+.balance-factors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 20px; }
+.balance-factors > div { display: grid; justify-items: start; gap: 2px; color: var(--muted-strong); }
+.balance-factors .text-button { font-size: inherit; text-align: left; min-height: 0; padding: 0; }
+.balance-factors strong { color: var(--ink); font-size: 15px; }
+.balance-overview h2, .study-head h2, .study-part h2 { margin: 0; font-size: clamp(18px, 1.65cqi, 22px); }
+.balance-comparison { display: grid; gap: var(--s5); margin-top: var(--s4); }
+@container report (min-width: 1200px) {
+  .balance-comparison { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-.balance-factors button { grid-column: 1 / 3; }
-.balance-factors span:first-child { color: var(--muted-strong); text-align: left; }
-.balance-factors strong { white-space: nowrap; }
-.balance-detail, .balance-study { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
-.balance-detail { padding-block: var(--s5); }
-.balance-detail + .balance-detail { border-top: 1px solid var(--rule); }
-.balance-detail h3, .balance-study h3 { margin: 0; font-size: 19px; }
+.balance-detail, .balance-study { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; min-width: 0; }
+.balance-detail h3 { margin: 0; font-size: 18px; }
+.balance-detail :is(.datagrid, .text-button) { font-size: 13px; font-variant-numeric: tabular-nums; }
+.balance-detail .datagrid :is(td, th) { padding: 9px 7px; }
 .balance-detail .note, .balance-study p { margin: 0; }
 .balance-study > button { justify-self: start; }
-.balance-study h3 { margin-top: var(--s2); }
-.balance-study .details { margin: 0; min-width: 0; }
-.balance-study > .details > summary { font-size: 16px; }
-.balance-study .status.warn p + p { margin-top: 4px; }
-.balance-study .study-totals { border-top: 0; padding-top: 0; }
-.study-totals small { color: var(--muted-strong); font-weight: 500; font-size: 13px; display: inline-block; }
-.balance-study th[scope="row"] { white-space: normal; min-width: 12rem; }
+.balance-detail > .details, .methodology-intro > .details, .calculation > .details { min-width: 0; margin: 0; }
+.balance-detail > .details + .details { margin-top: -10px; }
+:is(.methodology-intro, .calculation) > .details > summary { min-height: 54px; font-size: 16px; }
+:is(.methodology-intro, .calculation) > .details[open] { padding-bottom: 16px; }
+.methodology-intro > .details p { max-width: 90ch; }
+.methodology-intro th[scope="row"] { white-space: normal; min-width: 12rem; }
+#analysis-methodology .report-downloads { border-top: 1px solid var(--rule); padding-top: 18px; }
+:is(.calculation, .balance-study, .methodology-intro, .balance-detail) [id] { scroll-margin-top: 96px; }
+
+/* Balance model and its additive estimate. */
 .study-totals, .study-bridge {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
-  gap: var(--s3);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
   margin: 0;
-  padding-block: var(--s4);
-  border-block: 1px solid var(--rule);
+  font-variant-numeric: tabular-nums;
 }
-.study-totals dt, .study-bridge dt { color: var(--muted); font-size: 14px; }
-.study-totals dd, .study-bridge dd { margin: 6px 0 0; font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.study-totals { padding-bottom: 6px; }
+.study-totals > div + div { border-left: 1px solid var(--rule); padding-left: 16px; }
+.study-totals dt, .study-bridge dt { color: var(--muted-strong); font-size: 14px; }
+.study-totals dd, .study-bridge dd { margin: 6px 0 0; font-size: clamp(18px, 1.9cqi, 26px); font-weight: 640; letter-spacing: -.025em; overflow-wrap: anywhere; }
+.study-totals small { color: var(--muted-strong); font-weight: 480; font-size: 13px; display: block; letter-spacing: normal; }
+.study-bridge {
+  padding: 14px 18px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  background: var(--report-tint);
+  border-radius: 14px;
+  gap: 40px;
+  text-align: center;
+}
+.study-bridge > div { position: relative; }
+.study-bridge dd { margin-top: 2px; font-size: 17px; }
+.study-bridge > div + div::before {
+  content: "+";
+  position: absolute;
+  left: -20px;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  color: var(--accent-dark);
+  font-size: 24px;
+}
+.study-bridge > div:last-child::before { content: "="; }
+.study-part { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); padding-top: 20px; margin-top: 6px; border-top: 1px solid var(--rule); }
+.study-head, .calc-check, .swarm-key { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.study-head .segmented { max-width: 100%; background: var(--surface-subtle); padding: 3px; }
+.study-head .segmented button { font-size: 14px; min-height: 36px; padding: 6px 14px; }
+#study-dependencies .panel-head { margin: 0; flex-wrap: wrap; gap: 8px; }
+#study-dependencies .field, #study-dependencies .field select { min-width: 0; max-width: 100%; }
+#study-dependencies .effect-summary { font-size: 14px; margin-bottom: 6px; color: var(--muted-strong); }
+#study-dependencies .zero { stroke-width: 1.5; }
+
+/* Signed bars and control observations use one symmetric scale per chart. */
+.factor-chart, .calculation, .quality-periods, .pair-bars { font-size: 14px; font-variant-numeric: tabular-nums; }
+.factor-chart { --labels: min(28%, 238px); --numbers: 142px; margin: 6px 0; }
+.swarm-chart { --numbers: 118px; }
+.factor-axis, .factor-row, .calculation-row {
+  display: grid;
+  grid-template-columns: var(--labels) minmax(0, 1fr) var(--numbers);
+  align-items: center;
+  column-gap: 22px;
+}
+.factor-axis { color: var(--muted); font-size: 12px; padding-bottom: 5px; }
+.factor-axis > div { display: grid; grid-template-columns: 1fr auto 1fr; text-align: center; }
+.factor-axis > div span:first-child { text-align: left; }
+.factor-axis > span:last-child, .factor-axis > div span:last-child, .factor-row strong, .calculation-row strong { text-align: right; }
+.factor-row, .calculation-row { border-top: 1px solid var(--rule); }
+.factor-row > span:first-child { color: var(--ink); padding-block: 7px; }
+.factor-row:hover, .quality-row:hover, .calculation-row:hover { background: var(--surface-hover); }
+.factor-row strong, .calculation-row strong, .quality-row strong { overflow-wrap: anywhere; font-weight: 610; }
+.factor-track { position: relative; display: block; min-height: 38px; height: 100%; background: linear-gradient(to right, transparent calc(25% - .5px), var(--chart-grid) 25%, transparent calc(25% + .5px), transparent calc(75% - .5px), var(--chart-grid) 75%, transparent calc(75% + .5px)); }
+.factor-track::before { content: ""; position: absolute; inset: 0 auto 0 50%; border-left: 1px solid var(--chart-guide); }
+.factor-track:not(.swarm-track) i { position: absolute; height: 14px; top: calc(50% - 7px); background: var(--chart-positive); border-radius: 0 4px 4px 0; }
+.negative .factor-track i { background: var(--chart-negative); border-radius: 4px 0 0 4px; }
+.swarm-key, .swarm-chart { --low-color: #1982f0; --high-color: #ed357b; }
+.swarm-key > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted-strong); font-size: 13px; }
+.swarm-key i { width: 78px; height: 9px; border-radius: 9px; background: linear-gradient(90deg, var(--low-color), var(--high-color)); }
+.swarm-point {
+  width: var(--diameter, 8px);
+  height: var(--diameter, 8px);
+  border-radius: 50%;
+  position: absolute;
+  top: calc(50% + var(--lane, 0) * var(--pitch, 0px));
+  transform: translate(-50%, -50%);
+  background: color-mix(in srgb, var(--low-color), var(--high-color) var(--high));
+  cursor: crosshair;
+}
+.swarm-point:is(:hover, :focus-visible) { z-index: 1; outline: 2px solid var(--ink); outline-offset: 1px; }
+.swarm-caption { font-size: 13px; text-align: center; font-weight: 560; }
+.study-sample { font-size: 14px; }
+.quality-periods { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px; }
+.quality-period h4 { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin: 6px 0; font-size: 16px; }
+.quality-period h4 span { color: var(--muted-strong); font-size: 13px; font-weight: 450; }
+.quality-row { display: grid; grid-template-columns: minmax(155px, 32%) minmax(0, 1fr) 100px; gap: 12px; align-items: center; min-height: 38px; }
+.quality-track { background: var(--surface-subtle); border-radius: 4px; }
+.quality-track i { display: block; height: 12px; background: var(--chart-neutral); border-radius: 4px; }
+.quality-row strong { text-align: right; }
+.quality-row.is-best { font-weight: 620; }
+.quality-row.is-best i, .pair-bars i { background: var(--chart-total); }
+.quality-period .note { margin-top: 8px; }
+.calculation .study-head { margin-bottom: 14px; font-size: 19px; }
+.factor-deals { margin-top: 12px; }
+#cash-details .note { margin-block: 8px; }
+@container report (min-width: 1080px) {
+  .overview-sheet:has(.balance-overview) .hero-value { font-size: clamp(30px, 2.67cqi, 42px); }
+  .overview-sheet:has(.balance-overview) .hero-line { column-gap: 10px; }
+}
+.calculation-row { grid-template-columns: min(30%, 266px) minmax(0, 1fr) 150px 135px; min-height: 58px; }
+.calculation-row .ghost { color: var(--ink); font-size: inherit; font-weight: 550; text-align: left; padding: 8px 0; white-space: normal; }
+.calculation-row .ghost:hover { color: var(--accent-dark); }
+.calculation-row .text-button { justify-self: end; font-size: inherit; }
+.calc-check { border-top: 1px solid var(--rule); padding-block: 16px; }
 @container report (max-width: 1070px) {
   .overview-header { flex-wrap: wrap; gap: 6px 12px; padding-bottom: 6px; }
   .overview-tools { margin-inline-start: auto; }
 }
 @container report (max-width: 1020px) {
+  .quality-periods { grid-template-columns: 1fr; gap: 14px; }
+  .study-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .study-totals > div:nth-child(odd) { padding-left: 0; border: 0; }
+}
+@container report (max-width: 840px) {
   .balance-grid { grid-template-columns: 1fr; gap: var(--s3); }
   .balance-side + .balance-side { padding: var(--s3) 0 0; border-inline-start: 0; border-top: 1px solid var(--rule); }
+  .calculation-row { grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; padding-block: 8px; }
+  .calculation-row strong { grid-area: 1 / 2; }
+  .calculation-row .factor-track { min-height: 28px; }
+  .factor-row, .factor-axis { column-gap: 12px; font-size: 13px; }
+  .study-bridge { gap: 26px; padding: 12px; }
+  .study-bridge > div + div::before { left: -13px; }
+}
+@container report (max-width: 670px) {
+  .study-bridge { grid-template-columns: 1fr; gap: 8px; text-align: left; padding-left: 30px; }
+  .study-bridge > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 6px; align-items: baseline; }
+  .study-bridge dd { font-size: 15px; }
+  .study-bridge > div + div::before { left: -15px; font-size: 18px; }
+  .study-bridge > div:last-child { padding-top: 6px; border-top: 1px solid var(--control-line); }
+  .factor-row, .factor-axis, .quality-row { grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; }
+  .factor-axis { font-size: 12px; }
+  .factor-axis > div, .factor-track, .quality-track { grid-area: 2 / 1 / 3 / -1; }
+  .calculation-row .factor-track { grid-column-end: 2; }
+  .factor-track { margin-inline: 5px; min-height: 25px; }
+  .quality-row { padding-block: 6px; gap: 6px; }
+  .quality-track i { height: 9px; }
+  .study-head .segmented button { padding: 6px 10px; font-size: 13px; }
 }
 @container report (max-width: 530px) {
   .overview-tools { width: 100%; flex-wrap: wrap; }
-  .balance-factors > div { display: flex; flex-wrap: wrap; justify-content: space-between; text-align: left; }
-  .balance-factors span:first-child { flex-basis: 100%; }
-  .balance-factors { gap: 8px; }
   .overview-tools [data-action="change-mode"] { font-size: 13px; }
+  .balance-factors { gap: 10px; font-size: 13px; }
+  .balance-factors strong { font-size: 13px; overflow-wrap: anywhere; }
+  .study-totals { gap: 12px; }
+  .study-totals > div + div { padding-left: 0; border: 0; }
+  .study-totals dt, .study-totals small { font-size: 12px; }
+  .study-totals dd { font-size: 16px; }
+  .study-head .segmented { width: 100%; }
+  .study-head .segmented button { padding-inline: 6px; flex: 1 1 auto; white-space: normal; }
+  .swarm-key > div { font-size: 12px; }
+  .swarm-key i { width: 52px; }
+  .calculation-row { font-size: 13px; }
+  .calculation-row .ghost { overflow-wrap: anywhere; }
 }
 
 /* Fields: rounded inputs with a soft focus ring. */
@@ -392,4 +517,4 @@ progress:indeterminate::-webkit-progress-bar { background: transparent; }
 .brand { flex-shrink: 0; }
 
 /* Research tabs (Вклады · Важность · Зависимости · Взаимодействия · Качество): more air under the report title. */
-.research-view #analysis-tabs > .tabs { margin-top: 36px; }
+.research-view #analysis-tabs > .tabs { margin-top: 12px; }

@@ -155,7 +155,7 @@ def analysis_evidence(report, legacy, labels, unit):
                           meaning='Договорный эффект в изменении потоков. Прошедшие плановые платежи взяты из прежнего графика.')
         else:
             facts['limitation.cash'] = evidence('Детализация потоков', 'Расчёт договорной детализации ещё не выполнен. '
-                'Откройте денежные потоки и запустите детализацию.', '#cash-details')
+                'Откройте «Расчётный анализ» и запустите детализацию денежных потоков.', '#cash-details')
         facts['limitation.method'] = evidence('Границы расчётной сверки', 'Сверка подтверждает арифметическую согласованность '
             'с выгрузкой калькулятора. Плановые погашения следуют из договорного графика. Применимость банковской '
             'методики и фактические операции требуют отдельной проверки.', '#analysis-methodology', legacy='caution')
@@ -181,7 +181,7 @@ def analysis_evidence(report, legacy, labels, unit):
         facts['method.aggregation'] = evidence('Разложение агрегата',
             f"{detail['label']}. Изменения числителя и знаменателя оценены симметрично по двум датам. "
             'Модель объясняет изменение целевой колонки по общим ID. Изменения состава, весов и знаменателя учтены в расчётных компонентах.',
-            '#analysis-methodology')
+            '#analysis-methodology', detail='aggregation')
     facts['method.analysis'] = evidence('Метод анализа',
         ('Точное разложение использует договорные потоки и веса из кривых. Сравниваются четыре состояния по общим '
          'сделкам, совместный эффект распределяется симметрично. Состав портфеля учитывается отдельно.' if exact else
@@ -219,7 +219,7 @@ def balance_evidence(report):
                     details.append(('течение времени', 'calendar'))
                 text = '. '.join(f'{part.capitalize()} — {amount(parts[key], delta_unit, digits)}' for part, key in details)
                 facts[prefix + field + '_parts'] = evidence(title + ' · составляющие', f'{title}. {text}.', '#balance-detail',
-                    group='weighted_' + field, meta={'partUnit': delta_unit,
+                    detail='means:' + side, group='weighted_' + field, meta={'partUnit': delta_unit,
                     **{'part_' + key: parts[key] for _, key in details}})
         for event, label, key in (('added', 'новые сделки', 'additions'), ('removed', 'выбывшие сделки', 'exclusions')):
             cohort = data[event]
@@ -234,14 +234,14 @@ def balance_evidence(report):
             else:
                 text += f' До срока погашения из снимка выбыло {cohort["beforeMaturity"]}. Причину нужно сверить с операциями.'
             facts[prefix + event] = evidence(title, text, '#balance-detail', value=value, unit='₽',
-                group='balance_event', meta={'count': cohort['count'], 'decimal': exact, 'principal': cohort['balance'],
+                detail='events:' + side, group='balance_event', meta={'count': cohort['count'], 'decimal': exact, 'principal': cohort['balance'],
                     **{k: cohort[k] for k in ('opened', 'matured', 'beforeMaturity') if k in cohort}},
                 meaning='Часть уже учтённого вклада состава. Новизна и выбытие определены по ID в двух снимках.')
         change = data['valuation']['change']
         facts[prefix + 'change'] = evidence(f'{name} · изменение {metric}',
             f'{name}. Изменение {metric} — {amount(change, "₽")}. По общим сделкам — '
             f'{amount(data["valuation"]["commonChange"], "₽")}.', '#balance-detail', value=change, unit='₽',
-            group='balance_change', meta={'commonChange': data['valuation']['commonChange']})
+            detail='valuation', group='balance_change', meta={'commonChange': data['valuation']['commonChange']})
     if facts:
         facts['balance.method'] = evidence('Как читать средние', 'Вес каждой сделки равен модулю остатка долга. '
             'Срок отсчитывается от отчётной даты. Средние уже включают смену состава и отдельно к денежным вкладам не прибавляются.',
@@ -270,12 +270,13 @@ def balance_evidence(report):
             mae1, mae2 = (row['mae'] for row in score['tests'])
             facts['model.balance.quality'] = evidence('Проверка модели баланса',
                 f'Контрольные блоки для {study["model"]}. MAE — {amount(mae1, normalized)} и {amount(mae2, normalized)}.',
-                '#structure-study', meta={'mae1': mae1, 'mae2': mae2})
+                '#structure-study', detail='quality', meta={'mae1': mae1, 'mae2': mae2})
             if adjusted:
                 facts['model.balance.benchmark'] = evidence('Как учтён номинал',
                     f'Базовая поправка {amount(local["correctionBaseline"], "₽")}. Вклады признаков меняют её. '
                     'Поправка оценивает влияние процентов и дисконтирования. Изменение чистого остатка уже '
-                    'включено в полную оценку.', '#structure-study', meta={'correctionBaseline': local['correctionBaseline']})
+                    'включено в полную оценку.', '#structure-study', detail='benchmark',
+                    meta={'correctionBaseline': local['correctionBaseline']})
             elif benchmarks := study.get('benchmarks'):
                 principal = benchmarks['principal']['prediction']
                 facts['model.balance.benchmark'] = evidence('Ориентир по остатку долга',
@@ -286,13 +287,13 @@ def balance_evidence(report):
             if not pairs:
                 facts['model.balance.pair_none'] = evidence('Взаимодействия',
                     'Для восьми основных факторов устойчивых парных эффектов на контроле не выявлено.',
-                    '#structure-study')
+                    '#structure-study', detail='pairs')
             for i, pair in enumerate(pairs):
                 pair_label = study['labels'][pair['a']] + ' × ' + study['labels'][pair['b']]
                 facts[f'model.balance.pair_{i}'] = evidence(pair_label,
                     f'{study["tree"]}. {pair_label}. При вычитании парного эффекта из прогноза '
                     f'изменение MAE на контроле — {amount(pair["holdoutGain"], normalized)}.',
-                    '#structure-study', value=pair['holdoutGain'], unit=normalized, group='balance_pair',
+                    '#structure-study', detail='pairs', value=pair['holdoutGain'], unit=normalized, group='balance_pair',
                     meaning='Исследовательская диагностика. Парная компонента уже распределена внутри вкладов.')
             for effect in study.get('effects', ()):
                 name = effect['key']
@@ -308,7 +309,7 @@ def balance_evidence(report):
                 label = study['labels'][factor['key']]
                 facts[f'model.balance.factor_{i}'] = evidence(label,
                     f'{label}. Вклад в отклонение от {basis} — {amount(factor["value"], "₽")}.',
-                    '#structure-study', value=factor['value'], unit='₽', group='balance_model')
+                    '#structure-study', detail='factor:' + factor['key'], value=factor['value'], unit='₽', group='balance_model')
         facts['model.balance.result'] = evidence(title, text, '#structure-study', value=study['fixedChange'],
             unit='₽', group='balance_target', meta=meta)
         facts['model.balance.limits'] = evidence('Ограничения модели баланса', ' '.join([
@@ -415,7 +416,7 @@ def add_model_evidence(facts, report, legacy, labels, unit):
         'SHAP распределяет прогноз модели по признакам. Средний модуль показывает важность на наборе наблюдений. '
         'ALE усредняет локальные изменения предсказаний в наблюдаемых интервалах признака. '
         'Эти расчёты описывают модель и сами по себе не доказывают причинность.',
-        '#analysis-methodology')
+        '#analysis-methodology', detail='models')
     for i, item in enumerate(report.get('effects', [])):
         name = item['key']
         kind = item.get('kind')

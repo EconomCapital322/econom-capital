@@ -53,7 +53,11 @@ export function installTooltips(scope) {
   scope.addEventListener('focusin', event => show(owner(event)));
   scope.addEventListener('focusout', hide);
   scope.addEventListener('pointerdown', hide);
-  scope.addEventListener('click', hide);
+  scope.addEventListener('click', event => {
+    const target = owner(event);
+    if (target?.classList.contains('swarm-point')) show(target);
+    else hide();
+  });
   scope.addEventListener('keydown', event => { if (event.key === 'Escape') hide(); });
   scope.addEventListener('scroll', hide, true);
   window.addEventListener('resize', hide);

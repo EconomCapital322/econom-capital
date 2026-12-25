@@ -268,6 +268,30 @@ class StructuralModelTest(unittest.TestCase):
         self.assertLess(result['controlThrough'], selected['before'])
         self.assertEqual([row['key'] for row in result['scores']], ['median', 'linear', 'extra'])
         self.assertEqual(len(result['benchmarks']), 2)
+
+        # Reconstruct the chronological split and recompute signed control effects
+        # without the size multiplier applied to the selected portfolio.
+        groups = {}
+        for row in sorted(rows[:-12], key=lambda item: (item['date'], item['id'])):
+            groups.setdefault(row['date'], []).append(correction_row(row))
+        days = sorted(groups)
+        encoder, fits, folds, _, _ = fit_candidates(groups, days[:-2], LABELS)
+        chosen = choose(folds)
+        controls = [row for day in days[-2:] for row in groups[day]]
+        x = encoder.transform(controls)
+        expected = fits[chosen].contributions(x)
+        swarm = result['controlShap']
+        self.assertEqual(swarm['model'], chosen)
+        self.assertEqual([p['through'] for p in swarm['periods']], days[-2:])
+        self.assertEqual([p['rows'] for p in swarm['periods']], [12, 12])
+        self.assertEqual(set(swarm['features']), set(PRIMARY))
+        importance = {r['key']: r['meanAbsShap'] for r in result['importance']}
+        for key, series in swarm['features'].items():
+            np.testing.assert_allclose(series['inputs'], [float(row['values'][key]) for row in controls])
+            np.testing.assert_allclose(series['values'], expected[:, encoder.indices[key][0]])
+            self.assertAlmostEqual(np.mean(np.abs(series['values'])), importance[key])
+        self.assertLess(expected.min(), 0)
+        self.assertGreater(expected.max(), 0)
         self.assertEqual(result['primaryKeys'], list(PRIMARY))
         from service.reporting import significant_pairs
         visible = significant_pairs(result)

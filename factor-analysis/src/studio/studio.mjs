@@ -1,4 +1,5 @@
 import { day, esc } from './charts.mjs';
+import { layoutSwarm } from './balance-charts.mjs';
 import { animateCharts, captureCharts, installChartInteraction, updateChartPlot } from './chart-interaction.mjs';
 import { assistantDock } from './assistant-dock.mjs';
 import { installTooltips } from './tooltips.mjs';
@@ -37,6 +38,18 @@ const state = {
   assistantContext: null, dialogId: null, turns: [], summary: null,
   curveSelection: null,
 };
+const swarmObserver = new ResizeObserver(entries => {
+  for (const { target, contentRect: { width } } of entries) {
+    if (!target.isConnected || !width || Number(target.dataset.width) === width) continue;
+    target.dataset.width = width;
+    layoutSwarm(target, width);
+  }
+});
+function observeSwarm() {
+  swarmObserver.disconnect();
+  for (const track of studioScreen.querySelectorAll('.swarm-track')) swarmObserver.observe(track);
+}
+
 const conversations = new Map();
 let curvesContext = null;
 let dealsRequest = 0;
@@ -113,7 +126,13 @@ function readAnalysisLocation() {
   const view = query.get('view');
   state.view = ['details', 'method'].includes(view) ? view : 'overview';
   const tab = query.get('tab');
-  if (state.view === 'details' && Object.hasOwn(reportTabs(state.workspace), tab)) state.tab = tab;
+  state.legacySection = null;
+  if (state.view !== 'details') return;
+  if (Object.hasOwn(reportTabs(state.workspace), tab)) state.tab = tab;
+  else if (state.workspace?.report?.mode === 'valuation' && ['instruments', 'cash'].includes(tab)) {
+    state.tab = 'contributions';
+    state.legacySection = tab === 'cash' ? 'calculation-cash' : 'calculation-deals';
+  }
 }
 
 const analysisLocation = () => state.view === 'details' ? 'analysis?view=details&tab=' + state.tab
@@ -231,6 +250,7 @@ function swapWorkspace(workspace) {
   state.tab = workspace?.report?.balance ? 'balance' : 'contributions';
   if (workspace?.report?.balance && state.chart === 'timeline') state.chart = 'waterfall';
   state.balanceFilter = null;
+  state.studyMode = 'cash';
   state.comparison = null;
   state.view = 'overview';
   state.preview = null;
@@ -287,7 +307,9 @@ function render({ navigating = false } = {}) {
   restoreChartViews(studioScreen);
   syncDockContext();
   if (state.route === 'portfolio') { void showBank(); return loadDeals(); }
-  if (state.route === 'analysis' && state.view === 'details' && state.tab === 'instruments') return loadInstruments();
+  observeSwarm();
+  const legacy = state.legacySection && document.getElementById(state.legacySection);
+  if (legacy) legacy.open = true;
 }
 
 function closeDialogs() {
@@ -585,7 +607,7 @@ function selectTab(tab, focus = false) {
   const modeLabel = studioScreen.querySelector('[data-report-mode]');
   if (modeLabel) modeLabel.textContent = tab === 'structure' ? 'ML баланса' : modeLabel.dataset.reportMode;
   syncIndicators(target.parentElement);
-  if (tab === 'instruments') void loadInstruments();
+  observeSwarm();
   // Animate the heading so the interactive content keeps a stable hit area.
   const heading = focus && target.querySelector('h2');
   if (heading) animateContent(heading);
@@ -663,7 +685,9 @@ async function followJob(id, kind = 'report', portfolioSettings = null, onError 
         state.generating = false;
         if (kind === 'diagnostics' && state.workspace?.report?.analysisId === latest.report.analysisId) {
           state.workspace = latest;
-          if (state.route === 'analysis') selectTab(state.tab);
+          const cash = studioScreen.querySelector('#cash-details');
+          if (cash) cash.replaceWith(fragment(analysisTab(state)).querySelector('#cash-details'));
+          else if (state.route === 'analysis') selectTab(state.tab);
           const method = document.querySelector('#methodology-body');
           if (method) method.innerHTML = methodologyContent(latest);
           if (drawer.open) selectFactor(state.factor);
@@ -1426,6 +1450,10 @@ async function loadDeals() {
   }
 }
 
+studioScreen.addEventListener('toggle', event => {
+  if (event.target.id === 'calculation-deals' && event.target.open) void loadInstruments();
+}, true);
+
 async function loadInstruments(page = 1) {
   const form = studioScreen.querySelector('#deal-attribution-form');
   const results = studioScreen.querySelector('#deal-attribution-results');
@@ -1434,7 +1462,8 @@ async function loadInstruments(page = 1) {
   const serial = ++instrumentRequest;
   if (state.balanceFilter) {
     form.elements.group.value = state.balanceFilter.group;
-    form.elements.side.value = state.balanceFilter.side;
+    form.elements.side.value = state.balanceFilter.side ?? '';
+    form.elements.sort.value = state.balanceFilter.sort ?? 'change';
     state.balanceFilter = null;
   }
   const params = new URLSearchParams(new FormData(form));
@@ -1558,8 +1587,7 @@ function refreshEffect() {
 
 function reveal(target) {
   if (!target) return;
-  const disclosure = target.closest('details');
-  if (disclosure) disclosure.open = true;
+  for (let item = target.closest('details'); item; item = item.parentElement?.closest('details')) item.open = true;
   const focus = target.matches('details') ? target.querySelector('summary') : target;
   if (focus.tabIndex < 0) focus.tabIndex = -1;
   focus.focus({ preventScroll: true });
@@ -1610,33 +1638,49 @@ function openFactSource(key, detail, date) {
     return;
   }
   if (drawer.open) drawer.close();
-  if (key === '#structure-study' && detail && state.workspace.report.structureML?.effects?.some(item => item.key === detail)) {
-    state.effect = detail;
-    state.view = 'details';
-    state.tab = 'structure';
-    navigate('analysis', () => reveal(main.querySelector('#effects')));
-    return;
+  let source = key;
+  if (key === '#structure-study') {
+    const study = state.workspace.report.structureML;
+    if (detail === 'benchmark') source = key = '#study-context';
+    else if (detail === 'quality') source = '#study-mae';
+    else if (detail === 'pairs') source = '#study-pairs';
+    else if (detail?.startsWith('factor:')) {
+      const field = detail.slice(7);
+      if (study?.primaryKeys?.includes(field)) {
+        state.studyMode = 'cash';
+        source = '#contribution-' + CSS.escape(field);
+      } else if (study?.local?.factors.some(item => item.key === field)) {
+        key = '#study-context';
+        source = '#study-factor-' + CSS.escape(field);
+      }
+    } else if (study?.primaryKeys?.includes(detail)) {
+      state.effect = detail;
+      source = '#effects';
+    }
   }
-  if (key === '#effects' && detail) {
-    state.effect = detail;
+  if (key === '#balance-detail') {
+    if (detail === 'valuation') source = key = '#side-valuations';
+    else if (/^means:(ASSET|LIABILITY)$/.test(detail)) source = '#balance-means-' + detail.slice(6);
+    else if (/^events:(ASSET|LIABILITY)$/.test(detail)) source = '#balance-common-' + detail.slice(7);
   }
-  const targetTab = { '#quality': 'quality', '#importance': 'importance', '#interactions': 'interactions',
-    '#effects': 'effects', '#cash-details': 'cash',
-    '#deal-attribution': 'instruments', '#balance-detail': 'balance', '#structure-study': 'structure' }[key];
-  if (targetTab && Object.hasOwn(reportTabs(state.workspace), targetTab)) state.tab = targetTab;
-  state.view = key === '#waterfall' ? 'overview' : ['#analysis-methodology', '#valuation-detail'].includes(key) ? 'method' : 'details';
-  const anchors = ['#waterfall', '#quality', '#interactions', '#effects', '#cash-details',
-    '#valuation-detail', '#analysis-methodology', '#deal-attribution', '#balance-detail', '#structure-study'];
-  const source = key === '#interactions' && /^\d+$/.test(detail) ? '#interaction-' + detail : key;
+  if (key === '#analysis-methodology') {
+    source = detail === 'models' ? '#method-models' : detail === 'aggregation' ? '#aggregation-detail' : '#method-formulas';
+  }
+  if (key === '#effects' && detail) state.effect = detail;
+  if (key === '#interactions' && /^\d+$/.test(detail)) source = '#interaction-' + detail;
+  const tab = { '#quality': 'quality', '#importance': 'importance', '#interactions': 'interactions',
+    '#effects': 'effects', '#cash-details': 'contributions', '#side-valuations': 'contributions',
+    '#deal-attribution': 'contributions', '#balance-detail': 'balance', '#structure-study': 'structure' }[key];
+  if (tab && Object.hasOwn(reportTabs(state.workspace), tab)) state.tab = tab;
+  const method = ['#analysis-methodology', '#valuation-detail', '#study-context', '#study-quality', '#study-support'].includes(key);
+  state.view = key === '#waterfall' ? 'overview' : method ? 'method' : 'details';
   navigate('analysis', () => {
     if (key === '#deal-attribution' && detail) {
       const field = main.querySelector('#deal-attribution-form [name="q"]');
-      if (field) {
-        field.value = detail;
-        void loadInstruments();
-      }
+      if (field) field.value = detail;
     }
-    reveal((anchors.includes(key) ? main.querySelector(source) : null) ?? main.querySelector('#tab-body'));
+    const target = tab || method || key === '#waterfall' ? main.querySelector(source) : null;
+    reveal(target ?? main.querySelector('#tab-body'));
   });
 }
 
@@ -1743,9 +1787,17 @@ function action(element) {
       date.dispatchEvent(new Event('change', { bubbles: true }));
     }
   }
+  if (kind === 'study-mode' && key !== state.studyMode) {
+    state.studyMode = key;
+    const factors = fragment(analysisTab(state)).querySelector('#study-factors');
+    studioScreen.querySelector('#study-factors').replaceWith(factors);
+    syncIndicators(factors);
+    observeSwarm();
+    factors.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+  }
   if (kind === 'instrument-page') void loadInstruments(Number(key));
   if (kind === 'balance-deals') {
-    state.balanceFilter = { side: element.dataset.side, group: key };
+    state.balanceFilter = { side: element.dataset.side, group: key, sort: element.dataset.sort };
     openFactSource('#deal-attribution');
   }
   if (kind === 'study') {
@@ -1807,6 +1859,17 @@ document.addEventListener('click', (event) => {
   action(element);
 });
 document.addEventListener('keydown', (event) => {
+  if (event.target.matches('.swarm-point') && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+    const points = [...event.target.parentElement.children].sort((a, b) => a.dataset.shap - b.dataset.shap);
+    const index = points.indexOf(event.target);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? points.length - 1
+      : Math.max(0, Math.min(points.length - 1, index + (event.key === 'ArrowRight' ? 1 : -1)));
+    event.preventDefault();
+    event.target.tabIndex = -1;
+    points[next].tabIndex = 0;
+    points[next].focus();
+    return;
+  }
   const tab = event.target.closest('button[data-action="tab"]');
   if (tab && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
     const tabs = [...tab.parentElement.querySelectorAll('button[data-action="tab"]')];

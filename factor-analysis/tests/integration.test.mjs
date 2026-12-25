@@ -21,7 +21,9 @@ const curves = Scenarios.fromFile(read('data/integration/curves.csv'), 'curves.c
 
 test('sub-cent differences keep the exact decimal and other units keep their formatting', () => {
   const amount = gapAmount(-3.88498852e-27, ' ₽', '-3.88498852000433211007E-27');
-  assert.equal(amount.label, '< 0,01 ₽');
+  assert.equal(amount.label, '0,00 ₽');
+  assert.equal(gapAmount(.003, ' ₽').label, '< 0,01 ₽');
+  assert.equal(signedDecimal('1E-24', ' ₽'), '0,00 ₽');
   assert.equal(amount.hint, 'Точное значение -3,88498852000433211007E-27 ₽');
   assert.equal(gapAmount(0, ' ₽').label, '0,00 ₽');
   assert.equal(gapAmount(.01, ' ₽').belowCent, false);
@@ -157,8 +159,7 @@ test('narrow ranges preserve distinct axis labels, units and missing values', ()
 test('balance study keeps warnings visible and does not promote unsupported or auxiliary interactions', () => {
   const study = { fixedChange: 0, repricing: 4, actualChange: 4, observations: 2, warnings: ['Мало данных'],
     termRatio: { start: 1, end: null } };
-  const render = () => structurePanel({ report: { structureML: study } },
-    (_, rows, label) => `<table aria-label="${label}">${rows.join('')}</table>`, false, '');
+  const render = () => structurePanel({ report: { structureML: study } }, 'cash', false, '');
   const unavailable = render();
   assert.match(unavailable, /Недостаточно данных/);
   assert.match(unavailable, /Мало данных/);
@@ -182,7 +183,7 @@ test('balance study keeps warnings visible and does not promote unsupported or a
   const result = render();
   assert.match(result, /Устойчивые взаимодействия основных факторов на контроле не подтверждены/);
   assert.doesNotMatch(result, /Ведущие пары|% от модуля факта|NaN|undefined/);
-  assert.ok(result.indexOf('только в рублях') < result.indexOf('<details'));
+  assert.ok(result.indexOf('только в рублях') < result.indexOf('id="study-factors"'));
   assert.doesNotMatch(result, / × /);
   study.interactions[0] = { a: 'a', b: 'b', stable: true, strength: 10, holdoutGain: 2 };
   assert.match(render(), /Ставка × Срок/);

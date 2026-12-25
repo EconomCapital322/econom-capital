@@ -207,6 +207,24 @@ class PipelineTest(unittest.TestCase):
                 self.assertEqual(again['report']['analysisId'], updated['analysisId'])
                 sampler.assert_called_once()
 
+    def test_legacy_means_only_study_recalculates_once_and_preserves_old_export(self):
+        with TemporaryDirectory() as name, patch.object(server, 'DATA', Path(name)):
+            folder = Path(name) / self.workspace['id']
+            copytree(self.folder, folder)
+            old = {'methodVersion': 4, 'local': {'prediction': 10}}
+            previous = {**self.workspace['report'], 'structureML': old}
+            server.publish(folder, {**self.workspace, 'report': previous})
+            request = {'kind': 'structure', 'workspaceId': folder.name, 'analysisId': previous['analysisId']}
+            with patch.object(server, 'analyze_structure', return_value={**old, 'controlShap': {'model': 'linear'}}) as analyze:
+                updated = server.analysis_task(request, diagnostics=True)['report']
+                self.assertNotEqual(updated['analysisId'], previous['analysisId'])
+                self.assertEqual(updated['decimal'], previous['decimal'])
+                request['analysisId'] = updated['analysisId']
+                self.assertEqual(server.analysis_task(request, diagnostics=True)['report']['analysisId'], updated['analysisId'])
+                analyze.assert_called_once()
+            saved = folder / 'reports' / (previous['analysisId'] + '.json')
+            self.assertEqual(json.loads(saved.read_bytes())['structureML'], old)
+
     def test_mixed_book_reconciles_signed_cpp_values_and_explains_actual_cohorts(self):
         settings = {**SETTINGS, 'termMin': 1, 'termMax': 36, 'count': 120, 'monthly': 16,
                     'liabilityShare': 40, 'periods': 7}
