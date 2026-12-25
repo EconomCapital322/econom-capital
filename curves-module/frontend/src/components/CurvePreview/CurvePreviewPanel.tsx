@@ -5,6 +5,7 @@ import { formatRate, formatParameter } from '../../utils/parameters'
 import { canExportCurveCalculation, downloadCurveCsv } from '../../utils/curveCsv'
 import { downloadCurveXlsx } from '../../utils/curveXlsx'
 import { Button } from '../ui/Button'
+import { CurveLoader } from '../CurveLoader/CurveLoader'
 
 const tenor = new Intl.NumberFormat('ru-RU', { style: 'unit', unit: 'year', unitDisplay: 'long', maximumFractionDigits: 4 })
 const years = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 4 })
@@ -91,6 +92,7 @@ export interface CurvePreviewPanelProps {
   error?: string
   message?: string
   pending?: boolean
+  pendingTitle?: string
   graphRevision?: number
   rawPreview?: CurvePreview | null
   compact?: boolean
@@ -100,7 +102,7 @@ export interface CurvePreviewPanelProps {
   onContext?: (scenario: string | null) => void
 }
 
-export function CurvePreviewPanel({ preview, calculation, error, message, pending = false, graphRevision = 0, rawPreview = null,
+export function CurvePreviewPanel({ preview, calculation, error, message, pending = false, pendingTitle = 'Рассчитываем кривые', graphRevision = 0, rawPreview = null,
   compact = false, runId, sourceScenario, onContext }: CurvePreviewPanelProps): ReactElement {
   const [viewState, setViewState] = useState<{ view: 'graph' | 'table'; revision: number }>({ view: 'graph', revision: graphRevision })
   const view = viewState.revision === graphRevision ? viewState.view : 'graph'
@@ -205,9 +207,8 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
   )
 
   if (message) return (
-    <section className={`results-panel results-panel--empty${pending ? ' results-panel--pending' : ''}`} role="status">
-      <p>{pending && <span className="spinner-border spinner-border-sm" aria-hidden="true" />}{message}</p>
-      {pending && <div className="curve-skeleton" aria-hidden="true" />}
+    <section className={`results-panel results-panel--empty${pending ? ' results-panel--pending' : ''}`} role={pending ? undefined : 'status'}>
+      {pending ? <CurveLoader title={pendingTitle} note={message} /> : <p>{message}</p>}
     </section>
   )
 

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { ReactElement } from 'react'
 import { RunHistory } from './components/RunHistory/RunHistory'
+import { CurveLoader } from './components/CurveLoader/CurveLoader'
 import { ReportDatePicker } from './components/ReportDate/ReportDatePicker'
 import { Header } from './components/Header/Header'
 import { ParametersControl } from './components/Parameters/ParametersControl'
@@ -124,6 +125,8 @@ function App({ embedding }: { embedding?: CurveEmbedding } = {}): ReactElement {
   const explainPublic = previous?.publicMarket ?? publicMarket
   const explain = embedding?.onExplain
   const preparationFailure = server.enabled && server.preparationFailed && state.status === 'error'
+  const busy = server.enabled && validDate && (server.isPreparing || isRunning)
+  const loaderTitle = server.isPreparing ? 'Загружаем ставки MOEX' : sourceQuery.isPending ? 'Получаем данные за дату' : 'Пересчитываем кривые'
   const calculateButton = (
     <Button className="run-calculation" onClick={runCalculation} disabled={!canStart || isRunning}>
       {isRunning ? <><span className="spinner-border spinner-border-sm" aria-hidden="true" />Выполняется…</>
@@ -154,17 +157,19 @@ function App({ embedding }: { embedding?: CurveEmbedding } = {}): ReactElement {
           {state.status === 'ready' && 'Расчёт готов: базовая и шесть стрессовых кривых.'}
         </div>}
         {server.enabled ? <div className="results-region" aria-busy={isRunning || sourceQuery.isFetching}>
-          {embedding && !displayedCalculation && <div className="curve-status" role="status">
+          {embedding && !displayedCalculation && !busy && !(validDate && sourceQuery.isPending) && <div className="curve-status" role="status">
             {server.isPreparing ? 'Загружаем исходные ставки' : isRunning ? 'Сервер рассчитывает кривые' : 'Источник ставок · MOEX'}
           </div>}
           {preparationFailure && <div className="curve-preparation-error">
             <p className="curve-result-message" role="alert">{state.message}</p>
             {calculateButton}
           </div>}
-          {embedding && !preparationFailure && !displayedCalculation && (isRunning || state.status === 'error') && <p className="curve-result-message"
+          {embedding && !preparationFailure && !displayedCalculation && state.status === 'error' && <p className="curve-result-message"
             role={state.status === 'error' ? 'alert' : 'status'}>{state.status === 'error' ? state.message
               : server.isPreparing ? 'Подготовка данных MOEX продолжается.' : 'Запуск находится в очереди или рассчитывается.'}</p>}
-          {embedding && previous && <p className="curve-result-message">Последний готовый результат · <code>{previous.id}</code></p>}
+          {embedding && previous && !busy && <p className="curve-result-message">Последний готовый результат · <code>{previous.id}</code></p>}
+          {embedding && busy && !preparationFailure && (previous || rawPreview) && <CurveLoader overlay title={loaderTitle}
+            note={server.isPreparing ? 'Загружаем исходные ставки MOEX. Прошлый результат пока остаётся на экране.' : 'Базовая и шесть стрессовых кривых. Прошлый результат пока остаётся на экране.'} />}
           {(!preparationFailure || previous || (embedding && rawPreview)) && <CurvePreviewPanel rawPreview={rawPreview} graphRevision={graphRevision}
             preview={displayedCalculation ? preview : previous ? { reportDate, source: 'MOEX', sourceTime: '', points: previous.result.baseCurve }
               : embedding ? rawPreview : null}
@@ -178,15 +183,16 @@ function App({ embedding }: { embedding?: CurveEmbedding } = {}): ReactElement {
             } : undefined}
             error={embedding || preparationFailure ? undefined : state.status === 'error' ? state.message : undefined}
             pending={!!embedding && validDate && (sourceQuery.isPending || server.isPreparing || isRunning)}
+            pendingTitle={loaderTitle}
             message={previous || (embedding && rawPreview) ? undefined : !validDate ? 'Выберите отчётную дату.'
-              : sourceQuery.isPending ? 'Получаем данные за выбранную дату…'
-                : server.isPreparing || isRunning ? 'Результат появится после завершения.'
+              : sourceQuery.isPending ? 'Обычно это занимает несколько секунд.'
+                : server.isPreparing || isRunning ? 'Результат появится здесь, как только расчёт завершится.'
                   : !displayedCalculation && server.query.data?.preparation.status === 'no_data' ? 'Нет публикации MOEX за выбранную дату.'
                     : !displayedCalculation && preview && state.status !== 'error' && !sourceQuery.isError ? 'Исходные ставки доступны. Готового расчёта пока нет. Нажмите «Пересчитать кривые».' : undefined} />}
         </div> : !validDate ? <div className="source-state" role="status">Выберите отчётную дату.</div> : sourceQuery.isFetching && !preview ? <div className="source-state" role="status"><span className="spinner-border spinner-border-sm" aria-hidden="true" />Получаем данные за выбранную дату…</div>
           : sourceQuery.isError ? <div className="source-state" role="alert"><p>Не удалось получить данные за выбранную дату.</p><Button variant="outline" onClick={checkSource} disabled={sourceQuery.isFetching}>Повторить получение данных</Button></div>
           : <div className="results-region" aria-busy={isRunning}><CurvePreviewPanel graphRevision={graphRevision} preview={preview} calculation={displayedCalculation} error={state.status === 'error' ? state.message : undefined} /></div>}
-        {(!preparationFailure || preview) && <div className="data-availability" role="status">{preview && (!server.enabled || server.query.data?.input.available) ? <><span>Ставки за дату доступны</span><span>{server.enabled && server.query.data?.input.dataProvenance === 'synthetic' ? 'Синтетические данные' : preview.source} · {server.enabled && server.query.data?.input.sourceAsOf ? `${new Date(server.query.data.input.sourceAsOf).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })} МСК` : `${new Date(`${preview.reportDate}T00:00:00`).toLocaleDateString('ru-RU')}, ${preview.sourceTime}`}</span></> : <span>{!validDate ? 'Отчётная дата не выбрана' : server.enabled && server.isPreparing ? 'Загружаем ставки из MOEX' : sourceQuery.isFetching ? 'Получаем исходные ставки' : sourceQuery.isError ? 'Исходные ставки недоступны' : 'Нет ставок за выбранную дату'}</span>}</div>}
+        {(!preparationFailure || preview) && !(embedding && validDate && !preview && (sourceQuery.isPending || busy)) && <div className="data-availability" role="status">{preview && (!server.enabled || server.query.data?.input.available) ? <><span>Ставки за дату доступны</span><span>{server.enabled && server.query.data?.input.dataProvenance === 'synthetic' ? 'Синтетические данные' : preview.source} · {server.enabled && server.query.data?.input.sourceAsOf ? `${new Date(server.query.data.input.sourceAsOf).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })} МСК` : `${new Date(`${preview.reportDate}T00:00:00`).toLocaleDateString('ru-RU')}, ${preview.sourceTime}`}</span></> : <span>{!validDate ? 'Отчётная дата не выбрана' : server.enabled && server.isPreparing ? 'Загружаем ставки из MOEX' : sourceQuery.isFetching ? 'Получаем исходные ставки' : sourceQuery.isError ? 'Исходные ставки недоступны' : 'Нет ставок за выбранную дату'}</span>}</div>}
         {embedding && displayedCalculation && run && <div className="curve-integration">
           <h2 className="curve-integration__title">Оценка портфеля по этим кривым</h2>
           {embedding.valuationRunId && embedding.valuationRunId !== run.runId && <p>В текущем отчёте использован другой снимок кривых. Отчёт сохраняет кривые своей ревизии.</p>}

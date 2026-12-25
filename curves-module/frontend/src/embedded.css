@@ -565,3 +565,43 @@
   .scenario-option span { white-space: normal; }
 }
 .results-panel--sized .curve-table { flex: none; overflow-y: auto; }
+
+/* Loading: centred animated curve with one line of text, over the results or in place of them. */
+.results-region { position: relative; }
+.curve-app .results-panel--pending { display: grid; place-items: center; align-content: center; min-height: clamp(320px, 52vh, 520px); height: auto; padding: var(--s6) var(--s5); border: 3px solid var(--fig-frame); border-inline-start-width: 3px; background: var(--surface); }
+.curve-loader { display: grid; justify-items: center; gap: 6px; text-align: center; }
+.curve-loader--overlay {
+  position: absolute; inset: 0; z-index: 5; align-content: center; border-radius: 20px;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  animation: curve-loader-in var(--motion-tab, 200ms) var(--ease-ui, ease) both;
+}
+.curve-loader__icon { width: 132px; height: 70px; margin-bottom: 6px; overflow: visible; }
+.curve-loader__grid { fill: none; stroke: var(--fig-chip-line); stroke-width: 1; stroke-dasharray: 3 4; opacity: .7; }
+.curve-loader__track { fill: none; stroke: var(--fig-sky-tint); stroke-width: 5; stroke-linecap: round; }
+.curve-loader__line { fill: none; stroke: var(--fig-sky); stroke-width: 3.5; stroke-linecap: round; stroke-dasharray: 34 66; animation: curve-loader-draw 1.6s cubic-bezier(.45, 0, .35, 1) infinite; }
+.curve-loader__line--stress { stroke: var(--notice, #7a5af8); stroke-width: 2.5; stroke-dasharray: 22 78; opacity: .85; animation-duration: 2.1s; animation-delay: -.5s; }
+.curve-loader__title { margin: 0; color: var(--fig-ink); font: 650 18px/1.3 var(--font-heading); letter-spacing: -.01em; }
+.curve-loader__title::after { content: ''; display: inline-block; width: 1.2em; text-align: start; animation: curve-loader-dots 1.2s steps(4, end) infinite; }
+.curve-loader__note { max-width: 46ch; margin: 0; color: var(--fig-muted); font-size: 14px; line-height: 1.45; }
+@keyframes curve-loader-draw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+@keyframes curve-loader-dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75%, 100% { content: '...'; } }
+@keyframes curve-loader-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .curve-loader__line { animation: none; stroke-dasharray: none; }
+  .curve-loader__line--stress { stroke-dasharray: none; }
+  .curve-loader__title::after { animation: none; content: '…'; }
+  .curve-loader--overlay { animation: none; }
+}
+.curve-loader--overlay { place-content: center; justify-items: center; }
+.curve-loader--overlay > * { position: relative; }
+.curve-loader--overlay::before {
+  content: ''; position: absolute; left: 50%; top: 50%; width: min(440px, calc(100% - 32px)); height: 230px; transform: translate(-50%, -50%);
+  border: 3px solid var(--fig-frame); border-radius: 24px; background: var(--surface); box-shadow: 0 18px 48px -24px color-mix(in srgb, var(--fig-sky) 45%, transparent);
+}
+.curve-loader__icon { width: 168px; height: 88px; }
+.curve-loader--overlay .curve-loader__note { max-width: 34ch; }
+/* On narrow screens the results block is tall: keep the loader card near the top, where the eye already is */
+@container curve-ui (max-width: 550px) {
+  .curve-loader--overlay { place-content: start center; padding-top: 112px; }
+  .curve-loader--overlay::before { top: 84px; transform: translateX(-50%); }
+}

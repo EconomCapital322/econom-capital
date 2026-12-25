@@ -1490,7 +1490,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     await settings.getByRole('button', { name: 'Применить' }).click();
     const recalc = page.getByRole('button', { name: 'Пересчитать кривые', exact: true });
     await recalc.click();
-    await page.getByText('Запуск находится в очереди или рассчитывается.', { exact: true }).waitFor();
+    await page.getByText('Пересчитываем кривые', { exact: true }).waitFor();
     await page.getByText(/Этот запуск доступен для просмотра и выгрузки/).waitFor();
     const customRun = new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('runId');
     assert.ok(customRun && customRun !== upstream.original);
