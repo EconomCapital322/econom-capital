@@ -99,7 +99,7 @@ export interface CurvePreviewPanelProps {
 }
 
 export function CurvePreviewPanel({ preview, calculation, error, message, pending = false, graphRevision = 0, rawPreview = null,
-  compact = false, runId, sourceScenario, onExplain, onContext }: CurvePreviewPanelProps): ReactElement {
+  compact = false, runId, sourceScenario, onContext }: CurvePreviewPanelProps): ReactElement {
   const [viewState, setViewState] = useState<{ view: 'graph' | 'table'; revision: number }>({ view: 'graph', revision: graphRevision })
   const view = viewState.revision === graphRevision ? viewState.view : 'graph'
   const setView = (view: 'graph' | 'table') => setViewState({ view, revision: graphRevision })
@@ -282,7 +282,6 @@ export function CurvePreviewPanel({ preview, calculation, error, message, pendin
           ))}
         </div>
         <div className="result-export">
-          {onExplain && result && !showSource && <Button variant="outline" disabled={view === 'graph' && !visibleCurves.length} onClick={() => onExplain(scenarioCode)}>Спросить AI</Button>}
           <Button variant="outline" disabled={!exportAvailable} onClick={() => { if (canExportCurveCalculation(result)) downloadCurveXlsx(result) }} title="Книга Excel: ставки, дисконт-факторы и параметры расчёта">
             <img src={exportIcon} alt="" width="18" height="20" />Скачать Excel
           </Button>

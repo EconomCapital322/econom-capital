@@ -259,3 +259,20 @@ dialog[data-glass], #assistant-drawer, #factor-drawer { border-radius: var(--rad
 /* Scenario list: selected row in the sky tint, like the active legend chip. */
 .stress-list button[aria-pressed="true"] { background: var(--fig-sky-tint); box-shadow: none; }
 .stress-list button[aria-pressed="true"] strong, .stress-list button[aria-pressed="true"] > span:first-child { color: var(--fig-sky); }
+
+/* Page header: title on the left, actions stay on one row; the row wraps as a whole. */
+.page-heading { flex-wrap: wrap; row-gap: var(--s3); }
+.page-heading > :first-child { flex: 1 1 420px; min-width: 0; }
+.page-heading .page-actions { flex: none; flex-wrap: nowrap; justify-content: flex-end; }
+@container workspace (max-width: 560px) { .page-heading .page-actions { flex-wrap: wrap; justify-content: flex-start; } }
+
+/* Portfolio summary keeps a readable width next to the form. */
+.portfolio-layout { grid-template-columns: minmax(0, 1fr) minmax(320px, .5fr); }
+@container workspace (max-width: 860px) { .portfolio-layout { grid-template-columns: minmax(0, 1fr); } }
+
+/* Sticky table headers are opaque, so scrolled rows never show through. */
+.datagrid thead th, table thead th { background: color-mix(in srgb, var(--fig-sky) 10%, var(--surface)); }
+/* Size-and-period fields: four in a row on a wide page, two by two when the page narrows. */
+@container workspace (max-width: 1180px) { .builder > section > .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.portfolio-calendar summary { gap: 12px; }
+.portfolio-calendar summary span { white-space: nowrap; }

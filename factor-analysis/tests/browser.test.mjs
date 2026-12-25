@@ -1337,7 +1337,7 @@ test('embedded curves share the shell and pin a validated run to portfolio valua
     await page.getByRole('button', { name: 'Общий рост ставок', exact: true }).click();
     assert.equal(await graph.locator('polyline').count(), 2);
     const curveAssistant = page.locator('#assistant-drawer');
-    await page.getByRole('button', { name: 'Спросить AI', exact: true }).click();
+    await page.getByRole('button', { name: 'Спектр AI', exact: true }).click();
     await curveAssistant.getByText('Общий рост ставок', { exact: true }).waitFor();
     await curveAssistant.getByRole('button', { name: 'Что означают P, K и D?' }).click();
     await curveAssistant.locator('#answer').getByText(/P = 4,00, K = 5,00, D = 3,00/).waitFor();
@@ -1469,7 +1469,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     await page.getByRole('link', { name: 'Открыть использованные кривые' }).click();
     await page.getByRole('heading', { name: 'Кривые из оценки портфеля' }).waitFor();
     await graph.waitFor();
-    await page.getByRole('button', { name: 'Спросить AI', exact: true }).click();
+    await page.getByRole('button', { name: 'Спектр AI', exact: true }).click();
     await curveAssistant.getByRole('button', { name: 'Откуда взяты кривые?' }).click();
     await curveAssistant.locator('#answer').getByText(/Архивный снимок портфеля/).waitFor();
     await page.keyboard.press('Escape');
