@@ -125,6 +125,9 @@ def read_snapshot(folder, text, signature):
 def load_snapshot(root: Path, text: str):
     folder = root / report_date(text).isoformat()
     try:
+        if (folder / "scenario_manifest.json").is_file() or (root / "scenario_manifest.json").is_file():
+            raise ValueError("Для cf-scenarios-v1 используйте сводки PV и dNPV. "
+                             "Факторное разложение сценарных потоков пока не поддерживается.")
         signature = tuple((stat.st_size, stat.st_mtime_ns) for stat in ((folder / name).stat() for name in FILES))
         with localcontext() as context:
             context.prec = VALUATION_PRECISION

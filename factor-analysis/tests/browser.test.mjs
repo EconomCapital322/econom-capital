@@ -240,7 +240,8 @@ test('workspace keeps report context and adapts panels to motion and display pre
     await page.waitForFunction(top => Math.abs(window.scrollY - top) <= 2, position, { timeout: 5000 });
 
     await navigation.getByRole('link', { name: 'Портфель', exact: true }).click();
-    await page.getByRole('button', { name: 'Состав портфеля', exact: true }).click();
+    await page.locator('#demo-builder > summary').click();
+    await page.locator('[data-action=portfolio-tab][data-key=holdings]').click();
     const deals = page.locator('#deal-table .table-wrap');
     await deals.getByRole('columnheader', { name: 'Остаток', exact: false }).waitFor();
     const geometry = await deals.evaluate(region => {
@@ -292,6 +293,7 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     await mobileAction.evaluate((control) => { control.style.fontSize = '16px'; });
     await noOverflow(brandPage, [[390, 844], [320, 720]]);
     await mobileAction.click();
+    await brandPage.locator('#demo-builder:not([open]) > summary').click();
     await brandPage.getByRole('heading', { name: 'Размер и период', exact: true }).waitFor();
     await brandPage.close();
 
@@ -356,6 +358,7 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     await page.getByLabel('Архив снимков').waitFor({ state: 'attached' });
     assert.equal(await page.getByRole('button', { name: 'Загрузить ZIP' }).isDisabled(), true);
     await page.getByRole('link', { name: 'Портфель', exact: true }).click();
+    await page.locator('#demo-builder[open]').waitFor();
     await page.getByLabel('Источник кривых').selectOption('fixture');
     await page.getByLabel('Сделок на старте', { exact: true }).fill('80');
     await page.getByLabel('Число отчётных дат').fill('8');
@@ -1209,7 +1212,7 @@ async function contractServer(reportDate) {
     if (route === '/input-rates') {
       const points = base?.curves[0].points.filter((_, index) => index % 4 === 0)
         .map(({ tenorYears, ratePercent }) => ({ tenorYears, ratePercent })) ?? [];
-      return reply(200, { reportDate: day, source: 'moex', available: !!base, points,
+      return reply(200, { reportDate: day, source: 'moex', dataProvenance: 'market', available: !!base, points,
         sourceAsOf: base?.completedAt ?? null, loadedAt: base?.completedAt ?? null });
     }
     if (route === '/curve-preparations') {
@@ -1416,6 +1419,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     assert.equal(await page.locator('.curve-app').getAttribute('data-mount-check'), 'retained');
 
     await use.click();
+    await page.locator('#demo-builder[open]').waitFor();
     await page.getByLabel('Сделок на старте', { exact: true }).fill('30');
     await page.getByLabel('Число отчётных дат').fill('4');
     await page.getByLabel('Новых сделок в месяц').fill('2');
@@ -1780,6 +1784,7 @@ test('recovers the current revision, clears stale holdings, and scopes external 
     await page.route('**/api/analyze', async route => { await waiting; await badGateway(route); }, { times: 1 });
     await openDealModel(page);
     await page.locator('[data-route=portfolio]').click();
+    await page.locator('#demo-builder:not([open]) > summary').click();
     const builder = page.locator('#generate-form');
     const submit = builder.locator('button[type=submit]');
     assert.ok(await submit.isDisabled());
@@ -1890,5 +1895,116 @@ test('recovers the current revision, clears stale holdings, and scopes external 
       await once(server, 'close');
     }
     await rm(data, { recursive: true, force: true });
+  }
+});
+
+test('bank CSV shows signed cash flows, per-deal rejection reasons and the discounting method', {timeout: 60000}, async () => {
+  const upstream = await contractServer('2023-12-31');
+  const data = await mkdtemp(join(tmpdir(), 'spectrum-bank-'));
+  const server = spawn(python, ['-m', 'service.server', '--port', '0'], {
+    env: { ...process.env, SPECTRUM_DATA_DIR: data, SPECTRUM_CURVES_URL: upstream.url, SPECTRUM_LLM_ENABLED: '0' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let browser;
+  try {
+    const origin = await waitForServer(server);
+    browser = await browserType.launch({ headless: true, executablePath: process.env.SPECTRUM_CHROME || undefined });
+    const page = await browser.newPage({ reducedMotion: 'reduce', viewport: {width: 390, height: 844} });
+    await page.goto(origin + '/#portfolio');
+    const header = 'deal_id;currency_id;report_dttm;deal_dttm;maturity_dttm;current_principal_amt;discriminator;rate_type_cd;interest_rate;day_convention_cd;accrued_interest;side';
+    const terms = 'RUB;2023-12-31;2023-12-01;2024-02-01;36500;SIMPLE;FIXED;.1;ACT/365;0';
+    const csv = [header, '1;' + terms + ';ASSET', '2;' + terms + ';LIABILITY'].join('\n');
+    const upload = async text => {
+      await page.locator('#bankfile').setInputFiles({name: 'pair.csv', mimeType: 'text/csv', buffer: Buffer.from(text)});
+      assert.equal(await page.locator('#demo-builder[open]').count(), 0);
+      await page.locator('#bank-upload button[type=submit]').click();
+    };
+    await upload(csv.replace('2;RUB', '2;USD'));
+    const issues = page.getByRole('table', {name: 'Ошибки сделок'});
+    await page.getByText('Портфель рассчитан частично').waitFor();
+    await page.getByText(/Причины отказов/).click();
+    const errors = await page.request.get(await page.locator('#bank-results a[href$="errors.csv"]').getAttribute('href')
+      .then(path => origin + path));
+    assert.equal(errors.status(), 200);
+    assert.match(await errors.text(), /2,normalization,UNSUPPORTED_CURRENCY/);
+    await issues.getByText('UNSUPPORTED_CURRENCY').waitFor();
+    assert.equal(await issues.getByRole('rowheader').innerText(), '2');
+    await page.locator('[data-bc=new]').click();
+    await page.getByText('Если кривые недоступны').click();
+    await page.locator('#flows-only').check();
+    await upload(csv);
+    const results = page.locator('#bank-results');
+    await results.locator('.bc-metrics').waitFor();
+    assert.equal(await results.locator('.flow-panel, .bank-notices').count(), 0);
+    await results.locator('[data-bc=gap]').click();
+    await results.locator('.econ-gap tbody button').first().click();
+    await results.locator('.econ-drill h3').waitFor();
+    assert.equal(await results.locator('.econ-gap tbody tr').count(), 6);
+    await results.locator('[data-bc=overview]').click();
+    await results.locator('[data-side=LIABILITY]').click();
+    await results.locator('.bank-deal[data-key="2"]').waitFor();
+    assert.equal(await results.locator('.bank-deal').count(), 1);
+    await results.locator('.bank-deal[data-key="2"]').click();
+    const bucket = results.locator('.bank-bucket > summary');
+    await bucket.waitFor();
+    assert.match(await bucket.innerText(), /CF -36\s820,00/);
+    assert.equal(await issues.count(), 0);
+    await results.locator('[data-bc=new]').click();
+    assert.equal(await page.locator('#flows-only').isChecked(),false);
+    await upload(csv);
+    await results.locator('.bc-metrics').waitFor();
+    assert.equal(await results.locator('[data-bank=scenario] option').count(), 7);
+    assert.equal(await results.locator('.flow-panel, .bank-notices').count(), 0);
+    await results.locator('[data-bc=gap]').click();
+    await results.locator('.econ-gap tbody button').first().click();
+    await results.locator('.econ-drill h3').waitFor();
+    assert.equal(await results.locator('.econ-gap tbody tr').count(), 6);
+    await results.locator('[data-bc=risk]').click();
+    await results.getByText(/Стресс меняет только дисконтирование/).waitFor();
+    await results.locator('[data-curve=parallel_up]').click();
+    await page.waitForFunction(() => document.querySelector('[data-bank=scenario]').value === 'parallel_up');
+    assert.equal(await results.locator('[data-curve]').count(),7);
+    const links = results.locator('.bank-downloads a');
+    assert.equal(await links.count(), 8);
+    for (const href of await links.evaluateAll(nodes => nodes.map(n => n.href))) {
+      const file = await page.request.get(href);
+      assert.equal(file.status(), 200);
+      const content = await file.body();
+      if (href.endsWith('.parquet')) {
+        assert.equal(content.subarray(0, 4).toString(), 'PAR1');
+        assert.equal(content.subarray(-4).toString(), 'PAR1');
+      } else {
+        assert.equal(file.headers()['transfer-encoding'], 'chunked');
+        const lines = content.toString().trim().split(/\r?\n/);
+        assert.equal(lines.length, 1 + (href.includes('discounted') ? 7 : 1) * (href.includes('summary') ? 2 : 4));
+      }
+    }
+    await results.locator('.bank-downloads').first().locator('..').locator('summary').click();
+    await noOverflow(page, [[390, 844]]);
+    await results.locator('[data-bc=new]').click();
+    await page.getByText('Если кривые недоступны').click();
+    await page.locator('#flows-only').check();
+    await upload([header, ...Array.from({ length: 101 }, (_, i) => (i + 1) + ';' + terms + ';ASSET')].join('\n'));
+    await results.locator('[data-bc=list]').click();
+    await results.locator('[data-deal-page="3"]').click();
+    await results.locator('.bank-deal[data-key="101"]').waitFor();
+    assert.equal(await results.locator('.bank-deal').count(), 1);
+    await results.locator('[data-deal-page="2"]').click();
+    await results.locator('.bank-deal[data-key="51"]').waitFor();
+    assert.equal(await results.locator('.bank-deal').count(), 50);
+    await results.locator('[data-deal-search]').fill('42');
+    await results.locator('.bank-deal[data-key="42"]').waitFor();
+    assert.equal(await results.locator('.bank-deal').count(), 1);
+    assert.equal(await results.locator('.bank-downloads a').count(), 4);
+    await noOverflow(page, [[390, 844]]);
+  } finally {
+    await browser?.close();
+    if (server.exitCode === null && server.signalCode === null) {
+      server.kill();
+      await once(server, 'close');
+    }
+    upstream.service.closeAllConnections();
+    await new Promise(resolve => upstream.service.close(resolve));
+    await rm(data, {recursive: true, force: true});
   }
 });

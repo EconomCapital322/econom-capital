@@ -2,6 +2,8 @@
 
 import calendar
 import csv
+from bisect import bisect_left
+from contextlib import nullcontext
 from datetime import date, timedelta
 from decimal import Decimal, localcontext
 from pathlib import Path
@@ -76,15 +78,62 @@ def bucket_for(payment, report_date):
         raise CurvesError(
             "Для дисконтирования поддерживаются только платежи после отчётной даты."
         )
-    for label, upper in zip(LABELS, boundaries(report_date)):
-        if payment <= upper:
-            return label
-    raise CurvesError(
-        "Платёж за пределами сетки 50 лет. Требуется расширение согласованной сетки."
-    )
+    return _bucket_with_limits(payment, boundaries(report_date))
 
 
-def discount_flows(core_dir: Path, normalized: Path, result, scenario):
+def _bucket_with_limits(payment, limits):
+    if payment < limits[0]:
+        raise CurvesError("Для дисконтирования поддерживаются только платежи после отчётной даты.")
+    index = bisect_left(limits, payment)
+    if index == len(limits):
+        raise CurvesError("Платёж за пределами сетки 50 лет. Требуется расширение согласованной сетки.")
+    return LABELS[index]
+
+
+def _deals(source):
+    if isinstance(source, Path):
+        with source.open(encoding="utf-8-sig", newline="") as stream:
+            yield from csv.DictReader(stream, delimiter=";")
+    else:
+        yield from source
+
+
+def _flows(directory, kind):
+    path = directory / f"cashflows.{kind}"
+    if kind == "csv":
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            yield from csv.DictReader(stream)
+        return
+
+    # Spectrum's CSV-only installation does not require PyArrow.
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    with pa.memory_map(str(path), "r") as stream:
+        if kind == "parquet":
+            batches = pq.ParquetFile(stream).iter_batches()
+        else:
+            reader = pa.ipc.open_file(stream)
+            batches = (reader.get_batch(i) for i in range(reader.num_record_batches))
+        for batch in batches:
+            for row in batch.to_pylist():
+                # Match cfcore's CSV precision before applying the common DF.
+                yield {
+                    "instrument_id": str(row["instrument_id"]),
+                    "payment_date": row["payment_date"].isoformat(),
+                    "amount": format(row["amount"], ".10f"),
+                    "cash_flow_type": row["cash_flow_type"],
+                }
+
+
+def validate_discount_amount(amount, kind):
+    if not amount.is_finite() or (amount < 0 and kind not in {"CAPITALIZATION", "SUBSIDY"}):
+        raise CurvesError("Некорректная сумма платежа.")
+
+
+def discount_flows(core_dir: Path, normalized, result, scenario, *, flows_format="csv",
+                   output_dir=None, details=True, observe=None):
+    output_dir = core_dir if output_dir is None else output_dir
     report_date = date.fromisoformat(result["reportDate"])
     curves = {
         c["curveCode"]: {p["bucketLabel"]: p for p in c["points"]}
@@ -93,55 +142,43 @@ def discount_flows(core_dir: Path, normalized: Path, result, scenario):
     if any(tuple(p) != LABELS for p in curves.values()):
         raise CurvesError("Сетка API не соответствует правилу calendar-bucket-v1.")
     deals = {}
-    with normalized.open(encoding="utf-8-sig", newline="") as f:
-        for row in csv.DictReader(f, delimiter=";"):
-            if (
-                row["report_dttm"] != report_date.isoformat()
-                or row["currency_id"] != "RUB"
-            ):
-                raise CurvesError("Дата или валюта сделки не соответствует кривым.")
-            if row["deal_id"] in deals or row["side"] not in ("ASSET", "LIABILITY"):
-                raise CurvesError("Неоднозначный идентификатор или сторона сделки.")
-            deals[row["deal_id"]] = row["side"]
-    temp = core_dir / "discounted_cashflows.csv.tmp"
-    target = core_dir / "discounted_cashflows.csv"
+    for row in _deals(normalized):
+        if (
+            row["report_dttm"] != report_date.isoformat()
+            or row["currency_id"] != "RUB"
+        ):
+            raise CurvesError("Дата или валюта сделки не соответствует кривым.")
+        if row["deal_id"] in deals or row["side"] not in ("ASSET", "LIABILITY"):
+            raise CurvesError("Неоднозначный идентификатор или сторона сделки.")
+        deals[row["deal_id"]] = row["side"]
+    temp = output_dir / "discounted_cashflows.csv.tmp"
+    target = output_dir / "discounted_cashflows.csv"
+    limits = boundaries(report_date)
+    bucket_cache = {}
+    codes = tuple(curves) if scenario == "all" else (scenario,)
     totals = {}
     try:
         with localcontext() as context:
             context.prec = 34
-            with (
-                (core_dir / "cashflows.csv").open(
-                    encoding="utf-8-sig", newline=""
-                ) as src,
-                temp.open("w", encoding="utf-8-sig", newline="") as dest,
-            ):
-                writer = csv.writer(dest)
-                writer.writerow(
-                    [
-                        "instrument_id",
-                        "payment_date",
-                        "cash_flow_type",
-                        "side",
-                        "curveCode",
-                        "bucketLabel",
-                        "tenorYears",
-                        "ratePercent",
-                        "discountFactor",
-                        "amount",
+            stream = temp.open("w", encoding="utf-8-sig", newline="") if details else nullcontext()
+            with stream as dest:
+                writer = csv.writer(dest) if dest else None
+                if writer:
+                    writer.writerow((
+                        "instrument_id", "payment_date", "cash_flow_type", "side", "curveCode",
+                        "bucketLabel", "tenorYears", "ratePercent", "discountFactor", "amount",
                         "present_value",
-                    ]
-                )
-                for row in csv.DictReader(src):
+                    ))
+                for row in _flows(core_dir, flows_format):
                     side = deals.get(row["instrument_id"])
                     if side is None:
                         raise CurvesError("Платёж не связан с нормализованной сделкой.")
                     amount = Decimal(row["amount"])
-                    if not amount.is_finite() or amount < 0:
-                        raise CurvesError("Некорректная сумма платежа.")
-                    label = bucket_for(
-                        date.fromisoformat(row["payment_date"]), report_date
-                    )
-                    codes = tuple(curves) if scenario == "all" else (scenario,)
+                    validate_discount_amount(amount, row["cash_flow_type"])
+                    payment = row["payment_date"]
+                    if payment not in bucket_cache:
+                        bucket_cache[payment] = _bucket_with_limits(date.fromisoformat(payment), limits)
+                    label = bucket_cache[payment]
                     for code in codes:
                         p = curves[code][label]
                         pv = (
@@ -151,26 +188,21 @@ def discount_flows(core_dir: Path, normalized: Path, result, scenario):
                         )
                         key = (row["instrument_id"], side, code)
                         totals[key] = totals.get(key, Decimal(0)) + pv
-                        writer.writerow(
-                            [
-                                row["instrument_id"],
-                                row["payment_date"],
-                                row["cash_flow_type"],
-                                side,
-                                code,
-                                label,
-                                p["tenorYears"],
-                                p["ratePercent"],
-                                p["discountFactor"],
-                                amount,
-                                pv,
-                            ]
-                        )
-        temp.replace(target)
+                        if observe:
+                            observe(side, row["cash_flow_type"], label, pv)
+                        if writer:
+                            writer.writerow((
+                                row["instrument_id"], payment, row["cash_flow_type"], side, code,
+                                label, p["tenorYears"], p["ratePercent"], p["discountFactor"], amount, pv,
+                            ))
+        if {key[0] for key in totals} != deals.keys():
+            raise CurvesError("Не для всех сделок найдены денежные потоки.")
+        if details:
+            temp.replace(target)
     except Exception:
         temp.unlink(missing_ok=True)
         raise
-    with (core_dir / "discounted_deal_summary.csv").open(
+    with (output_dir / "discounted_deal_summary.csv").open(
         "w", encoding="utf-8-sig", newline=""
     ) as f:
         writer = csv.writer(f)

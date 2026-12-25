@@ -217,11 +217,11 @@ export const expandChart = (target = '') => `<button type="button" class="icon-b
   ${target ? `data-chart-target="${target}"` : ''} aria-label="Развернуть график" title="Развернуть график">${chartIcon('expand')}</button>`;
 
 export function lineChart(series, { unit = '', title = '', axes = [], connect = true, xLabel = '', yLabel = '', tall = false,
-  domain = [], motionKey = '', inspect = false, period = false } = {}) {
+  domain = [], motionKey = '', inspect = false, period = false, plotWidth = 736, plotHeight = null } = {}) {
   const valid = (point) => Number.isFinite(point?.value) && Number.isFinite(point.x);
   const points = series.flatMap((entry) => entry.points).filter(valid);
   if (points.length < 2) return '<p class="note">Недостаточно точек для графика.</p>';
-  const w = 736, l = 92, r = 21, t = 23, b = tall ? 251 : 190, h = b + 34;
+  const w = plotWidth, l = 92, r = 21, t = 23, b = plotHeight ? plotHeight - 34 : tall ? 251 : 190, h = b + 34;
   const clipId = 'chart-clip-' + ++nextPlot;
   const dates = period ? [...new Map(points.filter((p) => day(p.date)).map((p) => [p.date, p])).values()] : [];
   const rangeId = clipId + '-range';
@@ -261,7 +261,7 @@ export function lineChart(series, { unit = '', title = '', axes = [], connect = 
   }).join('');
   const traces = series.map((entry) => {
     const runs = [[]];
-    const pointRadius = connect ? (entry.points.length > 12 ? 2.5 : 3.4) : 3.6;
+    const pointRadius = plotHeight && entry.points.length > w / 6 ? 0.6 : connect ? (entry.points.length > 12 ? 2.5 : 3.4) : 3.6;
     for (const point of entry.points) {
       if (valid(point)) runs.at(-1).push(`${x(point.x)},${y(point.value)}`);
       else if (runs.at(-1).length) runs.push([]);

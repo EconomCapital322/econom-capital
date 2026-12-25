@@ -19,12 +19,14 @@ public:
 
     // Очищает порцию и читает до max_deals сделок. false: файл закончился и порция пуста.
     // Строки, которые не удалось разобрать, попадают в errors.
+    bool extended() const { return columns_.contains("v3_terms"); }
     bool next_batch(size_t max_deals, std::vector<Deal>& deals, DealArena& arena,
                     std::vector<DealError>& errors);
 
 private:
     std::ifstream file_;
-    std::map<std::string, size_t> columns_;
+    std::map<std::string, size_t, std::less<>> columns_;
+    std::vector<size_t> field_indices_;
 };
 
 // История индикатора: файл с колонками date,value, отсортированный по дате. Путь в UTF-8.

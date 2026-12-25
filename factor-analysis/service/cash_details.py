@@ -70,6 +70,8 @@ def old_forecast(rows, before, after, sides, avg):
         amount = money(row['amount'])
         sign = -1 if sides[key] == 'LIABILITY' else 1
         kind = row['cash_flow_type']
+        if kind in {'CLOSE', 'PREPAYMENT', 'CAPITALIZATION'}:
+            kind = 'PRINCIPAL'
         if payment not in bucket_start:
             bucket_start[payment] = bucket_for(report_date(payment), before)
         if payment <= after.isoformat():
@@ -137,12 +139,15 @@ def rolled_contract(first, last, principal_paid, day):
     return {**first, 'report_dttm': day.isoformat(), 'current_principal_amt': str(baseline)}, None
 
 
-def rerun(core, directory, rows, sides):
+def rerun(core, directory, rows, sides, projection):
     directory.mkdir()
     source = directory / 'input.csv'
     write_rows(source, rows, tuple(rows[0]), ';')
     output = directory / 'core'
-    run([str(core), '--input', str(source), '--output-dir', str(output), '--threads', '2'], timeout=30)
+    command = [str(core), '--input', str(source), '--output-dir', str(output), '--threads', '2']
+    if projection.is_file() and 'v3_terms' in rows[0]:
+        command.extend(['--projection', str(projection)])
+    run(command, timeout=30)
     good = {row['instrument_id'] for row in read_rows(output / 'deal_summary.csv')}
     return dated_flows(read_rows(output / 'cashflows.csv'), {key: sides[key] for key in good})
 
@@ -198,7 +203,7 @@ def portfolio_structure(before, after):
     return result
 
 
-def counterfactuals(folder, candidates, contracts0, contracts1, first_rows, last_rows, day, avg, common, update):
+def counterfactuals(folder, candidates, contracts0, contracts1, first_rows, last_rows, before, day, avg, common, update):
     """Verify original C++ output on both dates and validate each hybrid via the real engine."""
     if not candidates:
         return {}, set(), 0, None
@@ -215,7 +220,8 @@ def counterfactuals(folder, candidates, contracts0, contracts1, first_rows, last
             update(1, 9, 'Проверка исходных условий в C++')
             archive0 = dated_flows(first_rows, sides)
             archive1 = dated_flows(last_rows, sides)
-            original = rerun(binary, base / 'original', [contracts0[key] for key in candidates], sides)
+            original = rerun(binary, base / 'original', [contracts0[key] for key in candidates], sides,
+                             folder / before.isoformat() / 'curves/cbkey1m.csv')
             mismatched = {key for key in candidates if key not in original or not same_flows(original[key], archive0[key])}
             completed += 1
             worlds, buckets = {}, {}
@@ -223,7 +229,8 @@ def counterfactuals(folder, candidates, contracts0, contracts1, first_rows, last
                 update(mask + 1, 9, f'Пересчёт условий в C++ · вариант {mask + 1} из 8')
                 fields = [field for idx, group in enumerate(GROUPS.values()) if mask & (1 << idx) for field in group]
                 rows = [{**baseline, **{field: contracts1[key][field] for field in fields}} for key, baseline in candidates.items()]
-                replay = rerun(binary, base / str(mask), rows, sides)
+                replay = rerun(binary, base / str(mask), rows, sides,
+                               folder / day.isoformat() / 'curves/cbkey1m.csv')
                 completed += 1
                 if mask == 7:
                     mismatched.update(key for key in candidates if key not in replay or not same_flows(replay[key], archive1[key]))
@@ -262,7 +269,7 @@ def calculate_cash_details(folder, report, update=lambda *_: None):
             else:
                 candidates[key] = row
         worlds, mismatched, completed, unavailable = counterfactuals(
-            folder, candidates, contracts0, contracts1, flows0, flows1, after, avg, common, update)
+            folder, candidates, contracts0, contracts1, flows0, flows1, before, after, avg, common, update)
         covered = 0
         revision = ZERO
         for key in common:

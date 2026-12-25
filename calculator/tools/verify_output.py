@@ -34,22 +34,30 @@ def main():
         if abs(float(row["total_principal"]) - float(row["opening_principal"])) > TOLERANCE:
             problems.append(f"сделка {deal_id}: долг погашен не полностью")
 
-    flow_sum = {"PRINCIPAL": 0, "INTEREST": 0}
+    flow_sum = {"PRINCIPAL": 0, "INTEREST": 0, "SUBSIDY": 0}
     per_deal = collections.Counter()
     flows = 0
     for row in rows(out / "cashflows.csv"):
         amount = float(row["amount"])
-        if amount < 0 or amount != amount:
+        kind = row["cash_flow_type"]
+        if ((amount < 0 and kind not in {"CAPITALIZATION", "SUBSIDY"}) or
+                (kind == "CAPITALIZATION" and amount > 0) or amount != amount):
             problems.append(f"сделка {row['instrument_id']}: неверная сумма {row['amount']}")
             continue
-        flow_sum[row["cash_flow_type"]] += units(row["amount"])
+        if kind in {"CLOSE", "PREPAYMENT", "CAPITALIZATION"}:
+            kind = "PRINCIPAL"
+        flow_sum[kind] += units(row["amount"])
         per_deal[row["instrument_id"]] += 1
         flows += 1
 
-    bucket_principal = bucket_interest = 0
+    bucket_principal = bucket_interest = bucket_subsidy = 0
     for row in rows(out / "buckets.csv"):
         bucket_principal += units(row["principal_cf"])
         bucket_interest += units(row["interest_cf"])
+        if "subsidy_cf" in row:
+            bucket_subsidy += units(row["subsidy_cf"])
+    if abs(bucket_subsidy - flow_sum["SUBSIDY"]) / UNITS_PER_RUB > TOTAL_TOLERANCE_RUB:
+        problems.append("сумма субсидий по бакетам не равна сумме потоков")
     if abs(bucket_principal - flow_sum["PRINCIPAL"]) / UNITS_PER_RUB > TOTAL_TOLERANCE_RUB:
         problems.append("сумма долга по бакетам не равна сумме потоков")
     if abs(bucket_interest - flow_sum["INTEREST"]) / UNITS_PER_RUB > TOTAL_TOLERANCE_RUB:
