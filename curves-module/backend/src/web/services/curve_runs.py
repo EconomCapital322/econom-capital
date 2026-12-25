@@ -97,6 +97,9 @@ class RunService:
 
         if synthetic:
             response.data_provenance = "synthetic"
+        elif rates is not None:
+            # The API omits unset defaults. Confirm the origin of available points explicitly.
+            response.data_provenance = "market"
         return response
 
     def calculation_spec(self) -> CalculationSpec:
