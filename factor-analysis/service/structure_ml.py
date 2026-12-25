@@ -201,7 +201,19 @@ def study(rows, selected, synthetic):
     local = local_estimate(fit, encoder.transform([selected]), names, selected, refits)
     correlated = correlation_groups(encoder.transform(training), encoder, kinds)
     controls = holdouts(fit, encoder, groups, test_days)
-    values = fit.contributions(encoder.transform(sample))
+    control_inputs = encoder.transform(sample)
+    values = fit.contributions(control_inputs)
+    # Keep the same row order, fitted model and units as global_scores. Never
+    # multiply control effects by the size of the portfolio being explained.
+    control_shap = {
+        'model': chosen,
+        'periods': [{'before': min(row['before'] for row in groups[day]),
+                     'through': day, 'rows': len(groups[day])} for day in test_days],
+        'features': {
+            key: {'inputs': control_inputs[:, i].tolist(), 'values': values[:, i].tolist()}
+            for i, key in enumerate(names) if key in PRIMARY
+        },
+    }
     split = len(controls[0][1])
     global_scores = importance(encoder, values, [
         (day, x, block, weights) for (day, x, _, _, weights), block in
@@ -245,7 +257,7 @@ def study(rows, selected, synthetic):
                   trainedThrough=train_days[-1], controlStart=min(r['before'] for r in sample),
                   controlThrough=test_days[-1], selection=quality, scores=scores, benchmarks=benchmarks, model=CANDIDATES[chosen],
                   tree=CANDIDATES[tree], local=local, importance=global_scores, featureAudit=audit,
-                  versions=MODEL_VERSIONS, modelSeed=SEED, **diagnostics)
+                  controlShap=control_shap, versions=MODEL_VERSIONS, modelSeed=SEED, **diagnostics)
     return result
 
 

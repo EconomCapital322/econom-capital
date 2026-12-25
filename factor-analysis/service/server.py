@@ -582,7 +582,9 @@ def analysis_task(request, *, diagnostics=False, update=lambda *_: None):
         if request.get('kind') == 'structure':
             if not request.get('analysisId') or report['mode'] != 'valuation' or report['scenario'] != 'base':
                 raise ValueError('Для исследования баланса выберите расчёт NPV базы.')
-            if report.get('structureML', {}).get('methodVersion') == STRUCTURE_VERSION:
+            cached = report.get('structureML', {})
+            if cached.get('methodVersion') == STRUCTURE_VERSION and (
+                    not cached.get('local') or 'controlShap' in cached):
                 return workspace
             study = analyze_structure(folder, workspace, update)
             workspace = {**workspace, 'report': {**report, 'analysisId': uuid4().hex, 'structureML': study}}
@@ -763,7 +765,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.static("index.html", "text/html")
             mime = {"/studio.css": "text/css", "/glass.css": "text/css", "/studio.mjs": "text/javascript",
                     "/appearance.js": "text/javascript", "/tooltips.mjs": "text/javascript", "/motion.mjs": "text/javascript",
-                    "/balance.mjs": "text/javascript",
+                    "/balance.mjs": "text/javascript", "/balance-charts.mjs": "text/javascript",
                     "/assistant-dock.mjs": "text/javascript", "/command-palette.mjs": "text/javascript",
                     "/portfolio-dates.mjs": "text/javascript", "/select-menu.mjs": "text/javascript", "/select-menu.css": "text/css", "/polish.css": "text/css", "/theme.css": "text/css",
                     "/charts.mjs": "text/javascript", "/chart-interaction.mjs": "text/javascript", "/views.mjs": "text/javascript",

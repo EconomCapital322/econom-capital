@@ -15,15 +15,20 @@ export function esc(value) {
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 }
 export const n = (value) => Number.isFinite(value) ? numberFormat.format(unsignedZero(value)) : '—';
-export const exact = (value, unit = '') => Number.isFinite(value)
-  ? (Math.abs(value) > 0 && Math.abs(value) < .005 ? smallFormat : exactFormat).format(unsignedZero(value)) + unit : '—';
+const negligible = (value, unit) => ['₽', 'RUB'].includes(unit.trim()) && Math.abs(value) <= .000001;
+export const exact = (value, unit = '') => {
+  if (!Number.isFinite(value)) return '—';
+  if (negligible(value, unit)) return exactFormat.format(0) + unit;
+  return (Math.abs(value) > 0 && Math.abs(value) < .005 ? smallFormat : exactFormat).format(unsignedZero(value)) + unit;
+};
 export const short = (value, unit = '') => Number.isFinite(value)
   ? (Math.abs(value) > 0 && Math.abs(value) < .05 ? smallFormat : scaleFormat).format(unsignedZero(value)) + unit : '—';
-export const signed = (value, unit = '') => (value > 0 ? '+' : '') + exact(value, unit);
+export const signed = (value, unit = '') => (value > 0 && !negligible(value, unit) ? '+' : '') + exact(value, unit);
 export function signedDecimal(value, unit = '') {
   if (value == null || String(value).trim() === '') return '—';
   const approximate = Number(value);
   if (!Number.isFinite(approximate)) return '—';
+  if (negligible(approximate, unit)) return exact(0, unit);
   const formatter = approximate !== 0 && Math.abs(approximate) < .005 ? smallFormat : exactFormat;
   return (approximate > 0 ? '+' : '') + formatter.format(approximate === 0 ? 0 : value) + unit;
 }
@@ -33,7 +38,7 @@ export const day = (iso) => /^\d{4}-\d{2}-\d{2}$/.test(iso ?? '') ? iso.split('-
 export function gapAmount(value, unit, decimal = value) {
   const belowCent = ['₽', 'RUB'].includes(unit.trim()) && Math.abs(value) > 0 && Math.abs(value) < .01;
   return {
-    label: belowCent ? '< 0,01' + unit : signed(value, unit),
+    label: belowCent && !negligible(value, unit) ? '< 0,01' + unit : signed(value, unit),
     hint: belowCent ? 'Точное значение ' + String(decimal).replace('.', ',') + unit : '',
     belowCent,
   };

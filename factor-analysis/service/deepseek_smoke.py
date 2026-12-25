@@ -8,6 +8,19 @@ from .explanations import explain
 from .llm import provider
 
 
+def verified_case(answer, case):
+    if answer['mode'] != 'llm' or answer['provider'] != 'deepseek':
+        return False
+    display = answer.get('presentation') or {}
+    if display.get('composition') == 'tool_investigation':
+        # The tool protocol returns verified paragraphs with sources, not claimType.
+        expected = ('#effects', 'principal') if case == 'ml' else ('#waterfall', 'factor:cash_effect')
+        return any(text.strip() and any((ref['source'], ref.get('detail')) == expected for ref in sources)
+                   for text, sources in zip(display['paragraphs'], display['paragraphSources']))
+    expected = ('shape',) if case == 'ml' else ('rise', 'largest_positive', 'positive', 'offset')
+    return any(item.get('claimType') in expected for item in answer['facts'])
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Проверка DeepSeek на синтетических фактах.')
     parser.add_argument('--live', action='store_true', help='Выполнить платный запрос к реальному API.')
@@ -34,9 +47,7 @@ def main(argv=None):
                       'support': 85, 'range': [200, 1500], 'turningRange': [650, 800], 'stability': .82}])
         question = 'Какую форму зависимости выявили для остатка долга?'
     answer = explain(workspace, question, allow_external=True)
-    expected = ('shape',) if args.case == 'ml' else ('rise', 'largest_positive', 'positive', 'offset')
-    if answer['mode'] == 'llm' and answer['provider'] == 'deepseek' \
-            and any(item.get('claimType') in expected for item in answer['facts']):
+    if verified_case(answer, args.case):
         print('DeepSeek вернул проверенное объяснение для синтетического отчёта.')
         for item in answer['facts']:
             print(item['text'])

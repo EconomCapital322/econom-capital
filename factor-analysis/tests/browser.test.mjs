@@ -671,14 +671,18 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     await trend.getByRole('button', { name: 'Период', exact: true }).click();
     if (screenshotDirectory) await page.keyboard.press('Escape');
     await recordThemes(page, '05-research');
-    await page.getByRole('button', { name: 'Вклады', exact: true }).click();
-    const ledger = page.getByRole('table', { name: 'Полное разложение' });
+    const calculation = page.getByRole('button', { name: 'Расчётный анализ', exact: true });
+    await calculation.click();
+    const ledger = page.getByRole('region', { name: 'Полное разложение' });
+    assert.equal(await ledger.locator('.calculation-row').count(), 4);
+    assert.equal(await ledger.locator('details[open]').count(), 0);
+    await recordThemes(page, '08-calculation');
     await ledger.waitFor();
     await ledger.getByRole('button', { name: 'Денежные потоки', exact: true }).click();
     await drawer.getByRole('heading', { name: 'Денежные потоки', exact: true }).waitFor();
     await page.keyboard.press('Escape');
     const researchTabs = page.getByRole('group', { name: 'Разделы аналитики' });
-    await researchTabs.getByRole('button', { name: 'Сделки', exact: true }).click();
+    await page.locator('#calculation-deals > summary').click();
     const instruments = page.getByRole('table', { name: 'Разложение изменения по сделкам' });
     await instruments.waitFor();
     const nextInstruments = page.locator('#deal-attribution-results').getByRole('button', { name: 'Далее', exact: true });
@@ -714,11 +718,12 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     await page.setViewportSize({ width: 390, height: 844 });
     await record(page, '08-deal-attribution-mobile', undefined, false);
     await page.setViewportSize({ width: 1440, height: 900 });
-    const cashTab = researchTabs.getByRole('button', { name: 'Денежные потоки', exact: true });
+    const cashTab = page.locator('#calculation-cash > summary');
     const decompose = page.getByRole('button', { name: 'Разложить денежные потоки' });
     await cashTab.click();
     await decompose.click({ trial: true });
     await researchTabs.getByRole('button', { name: 'Динамика', exact: true }).click();
+    await calculation.click();
     await cashTab.click();
     await decompose.click();
     await page.getByRole('table', { name: 'Вклады в изменение денежных потоков' }).waitFor();
@@ -733,7 +738,8 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     const method = page.locator('#analysis-methodology');
     assert.equal(await method.count(), 0);
     await page.locator('[data-action=method]').click();
-    await method.getByRole('heading', { name: 'Сверка и четыре пересчёта' }).waitFor();
+    await method.locator('#method-formulas > summary').click();
+    await method.locator('#valuation-detail > summary').click();
     assert.match(await method.locator('.formula').textContent(), /C_CF/);
     await method.getByText('Вклады по срокам и видам платежей', { exact: true }).click();
     await method.getByRole('table', { name: 'Эффекты по срокам' }).waitFor();
@@ -743,6 +749,7 @@ test('portfolio, valuation, stress, CSV and ZIP analysis, exports, and responsiv
     const downloadedHtml = page.waitForEvent('download');
     await page.getByRole('link', { name: 'Отчёт HTML' }).click();
     assert.equal((await downloadedHtml).suggestedFilename(), 'analysis.html');
+    await method.locator('#method-sources > summary').click();
     await method.getByRole('link', { name: 'Источники расчёта', exact: true }).click();
     await page.locator('#data-sources').getByRole('table', { name: 'Источники расчёта' }).waitFor();
     await openAI.click();
@@ -1565,6 +1572,9 @@ test('offline demo opens a traceable report, restores the assistant and zooms on
     await page.goto(origin);
     await action('demo').waitFor();
     await record(page, '10-offline-start');
+    page.on('console', message => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
     await action('demo').click();
     await page.locator('#waterfall').waitFor({ timeout: 30_000 });
     const work = await (await page.request.get(origin + '/api/workspace')).json();
@@ -1625,6 +1635,10 @@ test('offline demo opens a traceable report, restores the assistant and zooms on
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.locator('[data-route="analysis"]').click();
     assert.equal(await page.locator('.balance-factors > div').count(), 8);
+    await recordThemes(page, '10-overview');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await record(page, '10-overview-mobile');
+    await page.setViewportSize({ width: 1280, height: 800 });
     assert.equal(await page.getByRole('button', { name: 'ML сделок', exact: true }).count(), 0);
     await openDealModel(page);
     await page.locator('.quality-link').click({ timeout: 25_000 });
@@ -1666,36 +1680,96 @@ test('offline demo opens a traceable report, restores the assistant and zooms on
     assert.equal(await page.locator('.study-bridge').getByText('Поправка модели', { exact: true }).count(), 1);
     assert.equal(study.interactions.length, 105);
     const panel = page.locator('#structure-study');
-    const rows = caption => panel.locator('table[aria-label="' + caption + '"] tbody tr');
-    const main = rows('Основные факторы баланса');
-    assert.deepEqual(await main.locator('th').allTextContents(), study.primaryKeys.map(key => study.labels[key]));
-    const strongest = study.interactions.filter(pair => study.primaryKeys.includes(pair.a) && study.primaryKeys.includes(pair.b)
-      && pair.stable).slice(0, 3);
-    const leading = rows('Ведущие пары основных факторов');
-    if (strongest.length) assert.ok(await leading.first().isVisible());
-    else await panel.getByText(/Устойчивые взаимодействия основных факторов на контроле не подтверждены/).waitFor();
-    await record(page, '13-balance', '#structure-study');
-    await noOverflow(page, [[390, 844], [320, 720]]);
-    await record(page, '13-balance-mobile', '#structure-study');
-    await page.setViewportSize({ width: 1280, height: 800 });
-    assert.deepEqual((await leading.locator('th').allTextContents()).map(label => label.trim().split(' · ')[0].trim()),
-      strongest.map(({ a, b }) => study.labels[a] + ' × ' + study.labels[b]));
-    assert.equal(await rows('Остальные пары основных факторов').count(), 0);
-    assert.equal(await rows('Пары со вспомогательными признаками').count(), 0);
+    const primary = panel.locator('.cash-chart .factor-row');
+    assert.deepEqual(await primary.evaluateAll(rows => rows.map(row => row.dataset.factor)), study.primaryKeys);
+    assert.equal(await panel.locator('table').count(), 0);
+    assert.equal(await panel.locator('.study-totals dt').count(), 4);
     assert.match(await panel.locator('.study-totals').innerText(), /Переоценка по новой кривой/);
     assert.ok(await panel.locator(':scope > .status.warn').isVisible());
     assert.match(await panel.locator('.study-totals').innerText(), /% от модуля факта/);
-    const helpers = rows('Вспомогательные признаки');
-    assert.equal(await helpers.count(), 7);
-    assert.equal(await helpers.first().isVisible(), false);
-    await page.locator('#study-context > summary').press('Enter');
-    assert.ok(await helpers.first().isVisible());
+    const strongest = study.interactions.filter(pair => study.primaryKeys.includes(pair.a) && study.primaryKeys.includes(pair.b)
+      && pair.stable).slice(0, 3);
+    assert.equal(await panel.locator('.pair-bars .quality-row').count(), strongest.length);
+    if (!strongest.length) await panel.getByText(/Устойчивые взаимодействия основных факторов на контроле не подтверждены/).waitFor();
+    assert.equal(await panel.locator('.quality-period').count(), 2);
+    assert.equal(await panel.locator('.quality-period .quality-row').count(), 8);
+    assert.equal(await panel.locator('.quality-period:has(.is-best)').count(), 2);
+    const selectedModel = study.scores.find(row => row.name === study.model);
+    assert.equal(study.controlShap.model, selectedModel.key);
+    const periods = panel.locator('.quality-period');
+    const methods = [study.scores[1], study.scores[2], study.scores[0], study.benchmarks.principal];
+    for (const i of [0, 1]) {
+      const expected = methods.map(row => row.tests[i].mae);
+      const rendered = (await periods.nth(i).locator('.quality-row strong').allTextContents())
+        .map(text => Number(text.replace(/\s/g, '').replace(',', '.')));
+      assert.ok(expected.every((mae, j) => Math.abs(mae - rendered[j]) <= .005));
+      assert.ok(await periods.nth(i).locator('.quality-row').nth(expected.indexOf(Math.min(...expected))).evaluate(
+        element => element.classList.contains('is-best')));
+    }
+    const barCoords = await primary.evaluateAll(rows => rows.map(row => {
+      const { left, width } = row.querySelector('i').style;
+      return parseFloat(left) + parseFloat(width) / 2;
+    }));
+    assert.deepEqual(barCoords.map(x => Math.sign(x - 50)),
+      study.primaryKeys.map(key => Math.sign(local.factors.find(item => item.key === key).value)));
+    await recordThemes(page, '13-balance');
+    await noOverflow(page, [[390, 844], [320, 720]]);
+    await record(page, '13-balance-mobile', undefined, false);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await panel.getByRole('button', { name: 'SHAP-анализ' }).click();
+    const swarm = panel.locator('.swarm-chart .factor-row');
+    assert.deepEqual(await swarm.evaluateAll(rows => rows.map(row => row.dataset.factor)),
+      study.importance.filter(item => study.primaryKeys.includes(item.key)).map(item => item.key));
+    assert.equal(await panel.locator('.swarm-point').count(), study.controlRows * study.primaryKeys.length);
+    for (const [key, values] of Object.entries(study.controlShap.features)) {
+      const points = panel.locator('[data-factor="' + key + '"] .swarm-point');
+      assert.deepEqual(await points.evaluateAll(dots => dots.map(dot => Number(dot.dataset.shap))), values.values);
+      assert.deepEqual(await points.evaluateAll(dots => dots.map(dot => Number(dot.dataset.input))), values.inputs);
+      assert.ok(await points.evaluateAll(dots => dots.every(dot => Math.sign(parseFloat(dot.style.left) - 50) === Math.sign(dot.dataset.shap))));
+    }
+    const first = panel.locator('.swarm-point').first();
+    await first.focus();
+    await page.keyboard.press('End');
+    await page.locator('#ui-hint').waitFor();
+    assert.match(await page.locator('#ui-hint').textContent(), /SHAP .*₽ на 1 млн ₽/);
+    await page.keyboard.press('Escape');
+    await first.blur();
+    await recordThemes(page, '13-shap');
+    await noOverflow(page, [[768, 1024], [390, 844], [320, 720]]);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await panel.locator('#study-factors').evaluate(element => element.scrollIntoView({ block: 'start' }));
+    if (screenshotDirectory) await page.screenshot({ path: join(screenshotDirectory, '13-shap-mobile.png'), animations: 'disabled' });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await panel.getByRole('button', { name: 'Денежные вклады' }).click();
+    await panel.locator('[data-key="#study-context"]').click();
+    const method = page.locator('#analysis-methodology');
+    const rows = caption => method.locator('table[aria-label="' + caption + '"] tbody tr');
+    assert.equal(await rows('Вспомогательные признаки').count(), 7);
+    assert.ok(await rows('Вспомогательные признаки').first().isVisible());
+    assert.deepEqual(await rows('Основные факторы баланса').locator('th').allTextContents(), study.primaryKeys.map(key => study.labels[key]));
     await page.locator('#study-quality > summary').click();
     assert.equal(await rows('Сравнение моделей структуры').count(), study.scores.length + Object.keys(study.benchmarks).length);
-    await page.locator('#study-dependencies > summary').click();
-    assert.ok(study.primaryKeys.includes(await page.locator('#effect-select').inputValue()));
-    await page.locator('#effect-select').selectOption('maturity_discount');
-    await page.locator('#effect-detail svg').first().waitFor();
+    await recordThemes(page, '13-method');
+    for (const id of ['method-formulas', 'method-balance', 'method-models', 'study-support', 'method-sources']) {
+      const item = method.locator('#' + id);
+      await item.locator(':scope > summary').click();
+      assert.ok(await item.evaluate(el => el.open));
+    }
+    await noOverflow(page, [[390, 844], [320, 720]]);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.locator('.analysis-levels [data-action=research]').click();
+    assert.deepEqual(await page.locator('#effect-select option').evaluateAll(options => options.map(o => o.value)), study.primaryKeys);
+    for (const key of study.primaryKeys) {
+      await page.locator('#effect-select').selectOption(key);
+      const effect = study.effects.find(item => item.key === key);
+      if (effect?.points.length) {
+        await page.locator('#effect-detail svg').first().waitFor();
+        // A horizontal SVG line has zero bounding-box height even with a visible stroke.
+        assert.ok(await page.locator('#effect-detail svg .zero').first().evaluate(line =>
+          line.getTotalLength() > 0 && getComputedStyle(line).stroke !== 'none' && parseFloat(getComputedStyle(line).strokeWidth) > 0));
+        assert.match(await panel.locator('#effect-detail').innerText(), /Предварительная|не подтверждена/);
+      } else await panel.getByText(/Недостаточно данных для оценки этого фактора/).waitFor();
+    }
     await page.locator('#effect-select').selectOption('asset_added');
     assert.match(await page.locator('#structure-study').innerText(), /Необъяснённый остаток/);
     for (const key of ['asset_share', 'asset_common', 'liability_common', 'coupon_term', 'maturity_discount']) {
@@ -1721,7 +1795,7 @@ test('offline demo opens a traceable report, restores the assistant and zooms on
     await citation.waitFor();
     const feature = await citation.getAttribute('data-detail');
     await citation.click();
-    await page.locator('#study-dependencies[open] #effect-select').waitFor();
+    await page.locator('#study-dependencies #effect-select').waitFor();
     assert.equal(await page.locator('#effect-select').inputValue(), feature);
     await page.getByRole('button', { name: 'Закрыть помощника' }).click();
     await page.locator('button[data-action="overview"]').click();
@@ -1737,6 +1811,45 @@ test('offline demo opens a traceable report, restores the assistant and zooms on
     await page.locator('[data-action="tab"][data-key="balance"]').click();
     await page.locator('#balance-detail').waitFor();
     assert.equal(await page.locator('.balance-detail').count(), 2);
+    assert.deepEqual(await page.locator('#analysis-tabs .tabs button').allTextContents(),
+      ['Баланс', 'ML баланса', 'Расчётный анализ', 'Динамика']);
+    await recordThemes(page, '13-structure');
+    for (const side of ['ASSET', 'LIABILITY']) {
+      for (const part of ['means', 'common']) {
+        await page.locator('#balance-' + part + '-' + side + ' > summary').click();
+        await page.locator('#balance-' + part + '-' + side + ' table').waitFor();
+      }
+    }
+    await page.locator('#balance-common-ASSET [data-key="#side-valuations"]').click();
+    await page.locator('#side-valuations[open] table').first().waitFor();
+    await action('tab').filter({ hasText: 'Расчётный анализ' }).waitFor();
+    await recordThemes(page, '13-side-valuations');
+    await page.locator('#side-valuations > summary').click();
+    await recordThemes(page, '13-calculation');
+    await page.locator('[data-action="tab"][data-key="balance"]').click();
+    await noOverflow(page, [[768, 1024], [390, 844], [320, 720]]);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await action('tab').filter({ hasText: 'Расчётный анализ' }).click();
+    await page.locator('.calculation-row [data-sort="discount"]').click();
+    await page.locator('#deal-attribution-results table').waitFor();
+    assert.equal(await page.locator('#deal-attribution-form select[name=group]').inputValue(), 'common');
+    assert.equal(await page.locator('#deal-attribution-form select[name=sort]').inputValue(), 'discount');
+    await page.locator('.calculation-row [data-key="factor:cash_effect"]').click();
+    await page.locator('#factor-drawer [data-action=balance-deals]').click();
+    await page.locator('#deal-attribution-results table').waitFor();
+    assert.equal(await page.locator('#deal-attribution-form select[name=sort]').inputValue(), 'cash');
+    await page.locator('.calculation-row [data-key="added"][data-action=balance-deals]').click();
+    await page.locator('#deal-attribution-results table').waitFor();
+    assert.equal(await page.locator('#deal-attribution-form select[name=group]').inputValue(), 'added');
+    await page.locator('.calculation-row [data-key="removed"][data-action=balance-deals]').click();
+    await page.locator('#deal-attribution-results table').waitFor();
+    assert.equal(await page.locator('#deal-attribution-form select[name=group]').inputValue(), 'removed');
+    await page.goto(origin + '/#analysis?view=details&tab=cash');
+    await page.locator('#calculation-cash[open] #cash-details').waitFor();
+    await page.goto(origin + '/#analysis?view=details&tab=instruments');
+    await page.locator('#calculation-deals[open] #deal-attribution-results table').waitFor();
+    await page.locator('.calc-check button').click();
+    await page.locator('#valuation-detail[open] .score-strip').waitFor();
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();

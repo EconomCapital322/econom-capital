@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 from service import server
 from service.assistant_context import analysis_evidence
 from service.explanations import CACHE, DIALOGS, StaleDialog, explain, fact_library, scope as legacy_scope
-from service.deepseek_smoke import main as smoke_test
+from service.deepseek_smoke import main as smoke_test, verified_case
 from service.integration import LABELS
 from service.llm import NoRedirect, ProviderError, chat, provider
 from service.reporting import csv_bytes, export
@@ -537,6 +537,18 @@ class ExplanationTest(unittest.TestCase):
         self.assertIn(',-82.61,', csv)
         self.assertIn("'=SUM", csv)
         self.assertIn("'\tref", csv)
+
+    def test_native_smoke_requires_a_verified_paragraph_citing_the_expected_source(self):
+        source = {'source': '#waterfall', 'detail': 'factor:cash_effect'}
+        display = {'composition': 'tool_investigation', 'paragraphs': ['Вклад потоков.'], 'paragraphSources': [[source]]}
+        answer = {'mode': 'llm', 'provider': 'deepseek', 'presentation': display, 'facts': []}
+        self.assertTrue(verified_case(answer, 'valuation'))
+        self.assertFalse(verified_case(answer, 'ml'))
+        self.assertFalse(verified_case({**answer, 'mode': 'facts'}, 'valuation'))
+        source.update(source='#effects', detail='principal')
+        self.assertTrue(verified_case(answer, 'ml'))
+        display['paragraphSources'] = [[]]
+        self.assertFalse(verified_case(answer, 'ml'))
 
     def test_real_smoke_entrypoint_is_opt_in_and_uses_synthetic_facts(self):
         captured = StringIO()
