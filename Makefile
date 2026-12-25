@@ -3,6 +3,9 @@ SPECTRUM_TEST_PYTHON ?= $(if $(wildcard .venv/bin/python),$(abspath .venv/bin/py
 CALCULATOR_PYTHON ?= $(if $(wildcard calculator/.venv/bin/python),$(abspath calculator/.venv/bin/python),$(SPECTRUM_TEST_PYTHON))
 SPECTRUM_COMPOSE = docker compose -f docker-compose.yaml -f factor-analysis/compose.yaml
 SPECTRUM_MOEX_CA ?= $(wildcard factor-analysis/.local/certs/moex-ca.pem)
+ifneq ($(wildcard factor-analysis/.env.local),)
+spectrum-up: export COMPOSE_ENV_FILES ?= factor-analysis/.env.local
+endif
 ifneq ($(strip $(SPECTRUM_MOEX_CA)),)
 export SPECTRUM_MOEX_CA
 SPECTRUM_COMPOSE += -f factor-analysis/compose.moex-ca.yaml
