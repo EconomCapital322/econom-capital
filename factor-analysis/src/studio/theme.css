@@ -276,3 +276,35 @@ dialog[data-glass], #assistant-drawer, #factor-drawer { border-radius: var(--rad
 @container workspace (max-width: 1180px) { .builder > section > .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .portfolio-calendar summary { gap: 12px; }
 .portfolio-calendar summary span { white-space: nowrap; }
+
+/* Status colour: violet marks things to notice (demo data, model caveats, warnings).
+   Red stays only for losses and errors, green for gains. */
+:root {
+  --notice: #7a5af8; --notice-ink: #6941c6; --notice-bg: #f4f1ff; --notice-line: #d9d0fe;
+  --warning: var(--notice-ink); --warning-bg: var(--notice-bg); --warning-line: var(--notice-line);
+}
+:root[data-theme="dark"] {
+  --notice: #a48afb; --notice-ink: #c3b5fd; --notice-bg: #241d3f; --notice-line: #4a3d80;
+  --warning: var(--notice-ink); --warning-bg: var(--notice-bg); --warning-line: var(--notice-line);
+}
+.source-label.demo { padding: 4px 12px 4px 10px; border-radius: var(--pill); background: var(--notice-bg); color: var(--notice-ink); }
+.source-label.demo::before { background: var(--notice); }
+.source-label.demo:hover { color: var(--notice-ink); background: color-mix(in srgb, var(--notice) 16%, var(--surface)); }
+.result-status.caution, .result-status.insufficient, .result-status.unavailable { color: var(--notice-ink); }
+.result-status.caution .icon, .result-status.insufficient .icon { color: var(--notice); }
+
+/* Progress bars: sky on a light track, also while the length is unknown. */
+progress { -webkit-appearance: none; appearance: none; height: 6px; border: 0; border-radius: var(--pill); background: var(--fig-field); overflow: hidden; }
+progress::-webkit-progress-bar { background: var(--fig-field); border-radius: var(--pill); }
+progress::-webkit-progress-value { background: var(--fig-sky); border-radius: var(--pill); }
+progress::-moz-progress-bar { background: var(--fig-sky); border-radius: var(--pill); }
+progress:indeterminate { background: linear-gradient(90deg, var(--fig-field) 0%, var(--fig-sky) 50%, var(--fig-field) 100%) 0 0 / 200% 100%; animation: progress-sweep 1.4s linear infinite; }
+progress:indeterminate::-webkit-progress-bar { background: transparent; }
+@keyframes progress-sweep { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { progress:indeterminate { animation: none; background: var(--fig-sky-tint); } }
+
+/* Wordmark as in the mockup: «Econom» sky, «Capital» graphite, no second line. */
+.brand-title { font-size: 21px; }
+.brand-subtitle { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.brand-econom { color: var(--fig-sky); }
+.chart .bar-residual { fill: var(--notice); fill-opacity: .7; }

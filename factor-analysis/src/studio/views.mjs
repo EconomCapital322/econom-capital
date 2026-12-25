@@ -53,7 +53,7 @@ const reportGap = (report, key, unit) => gapAmount(report[key], unit, report.dec
 const gapMarkup = (gap) => gap.hint ? `<span class="gap-value" title="${esc(gap.hint)}">${esc(gap.label)}<span class="sr-only">. ${esc(gap.hint)}</span></span>`
   : esc(gap.label);
 const statuses = { verified: 'Сверено с калькулятором', stable: 'Модельное объяснение устойчиво',
-  caution: 'Требуется осторожность', insufficient: 'Недостаточно данных', unavailable: 'Анализ недоступен' };
+  caution: 'Проверьте качество модели', insufficient: 'Недостаточно данных', unavailable: 'Анализ недоступен' };
 const statusBadge = (status) => `<span class="result-status ${esc(status ?? 'caution')}">${icon(['verified', 'stable'].includes(status) ? 'check' : 'info')}${statuses[status] ?? statuses.caution}</span>`;
 export const reportTabs = (work) => work?.report?.mode === 'valuation'
   ? { ...commonTabs, instruments: 'Сделки', cash: 'Денежные потоки' }
