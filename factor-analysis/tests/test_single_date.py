@@ -215,6 +215,15 @@ class SingleDateTest(unittest.TestCase):
             store.write_discounted_parquet(result, parquet)
             streamed = list(csv.DictReader(StringIO(csv_out.getvalue().decode('utf-8-sig'))))
             self.assertEqual(streamed, list(bank.records(reference / 'discounted_cashflows.csv')))
+            from service import bank_export
+            selected = BytesIO()
+            bucket = streamed[0]["bucketLabel"]
+            bank_export.write(result, "discounted_cashflows", "csv", selected,
+                              dict(deal=1, scenario="base", bucket=bucket))
+            subset = list(csv.DictReader(StringIO(selected.getvalue().decode("utf-8-sig"))))
+            self.assertTrue(subset)
+            self.assertEqual(subset, [r for r in streamed if r["instrument_id"] == "1"
+                                      and r["curveCode"] == "base" and r["bucketLabel"] == bucket])
             self.assertEqual([str(row['present_value']) for row in pq.ParquetFile(parquet).read().to_pylist()],
                              [row['present_value'] for row in streamed])
         self.assertEqual(bank.preview(result, {"scenario": "parallel_up"})["deals"], panel["deals"])
@@ -260,7 +269,12 @@ class SingleDateTest(unittest.TestCase):
         self.assertEqual((result["totalDeals"], result["count"], result["rejectedDeals"]), (1087, 1030, 57))
         self.assertEqual(result["calculationStatus"], "partial_success")
         folder, baseline = [self.root / ("portfolio-" + run["id"]) for run in (result, ref)]
-        errors = list(bank.records(folder / "errors.csv"))
+        import io
+        import csv
+        diagnostic = io.BytesIO()
+        store.write_csv(folder, "errors", diagnostic)
+        errors = list(csv.DictReader(io.StringIO(diagnostic.getvalue().decode("utf-8-sig"))))
+        self.assertEqual(len({r["record"] for r in errors}), 57)
         self.assertEqual(len(errors), 57)
         self.assertEqual({row["deal_id"] for row in errors if row["stage"] == "calculation"}, {"1500", "1501"})
         if flags.get("portfolio"):

@@ -10,10 +10,13 @@ import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from time import monotonic
 from uuid import uuid4
 
+import pyarrow.parquet as pq
+
 from .integration import NORMALIZER, ROOT, core_path, curves_url
-from . import bank_store
+from . import bank_store, bank_archive
 from normalizer.discounting import bucket_for
 
 EXPORTS = ("deal_summary.csv", "cashflows.csv", "discounted_deal_summary.csv", "discounted_cashflows.csv")
@@ -22,6 +25,9 @@ EXPORTS = ("deal_summary.csv", "cashflows.csv", "discounted_deal_summary.csv", "
 # Bound the response even if every row in a multi-megabyte upload is invalid.
 MAX_ISSUES = 50
 REASONS = {
+    "INVALID_ENUM": ("", "Проверьте тип погашения, ставки и базис начисления."),
+    "UNSUPPORTED_BASE_INDICATOR": ("base_indicator", "Индекс не поддерживается. Проверьте код индекса."),
+    "NOT_YET_OPEN": ("deal_dttm", "Дата открытия позже отчётной даты."),
     "UNSUPPORTED_CURRENCY": ("currency_id", "Поддерживаются только сделки в рублях (RUB)."),
     "SCHEDULE_SUM_MISMATCH": ("principal_payment", "Сумма погашений не совпадает с остатком основного долга."),
     "MISSING_RATE": ("base_indicator_rate", "Проверьте значение индекса и историю ставок на дату фиксации."),
@@ -40,9 +46,12 @@ class PortfolioRejected(ValueError):
     def __init__(self, path):
         self.issues = []
         self.counts = defaultdict(int)
+        self.codes = defaultdict(int)
+        self.archive = None
         count = 0
         for row in records(path):
             self.counts[row["stage"]] += 1
+            self.codes[row["error_code"]] += 1
             count += 1
             if count <= MAX_ISSUES:
                 code = row["error_code"]
@@ -55,20 +64,26 @@ class PortfolioRejected(ValueError):
         super().__init__(message)
 
 
-MAX_UPLOAD = 1024 ** 3
+MAX_UPLOAD = int(os.environ.get("SPECTRUM_MAX_UPLOAD_BYTES", 1024**3))
+if MAX_UPLOAD <= 0:
+    raise ValueError("SPECTRUM_MAX_UPLOAD_BYTES должен быть положительным.")
+UPLOAD_MESSAGE = f"Выберите непустой CSV в UTF-8 размером до {MAX_UPLOAD:,} байт."
 
 
 def calculate(text, data, *, flows_only=False, progress=lambda *_: None):
     if not isinstance(text, str) or not text.strip() or len(text.encode()) > MAX_UPLOAD:
-        raise ValueError("Выберите непустой CSV в UTF-8 до 1 ГиБ.")
+        raise ValueError(UPLOAD_MESSAGE)
     with TemporaryDirectory(dir=data) as tmp:
         source = Path(tmp) / "portfolio.csv"
         source.write_text(text, encoding="utf-8")
         return calculate_file(source, data, flows_only=flows_only, progress=progress)
 
 
-def calculate_file(source, data, *, flows_only, progress=lambda *_: None):
-    with TemporaryDirectory(dir=data) as tmp:
+def calculate_file(source, data, *, flows_only, progress=lambda *_: None, retain_failure=False,
+                   staging=None, leases=()):
+    start = monotonic()
+    bank_archive.check_space(data, source.stat().st_size)
+    with TemporaryDirectory(dir=staging or data) as tmp:
         folder = Path(tmp)
         out = folder / "output"
         binary = core_path()
@@ -92,7 +107,7 @@ def calculate_file(source, data, *, flows_only, progress=lambda *_: None):
         env.pop("CURVES_API_URL", None)
         progress(0, 1, "Проверяем договоры и рассчитываем платежи")
         with subprocess.Popen(args, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-                              start_new_session=True) as proc:
+                              start_new_session=True, pass_fds=leases) as proc:
             try:
                 _, error = proc.communicate(timeout=7200)
             except subprocess.TimeoutExpired:
@@ -106,12 +121,30 @@ def calculate_file(source, data, *, flows_only, progress=lambda *_: None):
         rejection = PortfolioRejected(errors) if errors.exists() else None
         manifest_path = out / "core/run_manifest.json"
         manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else None
-        if rejection and rejection.issues and (
-                (manifest and not manifest["deals_ok"]) or not (out / "input_count.txt").exists()):
-            raise rejection
+        token = uuid4().hex
+        destination = data / ("portfolio-" + token)
+        if rejection and rejection.issues and (not manifest or not manifest["deals_ok"]):
+            raw = out / "source.parquet"
+            rejected = sum(rejection.counts.values())
+            if raw.exists() and pq.read_metadata(raw).num_rows == rejected:
+                if retain_failure:
+                    result = folder / "result"
+                    result.mkdir()
+                    meta = dict(count=0, flows=0, totalDeals=rejected, rejectedDeals=rejected,
+                                flowsOnly=flows_only, calculationStatus="rejected", issues=rejection.issues)
+                    bank_archive.publish(out, result, destination, meta, rejection, records, REASONS, start)
+                    rejection.archive = token
+                raise rejection
         if proc.returncode:
             detail = next((line for line in error.splitlines() if line.startswith("Ошибка:")), "")
-            raise ValueError(detail.replace(tmp, "CSV")[:350] or "Проверьте формат сделок и доступность кривых на дату отчёта.")
+            if "No space left" in error:
+                raise ValueError("Недостаточно места для расчёта. Удалите ненужные результаты.")
+            if detail.startswith(("Ошибка: Отсутствуют обязательные", "Ошибка: В CSV повторяются",
+                                  "Ошибка: Нужна единая", "Ошибка: CSV не содержит")):
+                raise ValueError(detail[8:350])
+            if not (out / "source.parquet").exists():
+                raise ValueError("Не удалось прочитать CSV. Проверьте UTF-8, разделитель, кавычки и число столбцов.")
+            raise ValueError("Проверьте параметры сделок и доступность кривых. Попробуйте режим без PV.")
         if not manifest or not manifest["deals_ok"] or rejection is None:
             raise ValueError("Нет рассчитанных договоров или отсутствует отчёт ядра.")
         rejected = sum(rejection.counts.values())
@@ -122,22 +155,13 @@ def calculate_file(source, data, *, flows_only, progress=lambda *_: None):
         result = folder / "result"
         result.mkdir()
         progress(0, manifest["deals_ok"], "Собираем сводку и индексируем платежи")
+        bank_archive.check_space(data)
         bank_store.create(out, result, manifest, flows_only, progress, accelerated=accelerated)
-        if rejected:
-            with (result / "errors.csv").open("w", encoding="utf-8-sig", newline="") as stream:
-                writer = csv.writer(stream)
-                writer.writerow(("deal_id", "stage", "error_code"))
-                for row in records(errors):
-                    key = row["deal_id"]
-                    if key.lstrip().startswith(("=", "+", "-", "@")) and not key.removeprefix("-").isdigit():
-                        key = "'" + key
-                    writer.writerow((key, row["stage"], row["error_code"]))
+        bank_archive.check_space(data)
         meta = bank_store.read_meta(result)
         meta.update(totalDeals=total, rejectedDeals=rejected, issues=rejection.issues,
                     calculationStatus="partial_success" if rejected else "success")
-        (result / "portfolio.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
-        token = uuid4().hex
-        result.rename(data / ("portfolio-" + token))
+        bank_archive.publish(out, result, destination, meta, rejection, records, REASONS, start)
         return {"id": token, "flowsOnly": flows_only, "count": manifest["deals_ok"], "totalDeals": total, "rejectedDeals": rejected,
                 "calculationStatus": meta["calculationStatus"]}
 
@@ -149,6 +173,9 @@ def records(path):
 
 def preview(folder, query):
     if (folder / "portfolio.json").is_file():
+        meta = bank_store.read_meta(folder)
+        if meta.get("calculationStatus") == "rejected":
+            return meta
         return bank_store.preview(folder, query)
     return legacy_preview(folder, query)
 

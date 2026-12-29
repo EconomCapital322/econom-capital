@@ -454,6 +454,7 @@ def normalize_deals(
     deals: pl.DataFrame, *, use_external_fixings: bool = True, contractual_v2: bool = False,
     use_default_key_rate: bool = False, contractual_v3: bool = False,
     product_rules: dict[tuple[str, str], tuple[str, str, str]] | None = None,
+    rejected_positions: list[int] | None = None,
 ) -> NormalizationResult:
     """Нормализовать таблицу reader.read_csv в память, не вычисляя CF.
 
@@ -492,7 +493,7 @@ def normalize_deals(
     portfolio_keys: dict[tuple[str, str], int] = {}
 
     notices = []
-    for row in deals.iter_rows(named=True):
+    for position, row in enumerate(deals.iter_rows(named=True)):
         warnings = []
         try:
             if product_rules:
@@ -507,6 +508,8 @@ def normalize_deals(
                 batches.append(pl.DataFrame(accepted, schema=text_schema))
                 accepted.clear()
         except RowError as exc:
+            if rejected_positions is not None:
+                rejected_positions.append(position)
             rejected.append({"deal_id": _cell(row, "deal_id") or None, "reason_code": exc.code})
 
     if accepted or not batches:
