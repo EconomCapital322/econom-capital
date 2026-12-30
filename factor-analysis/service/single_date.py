@@ -145,6 +145,9 @@ def calculate_file(source, data, *, flows_only, progress=lambda *_: None, retain
         args.append("--web-portfolio")
         mode = os.getenv("SPECTRUM_NORMALIZER", "cpp") if features.get("bank_v3") else "python"
         threads = os.getenv("SPECTRUM_CFCORE_THREADS") or ("4" if mode == "cpp" else None)
+        available_cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+        if threads == "auto":
+            threads = str(available_cpus)
         if threads:
             args.extend(["--threads", threads])
         accelerated = bool(features.get("portfolio"))
@@ -157,7 +160,9 @@ def calculate_file(source, data, *, flows_only, progress=lambda *_: None, retain
                      "--defer-discounting"]
         env = {**os.environ, "PYTHONPATH": str(NORMALIZER), "SPECTRUM_NORMALIZER": mode}
         if mode == "cpp":
-            workers = int(env.get("SPECTRUM_NORMALIZER_THREADS") or threads)
+            normalizer_threads = env.get("SPECTRUM_NORMALIZER_THREADS") or threads
+            workers = min(64, available_cpus) if normalizer_threads == "auto" else int(normalizer_threads)
+            env["SPECTRUM_NORMALIZER_THREADS"] = str(workers)
             if not 1 <= workers <= 64:
                 raise ValueError("Укажите от 1 до 64 потоков нормализации.")
             env.setdefault("POLARS_MAX_THREADS", str(workers))
