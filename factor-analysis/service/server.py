@@ -885,6 +885,25 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply({"error": str(error), "issues": error.issues}, 400)
                 finally:
                     WORKSPACE_WRITE.release()
+            if path == "/api/workspace/activate":
+                if not WORKSPACE_WRITE.acquire(blocking=False):
+                    return self.reply({"error": "Дождитесь окончания текущего расчёта."}, 409)
+                try:
+                    active = current() or {}
+                    if (request.get("currentId") != active.get("id") or
+                            request.get("analysisId") != (active.get("report") or {}).get("analysisId")):
+                        raise StaleReport("Рабочий набор изменился. Обновите страницу.")
+                    folder = run_folder(request.get("workspaceId"))
+                    work = load(folder)
+                    if (work.get("id") != folder.name or work.get("source") != "integrated" or
+                            work.get("portfolioSource") != "synthetic" or not work.get("periods") or
+                            not (work.get("report") or {}).get("analysisId")):
+                        raise ValueError("Выберите рассчитанный тестовый портфель.")
+                    view = workspace_view(work)
+                    atomic_write(DATA / "current", folder.name.encode())
+                finally:
+                    WORKSPACE_WRITE.release()
+                return self.reply(view)
             if path == "/api/run":
                 return self.reply({"job": start_job(lambda update: save_integration(request, update))}, 202)
             if path == "/api/revalue":

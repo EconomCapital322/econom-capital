@@ -8,7 +8,7 @@ COPY curves-module/frontend/ ./
 RUN npm run build:embedded
 
 FROM python:3.12-slim-bookworm AS build
-RUN apt-get update && apt-get install -y --no-install-recommends cmake g++ make libgtest-dev \
+RUN apt-get update && apt-get install -y --no-install-recommends cmake g++ make \
     && rm -rf /var/lib/apt/lists/*
 # Compile with the same decimal arithmetic as CPython. Link mpdecimal statically.
 RUN --mount=type=bind,source=calculator,target=/src \
@@ -41,12 +41,18 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 SPECTRUM_CFCORE=/usr/local/bin/
     SPECTRUM_CURVE_ASSETS=/app/curve-ui
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app/factor-analysis
+RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 libatomic1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -o 10001 -g 10001 /data /data/runs /data/curves
 RUN --mount=type=bind,from=app-files,source=/app,target=/dist \
     --mount=type=bind,from=build,source=/build/core/cfcore,target=/tmp/cfcore \
     --mount=type=bind,source=factor-analysis/requirements.txt,target=/tmp/requirements.txt \
+    --mount=type=bind,source=factor-analysis/constraints-linux-amd64.txt,target=/tmp/constraints.txt \
     cp -a /dist/. /app/ && install /tmp/cfcore /usr/local/bin/cfcore \
     && cp /tmp/requirements.txt . \
-    && python -m pip install --no-compile --no-cache-dir -r requirements.txt \
-    && LD_LIBRARY_PATH="$(python -c 'import pyarrow; print(pyarrow.get_library_dirs()[0])')" cfcore --features
+    && python -m pip install --no-compile --no-cache-dir -r requirements.txt -c /tmp/constraints.txt \
+    && python -m pip check && node --version \
+    && python -c "from service.fixtures import _midpoints; assert len(_midpoints()) == 23" \
+    && python -c "import json,subprocess; flags=json.loads(subprocess.check_output(['cfcore','--features'])); assert all(flags[k] for k in ('portfolio','arrow','parquet','arrow_stream'))"
 EXPOSE 8780
 CMD ["python", "-m", "service.server", "--bind", "0.0.0.0", "--port", "8780"]

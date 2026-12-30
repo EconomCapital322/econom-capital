@@ -252,8 +252,11 @@ async def test_constraints(
     ):
         with pytest.raises(asyncpg.CheckViolationError):
             await connection.execute(sql, run_id)
-    with pytest.raises(asyncpg.ForeignKeyViolationError):
+    # PostgreSQL 18 reports ON DELETE RESTRICT as 23001, older servers as 23503.
+    with pytest.raises((asyncpg.ForeignKeyViolationError, asyncpg.RestrictViolationError)) as exc:
         await connection.execute("DELETE FROM curve_run WHERE id=$1", run_id)
+    assert exc.value.constraint_name == "input_rate_run_id_fkey"
+    assert await connection.fetchval("SELECT EXISTS(SELECT 1 FROM curve_run WHERE id=$1)", run_id)
     with pytest.raises(asyncpg.UniqueViolationError):
         await connection.execute(
             (

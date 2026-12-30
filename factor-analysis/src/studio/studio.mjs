@@ -8,7 +8,7 @@ import { commandPalette } from './command-palette.mjs';
 import { animateContent, animatePage, captureIndicators, installPanels, motionAllowed, openPanel, requestClose, syncIndicators, transitionChart } from './motion.mjs';
 import { analysisChart, analysisPage, analysisTab, assistantConversation, assistantPanel, assistantStatus, researchStageLabel, comparisonPanel,
   gapDetail, paymentChart, bankView, bucketView, bankPlot, codes, dataPage, defaultPortfolio, dealTable, driverReading, factorDetails, flowDialog, holdingsDateNote, holdingsOverview, instrumentResults, methodologyContent, metricName, pages, portfolioCurveNote, portfolioPage, reportChartTitles,
-  portfolioPreview, portfolioProgress, reportTabs, scenarioPage, servicesList, titleOf, uploadBox, deepSeekState } from './views.mjs';
+  portfolioPreview, portfolioProgress, reportTabs, scenarioPage, snapshotUrl, servicesList, titleOf, uploadBox, deepSeekState } from './views.mjs';
 
 const main = document.querySelector('#content');
 const studioScreen = document.querySelector('#studio-screen');
@@ -104,7 +104,7 @@ function syncBusy() {
   // Resolve the current controls each time. Navigation can replace a form while a job is running.
   for (const control of document.querySelectorAll(
     '#generate-form [type="submit"], #compare-form [type="submit"], [data-action="change-mode"], [data-action="demo"], ' +
-    '[data-action="curve-revalue"], [data-action="diagnostics"], [data-action="study"], .upload-form input')) {
+    '[data-synthetic-id], [data-action="curve-revalue"], [data-action="diagnostics"], [data-action="study"], .upload-form input')) {
     control.disabled = state.generating;
   }
   for (const control of studioScreen.querySelectorAll('#mapping-form button')) {
@@ -150,7 +150,7 @@ function curveRoute() {
   }
   const work = state.workspace;
   const latest = work?.periods?.at(-1);
-  if (latest?.curveSource === 'saved') {
+  if (latest?.curveSource === 'saved' || latest?.curveSource === 'fixture') {
     return { reportDate: latest.date, runId: latest.runId, workspaceId: work.id };
   }
   return curveLocation ?? {
@@ -246,6 +246,13 @@ function swapWorkspace(workspace) {
     state.dealSort = 'principal';
   }
   state.workspace = workspace;
+  if (workspace?.source === 'integrated' && workspace.portfolioSource === 'synthetic' && workspace.periods?.length) {
+    const last = workspace.periods.at(-1);
+    const item = {id: workspace.id, date: last.date, count: last.deals};
+    state.syntheticHistory = [item, ...state.syntheticHistory.filter(old => old.id !== item.id)].slice(0, 5);
+    try { localStorage.setItem('spectrum-synthetic-runs', JSON.stringify(state.syntheticHistory)); }
+    catch { /* The active workspace remains available without browser storage. */ }
+  }
   state.workspaceError = '';
   state.tab = workspace?.report?.balance ? 'balance' : 'contributions';
   if (workspace?.report?.balance && state.chart === 'timeline') state.chart = 'waterfall';
@@ -700,6 +707,8 @@ async function followJob(id, kind = 'report', portfolioSettings = null, onError 
           }
           if (workspaceChanged && kind !== 'portfolio') state.curveSelection = null;
           if (kind === 'portfolio') {
+            ++bankRevision;
+            state.bankResult = null;
             if (latest.periods.some((p) => p.date === state.curveSelection?.reportDate && p.runId === state.curveSelection.runId)) {
               state.portfolioDay = state.curveSelection.reportDate;
               state.curveSelection = null;
@@ -893,6 +902,35 @@ function recentBankRuns() {
 }
 state.bankHistory = recentBankRuns();
 
+state.syntheticHistory = [];
+try {
+  state.syntheticHistory = JSON.parse(localStorage.getItem('spectrum-synthetic-runs') || '[]')
+    .filter(item => /^[a-f0-9]{32}$/.test(item?.id) && /^\d{4}-\d{2}-\d{2}$/.test(item.date)
+      && Number.isInteger(item.count)).slice(0, 5);
+} catch { /* Storage is optional. */ }
+
+async function openSynthetic(workspaceId) {
+  if (state.generating || state.bankBusy) return;
+  state.generating = true;
+  syncBusy();
+  try {
+    const work = await api('/api/workspace/activate', {body: {
+      workspaceId, currentId: state.workspace?.id, analysisId: state.workspace?.report?.analysisId,
+    }});
+    ++bankRevision;
+    state.bankResult = state.curveSelection = state.draft = state.portfolioJob = null;
+    swapWorkspace(work);
+    state.portfolioTab = 'holdings';
+    notice('');
+    navigate('portfolio', undefined, {top: true});
+  } catch (error) {
+    notice(error.message, 'error');
+  } finally {
+    state.generating = false;
+    syncBusy();
+  }
+}
+
 function openBank(run) {
   ++bankRevision;
   state.portfolioTab = 'builder';
@@ -924,6 +962,7 @@ studioScreen.addEventListener('click', event => {
   const button = event.target.closest('.bank-calculator button');
   if (!button || state.bankBusy) return;
   const {bc,historyId,key,curve,side,paymentPage} = button.dataset;
+  if (button.dataset.syntheticId) return void openSynthetic(button.dataset.syntheticId);
   if (historyId) return openBank(state.bankHistory.find(item => item.id === historyId));
   if (bc === 'new') return openBank(null);
   if (bc === 'sample') {
@@ -1405,6 +1444,7 @@ async function loadDeals() {
       const path = link.getAttribute('href');
       link.setAttribute('href', path.replace('/' + holdings.dataset.date + '/', '/' + selected + '/'));
     }
+    holdings.querySelector('[data-holding-curves]').href = snapshotUrl(work, date);
     holdings.dataset.date = selected;
     summary.replaceChildren();
     syncDockContext();

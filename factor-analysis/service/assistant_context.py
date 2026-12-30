@@ -481,12 +481,6 @@ def add_model_evidence(facts, report, legacy, labels, unit):
             '#interactions', legacy='no_pair')
 
 
-def band_label(value):
-    if isinstance(value, (tuple, list)):
-        return ' — '.join(amount(part) for part in value)
-    return str(value)
-
-
 def tenor_title(code):
     return code[:-1] + {'d': ' дн.', 'm': ' мес.', 'y': ' г.'}.get(code[-1:], code[-1:])
 

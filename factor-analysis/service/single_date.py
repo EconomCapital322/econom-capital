@@ -80,6 +80,8 @@ def calculate_file(source, data, *, flows_only, progress=lambda *_: None):
                 "--product-rules", str(ROOT.parent / "calculator/examples/independent-subsidy.csv"),
                 "--fallback-fixings", str(ROOT.parent / "calculator/data/input/key_rate.csv")]
         args.append("--web-portfolio")
+        if threads := os.environ.get("SPECTRUM_CFCORE_THREADS"):
+            args.extend(["--threads", threads])
         accelerated = bool(features.get("portfolio"))
         if accelerated:
             args.extend(["--native-portfolio", str(bank_store.GROUP)])

@@ -2121,3 +2121,67 @@ test('bank CSV shows signed cash flows, per-deal rejection reasons and the disco
     await rm(data, {recursive: true, force: true});
   }
 });
+
+test('synthetic history reopens the selected workspace, deals, curves, data and analysis', {timeout: 90000}, async () => {
+  const data = await mkdtemp(join(tmpdir(), 'spectrum-synthetic-'));
+  const server = spawn(python, ['-m', 'service.server', '--port', '0'], {
+    env: { ...process.env, SPECTRUM_DATA_DIR: data, SPECTRUM_CURVES_DIR: join(data, 'cache'),
+      SPECTRUM_CURVES_URL: 'http://127.0.0.1:1', SPECTRUM_LLM_ENABLED: '0' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let browser;
+  try {
+    const origin = await waitForServer(server);
+    browser = await browserType.launch({headless: true, executablePath: process.env.SPECTRUM_CHROME || undefined});
+    const page = await browser.newPage({ reducedMotion: 'reduce', viewport: {width: 390, height: 844} });
+    page.setDefaultTimeout(10000);
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    const workspace = async () => (await page.request.get(origin + '/api/workspace')).json();
+    const generate = async count => {
+      await page.locator('#demo-builder:not([open]) > summary').click();
+      await page.getByLabel('Источник кривых').selectOption('fixture');
+      await page.locator('#generate-form [name=count]').fill(String(count));
+      await page.locator('#generate-form [name=periods]').fill('4');
+      await page.locator('#generate-form button[type=submit]').click();
+      await page.locator('#holding-overview dl').first().waitFor({timeout: 30000});
+      return workspace();
+    };
+    await page.goto(origin + '/#portfolio');
+    const first = await generate(40);
+    assert.equal(first.portfolioSource, 'synthetic');
+    await page.reload();
+    await page.locator('#bank-upload').waitFor();
+    assert.ok(await page.locator('[data-synthetic-id]').isVisible(), 'Generated portfolio must be visible after reload');
+    const second = await generate(45);
+    assert.notEqual(first.id, second.id);
+    // An obsolete browser tab may not replace a more recent report.
+    const activate = data => page.request.post(origin + '/api/workspace/activate', {data});
+    assert.equal((await activate({workspaceId: first.id, currentId: first.id,
+      analysisId: first.report.analysisId})).status(), 409);
+    assert.equal((await activate({workspaceId: '0'.repeat(32), currentId: second.id,
+      analysisId: second.report.analysisId})).status(), 404);
+    assert.equal((await workspace()).id, second.id);
+    await page.reload();
+    await page.locator('[data-synthetic-id="' + first.id + '"]').click();
+    await page.locator('#holding-overview dl').first().waitFor();
+    assert.equal((await workspace()).report.analysisId, first.report.analysisId);
+    await page.locator('[data-action=holding-date]').first().click();
+    const period = first.periods[0];
+    const curves = page.getByRole('link', {name:'Кривые оценки'});
+    assert.ok((await curves.getAttribute('href')).includes('reportDate=' + period.date));
+    await curves.click();
+    await page.getByText(/Учебные кривые · снимок расчёта/).waitFor();
+    await page.getByRole('group', {name:/^Базовая и стрессовые кривые/}).waitFor();
+    assert.ok(page.url().includes(first.id));
+    await page.locator('[data-route=data]').click();
+    await page.locator('#data-quality').waitFor();
+    await page.locator('[data-route=analysis]').click();
+    await page.locator('#waterfall').waitFor();
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser?.close();
+    server.kill();
+    await rm(data, {recursive:true, force:true});
+  }
+});

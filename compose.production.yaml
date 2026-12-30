@@ -1,0 +1,173 @@
+name: spectrum-production
+
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: local
+    options: {max-size: "10m", max-file: "3"}
+  pids_limit: 256
+  stop_grace_period: 45s
+
+x-app: &app
+  <<: *service
+  user: "10001:10001"
+  read_only: true
+  tmpfs:
+    - /tmp:rw,nosuid,nodev,size=256m,mode=1777
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+
+x-curves: &curves
+  <<: *app
+  image: spectrum-curves:${RELEASE_TAG:-local}
+  pull_policy: never
+  working_dir: /app/backend
+  mem_limit: 768m
+  cpus: 0.75
+  environment: &settings
+    PYTHONDONTWRITEBYTECODE: "1"
+    PYTHONUNBUFFERED: "1"
+    DATABASE__DSN: postgresql://spectrum:${APP_DB_PASSWORD:?Generate .env.production first}@postgres:5432/spectrum
+    CALCULATION__SPEC_FILE: /app/backend/examples/moex-excel-grid-spec.json
+    INTEGRATIONS__FETCH_FUNCTION: web.integrations.moex:fetch_rates
+    INTEGRATIONS__BASE_FUNCTION: web.calculations.base_curve:build_base_curve
+    INTEGRATIONS__STRESS_HTTP_URL: http://stress:8081/internal/v1/stress-curves
+    INTEGRATIONS__STRESS_HTTP_VERSION: demo-only-go-stress
+    WORKER__POLL_SECONDS: "1"
+    WORKER__LEASE_SECONDS: "60"
+    WORKER__HEARTBEAT_SECONDS: "10"
+    WORKER__STAGE_TIMEOUT_SECONDS: "120"
+    LOADER__MAX_ATTEMPTS: "3"
+    LOADER__BACKOFF_BASE_SECONDS: "1"
+    LOADER__BACKOFF_CAP_SECONDS: "5"
+    LOADER__REQUEST_TIMEOUT_SECONDS: "20"
+    AUTOMATION__ENABLED: "${MOEX_AUTOMATION:-true}"
+
+x-after-migration: &ready
+  postgres: {condition: service_healthy}
+  migrate: {condition: service_completed_successfully}
+
+services:
+  postgres:
+    <<: *service
+    image: postgres:18.1-bookworm
+    mem_limit: 2g
+    cpus: 1
+    shm_size: 256m
+    command: [postgres, -c, shared_buffers=256MB, -c, max_connections=40]
+    environment:
+      POSTGRES_DB: spectrum
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Generate .env.production first}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Generate .env.production first}
+    volumes:
+      - pg_data:/var/lib/postgresql
+      - ./deploy/init.sql:/docker-entrypoint-initdb.d/10-app.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=$$APP_DB_PASSWORD psql -h 127.0.0.1 -U spectrum -d spectrum -Atqc 'SELECT 1'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  migrate:
+    <<: *curves
+    build:
+      context: ./curves-module
+      dockerfile: docker/backend.Dockerfile
+    restart: "no"
+    command: [alembic, upgrade, head]
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  api:
+    <<: *curves
+    command: [uvicorn, web.app:create_app, --factory, --host, 0.0.0.0, --port, "8000", --no-access-log]
+    depends_on: *ready
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=3).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  stress:
+    <<: *app
+    build:
+      context: ./curves-module
+      dockerfile: docker/stress.Dockerfile
+    mem_limit: 384m
+    cpus: 0.5
+    environment:
+      STRESS_HTTP_ADDR: 0.0.0.0:8081
+      GOMAXPROCS: "1"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/healthz"]
+      interval: 15s
+      timeout: 4s
+      retries: 5
+
+  worker:
+    <<: *curves
+    command: [python, -m, web.processes.calculation_worker]
+    mem_limit: 1g
+    environment:
+      <<: *settings
+      WORKER_READY_FILE: /tmp/worker.ready
+      GOMAXPROCS: "1"
+    depends_on:
+      <<: *ready
+      stress: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/worker.ready"]
+      interval: 15s
+      timeout: 4s
+      retries: 5
+
+  spectrum:
+    <<: *app
+    init: true
+    build:
+      context: .
+      dockerfile: factor-analysis/Dockerfile
+    image: spectrum-web:${RELEASE_TAG:-local}
+    pull_policy: never
+    cpus: 4
+    mem_limit: 9g
+    stop_grace_period: 2m
+    ports:
+      - "127.0.0.1:${SPECTRUM_DOCKER_PORT:-8780}:8780"
+    volumes:
+      - spectrum_data:/data
+    environment:
+      SPECTRUM_CURVES_URL: http://api:8000
+      SPECTRUM_LLM_PROVIDER: disabled
+      SPECTRUM_LLM_ENABLED: "false"
+      SPECTRUM_ALLOW_EXTERNAL_LLM: "false"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      POLARS_MAX_THREADS: "3"
+      SPECTRUM_CFCORE_THREADS: "3"
+      NUMBA_CACHE_DIR: /tmp/numba
+      HOME: /tmp
+    depends_on:
+      api: {condition: service_healthy}
+      worker: {condition: service_healthy}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import json, urllib.request as http
+          with http.urlopen('http://127.0.0.1:8780/api/services', timeout=5) as response:
+              services = json.load(response)
+          if not services['calculator'] or not services['curves']: raise SystemExit(1)
+          http.urlopen('http://127.0.0.1:8780/curve-ui/curves.js', timeout=3).close()
+      interval: 30s
+      timeout: 10s
+      retries: 4
+      start_period: 25s
+
+volumes:
+  pg_data:
+  spectrum_data:

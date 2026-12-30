@@ -119,3 +119,9 @@ async def test_invalid_or_oversized_response(monkeypatch: pytest.MonkeyPatch, bo
     )
     with pytest.raises(MarketPermanentError):
         await fetch_rates(DAY)
+
+
+async def test_extra_ca_configuration_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SPECTRUM_MOEX_CA_FILE", "/nonexistent/spectrum-ca.pem")
+    with pytest.raises(FileNotFoundError):
+        await fetch_rates(DAY)

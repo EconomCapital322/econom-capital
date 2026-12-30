@@ -19,3 +19,10 @@ curves-module/*
 **/.env
 **/.env.*
 !**/.env.example
+
+.env
+.env.*
+**/*.pem
+**/*.key
+**/*.bundle
+**/backups

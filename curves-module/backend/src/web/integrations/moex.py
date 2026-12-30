@@ -1,5 +1,6 @@
 """Published MOEX ISS zero-coupon yields, without local curve approximation."""
 
+import os
 import re
 import ssl
 from datetime import date, datetime, time
@@ -85,6 +86,8 @@ async def fetch_rates(report_date: date) -> MarketRates:
     """Loader owns retry/backoff. Rates remain in percent; date fallback is forbidden."""
     tls = ssl.create_default_context(cafile=certifi.where())
     tls.load_verify_locations(cafile=Path(__file__).with_name("russian-root.pem"))
+    if extra_ca := os.getenv("SPECTRUM_MOEX_CA_FILE"):
+        tls.load_verify_locations(cafile=extra_ca)
     try:
         async with httpx.AsyncClient(verify=tls, timeout=15, follow_redirects=False) as client:
             async with client.stream(

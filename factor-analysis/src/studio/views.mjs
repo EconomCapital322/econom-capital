@@ -30,7 +30,7 @@ const chartLabels = {
 const featureUnits = { principal: '₽', contract_rate: '%', term_years: 'лет', age_years: 'лет', market_1y: '%', market_5y: '%',
   market_short: '%', market_long: '%', market_level: '%', market_slope: 'п.п.', market_curvature: 'п.п.' };
 const exportUrl = (workspace, path) => '/api/export/' + workspace.id + '/' + path;
-const snapshotUrl = (workspace, period, scenario) => '#curves?' + new URLSearchParams({
+export const snapshotUrl = (workspace, period, scenario) => '#curves?' + new URLSearchParams({
   workspaceId: workspace.id, reportDate: period.date, runId: period.runId,
   ...(scenario && { scenario }),
 });
@@ -1632,9 +1632,11 @@ function bankCalculator(state) {
         ${work?.source === 'imported' ? `<form id="bank-current"><button type="submit" class="button" ${disabled}>Рассчитать ${esc(work.filename)}</button></form>` : ''}
       </div>
       <aside><section class="bc-card"><h3>Последние расчёты</h3>
+        ${(state.syntheticHistory ?? []).map(item => `<button type="button" class="bc-history" data-synthetic-id="${esc(item.id)}">
+          <strong>Тестовый портфель · ${esc(item.id.slice(0, 6))}</strong><small>${day(item.date)} · сделок ${n(item.count)} ›</small></button>`).join('')}
         ${state.bankHistory?.length ? state.bankHistory.map(item => `<button class="bc-history" data-history-id="${esc(item.id)}">
           <strong>${esc(item.name)}</strong><small>${esc(item.date)} · сделок ${n(item.count)} ›</small></button>`).join('') :
-          '<p class="note">Здесь появятся расчёты из этого браузера.</p>'}
+          state.syntheticHistory?.length ? '' : '<p class="note">Здесь появятся расчёты из этого браузера.</p>'}
       </section>
       <section class="bc-card"><h3>Как это работает</h3>
         <ol><li>Определим дату из файла</li><li>Подберём кривые доходности</li><li>Рассчитаем потоки и PV</li></ol>
@@ -1677,6 +1679,8 @@ export function portfolioPage(state) {
       <p class="note" data-holdings-date>${holdingsDateNote(date)}</p>
       ${work.periods.some(p => p.projection?.source === 'demo_reconstructed') ? `<p class="note">${demoProjectionNote}</p>` : ''}</div>
       <div class="data-actions">${link(exportUrl(work, date.date + '/calculator_input.csv'), 'CSV для калькулятора')}
+        <a class="button small" href="#data">Данные</a>
+        <a class="button small" data-holding-curves href="${esc(snapshotUrl(work, date))}">Кривые оценки</a>
         <a class="button small" href="#analysis" data-action="overview">Открыть факторный анализ</a></div></header>
       <div class="holdings-periods" role="group" aria-label="Снимки портфеля по датам и PV базы">${work.periods.map((period) => {
         const pv = period.scenarios.find(scenario => scenario.code === 'base')?.pv;
@@ -1715,8 +1719,8 @@ export function portfolioPage(state) {
   const previous = last?.curveSource;
   const uniform = ['fixture', 'saved'].includes(previous) && work.periods.every(period => period.curveSource === previous);
   const curve = settings.curveSource ?? (uniform ? previous : 'api');
-  return title + bankCalculator(state) + progress + `<details id="demo-builder"><summary>Создать тестовый портфель</summary>
-    ${last ? '<button type="button" class="button small" data-action="portfolio-tab" data-key="holdings">Открыть портфель факторного анализа</button>' : ''}
+  return title + `${last ? '<button type="button" class="button small" data-action="portfolio-tab" data-key="holdings">Открыть портфель факторного анализа</button>' : ''}` +
+    bankCalculator(state) + progress + `<details id="demo-builder"><summary>Создать тестовый портфель</summary>
     <p class="note">Генератор создаёт вымышленные сделки на несколько дат для сравнения. Настройки не влияют на расчёт вашего CSV.</p>
     <div class="portfolio-layout">
     <form class="panel builder" id="generate-form">
