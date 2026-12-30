@@ -1121,6 +1121,14 @@ dialog[data-closing]::backdrop { opacity: 0; transition: opacity var(--motion-ex
 .bc-tools {justify-content:space-between}
 .bank-calculator button:is(.bc-history,.bc-side,.bank-deal),.bc-tabs button {font:inherit;color:inherit;background:transparent;border:0;cursor:pointer}
 .bank-calculator button:is(.bc-history,.bc-side) {width:100%;text-align:left;justify-content:space-between;padding:15px 0;border-bottom:1px solid var(--rule);overflow-wrap:anywhere}
+.bc-guide {margin-bottom:16px;max-width:80ch;line-height:1.55}
+.bc-guide summary {color:var(--accent);cursor:pointer;font-weight:600}
+.bc-saved {display:flex;align-items:center;gap:12px}
+.bc-recent {max-height:360px;overflow:auto}
+.bc-filters {display:flex;flex-wrap:wrap;gap:12px;align-items:end;padding-block:12px}
+.bc-filters label:not([hidden]) {display:grid;gap:6px;max-width:100%}
+.bc-filters input,.bc-filters select {min-width:0;max-width:100%;padding:10px;font:inherit;color:inherit;background:var(--paper);border:1px solid var(--rule);border-radius:8px}
+.bc-filters option {color:CanvasText;background:Canvas}
 .bc-history small,#bank-results>small {color:var(--muted);overflow-wrap:anywhere}
 .bc-metrics {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:15px}
 .bc-metrics div {color:var(--muted);font-size:14px}

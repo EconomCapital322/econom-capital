@@ -219,7 +219,9 @@ def main(argv: list[str] | None = None) -> int:
                                    any(value is not None for _, value in prepayment_options)):
             parser.error("--scenario-mode требует v3 и несовместим с отдельными расчётами 8-МР и БВДПК")
         rules = parse_product_rules(read_csv(args.product_rules)) if args.product_rules else None
+        rejected_positions = [] if args.web_portfolio else None
         result = normalize_deals(source, use_external_fixings=args.fixings is not None,
+                                 rejected_positions=rejected_positions,
                                  contractual_v2=policy == "contractual-v2",
                                  contractual_v3=extended,
                                  use_default_key_rate=args.fallback_fixings is not None,
@@ -260,6 +262,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Обработано: {source.height}; принято: {result.deals.height}; отклонено: {result.quarantine.height}")
 
         if args.web_portfolio:
+            if source.is_empty():
+                raise ValueError("CSV не содержит сделок. Добавьте строки после заголовка.")
+            source.write_parquet(output_dir / "source.parquet", compression="zstd", row_group_size=16384)
+            if rejected_positions:
+                pl.DataFrame({"position": rejected_positions}).write_parquet(output_dir / "positions.parquet")
             if source.height != result.deals.height + result.quarantine.height:
                 raise ValueError("Не совпадает количество договоров после нормализации.")
             if not result.deals.height:

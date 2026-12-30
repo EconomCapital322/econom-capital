@@ -666,6 +666,9 @@ def preview(folder, query):
             if curves:
                 meta["concentration"] = exposures[scenario] if exposures is not None else concentration(folder, scenario, stamp)
     rows = deal_rows(folder, positions, scenario, curves, meta.pop("groupSize"))
+    meta["exportBuckets"] = list(LABELS)
+    if meta["flowsOnly"]:
+        meta["exportBuckets"].extend(["На дату отчёта", "Более 50 лет"])
     return dict(meta, deals=rows, ids=[r[0] for r in rows], total=total, page=page, pages=pages)
 
 
@@ -674,7 +677,7 @@ def discount_batch(rows):
                                        zip(zip(*rows), DISCOUNTED)], schema=DISCOUNTED)
 
 
-def discounted_batches(folder):
+def discounted_batches(folder, *, entry=None, scenario=None, bucket=None):
     """Expand immutable DF and signed amounts only while a download is being consumed."""
     meta = read_meta(folder)
     curves = grid(folder, meta["report"])
@@ -682,9 +685,19 @@ def discounted_batches(folder):
     batch = []
     with closing(lookup(folder)) as index, localcontext() as ctx:
         ctx.prec = 34
-        sides = iter(index.execute("SELECT id, side FROM deals WHERE n > 0 ORDER BY pos"))
+        path = folder / "cashflows.parquet"
+        if scenario:
+            curves = {scenario: curves[scenario]}
+        if entry:
+            key, _, start, size, side = entry
+            sides = iter([(key, side)])
+            rows = ((r["instrument_id"], r["payment_date"], r["amount"], r["cash_flow_type"])
+                    for r in slice_rows(path, start, size))
+        else:
+            sides = iter(index.execute("SELECT id, side FROM deals WHERE n > 0 ORDER BY pos"))
+            rows = flow_rows(path)
         previous = None
-        for ident, day, value, kind in flow_rows(folder / "cashflows.parquet"):
+        for ident, day, value, kind in rows:
             if ident != previous:
                 key, side = next(sides)
                 if key != str(ident):
@@ -693,6 +706,8 @@ def discounted_batches(folder):
             amount = cash_amount(value)
             cf = -amount if side == "LIABILITY" else amount
             _, label = classify(day)
+            if bucket and label != bucket:
+                continue
             for code, points in curves.items():
                 p = points[label]
                 batch.append((ident, day, kind, side, code, label, str(p["tenorYears"]), str(p["ratePercent"]),
@@ -713,19 +728,8 @@ def export_batches(folder, name):
 
 
 def write_csv(folder, name, stream):
-    """Only numeric, enum and date columns from the validated core are exported."""
-    stream.write(b"\xef\xbb\xbf")
-    header = True
-    for batch in export_batches(folder, name):
-        if name == "cashflows":
-            # Use cfcore's fixed precision in CSV, including for tiny fractional amounts.
-            batch = pa.record_batch([batch.column(i) if i < 3 else
-                                     pa.array([format(v, ".10f") for v in batch.column(i).to_pylist()])
-                                     for i in range(batch.num_columns)], names=batch.schema.names)
-        buffer = pa.BufferOutputStream()
-        arrow_csv.write_csv(batch, buffer, write_options=arrow_csv.WriteOptions(include_header=header))
-        stream.write(buffer.getvalue().to_pybytes())
-        header = False
+    from .bank_export import write
+    write(folder, name, "csv", stream, {})
 
 
 def write_discounted_parquet(folder, stream):

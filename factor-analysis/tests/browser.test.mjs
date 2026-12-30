@@ -2109,6 +2109,26 @@ test('bank CSV shows signed cash flows, per-deal rejection reasons and the disco
     await results.locator('.bank-deal[data-key="42"]').waitFor();
     assert.equal(await results.locator('.bank-deal').count(), 1);
     assert.equal(await results.locator('.bank-downloads a').count(), 4);
+    await page.locator('.bc-guide summary').click();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.bc-guide[open]').count(), 0);
+    await results.locator('[data-bc=export]').click();
+    const filters = results.locator('.bc-filters');
+    await filters.locator('[name=table]').selectOption('cashflows');
+    await filters.locator('[name=format]').selectOption('zip');
+    await filters.locator('[name=deal]').fill('42');
+    const archive = await page.request.get(await filters.locator('a').evaluate(link => link.href));
+    assert.equal(archive.status(), 200);
+    assert.equal((await archive.body()).subarray(0, 2).toString(), 'PK');
+    await noOverflow(page, [[390, 844]]);
+    const resultId = new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('result');
+    await results.locator('[data-bc=new]').click();
+    page.once('dialog', dialog => dialog.accept());
+    const remove = page.locator('[data-remove-run="' + resultId + '"]');
+    await remove.click();
+    await remove.waitFor({state:'detached'});
+    const stale = await page.request.post(origin + '/api/portfolio/' + resultId + '/preview', {data:{}});
+    assert.equal(stale.status(), 404);
     await noOverflow(page, [[390, 844]]);
   } finally {
     await browser?.close();

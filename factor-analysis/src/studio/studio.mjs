@@ -81,6 +81,7 @@ async function api(path, { body, signal, file } = {}) {
   }
   if (!response.ok) {
     const error = new Error(result?.error || 'Сервер не выполнил запрос.');
+    error.status = response.status;
     if (Array.isArray(result?.issues)) error.issues = result.issues;
     throw error;
   }
@@ -313,7 +314,7 @@ function render({ navigating = false } = {}) {
   if (previousCharts) animateCharts(studioScreen, previousCharts);
   restoreChartViews(studioScreen);
   syncDockContext();
-  if (state.route === 'portfolio') { void showBank(); return loadDeals(); }
+  if (state.route === 'portfolio') { void refreshHistory(); void showBank(); return loadDeals(); }
   observeSwarm();
   const legacy = state.legacySection && document.getElementById(state.legacySection);
   if (legacy) legacy.open = true;
@@ -897,7 +898,7 @@ const bankDefaults = () => ({ deal: '', scenario: 'base', search: '', page: 1, t
 function recentBankRuns() {
   try {
     return JSON.parse(localStorage.getItem('spectrum-bank-runs') || '[]')
-      .filter(item => /^[a-f0-9]{32}$/.test(item?.id) && typeof item.name === 'string').slice(0,5);
+      .filter(item => /^[a-f0-9]{32}$/.test(item?.id) && typeof item.name === 'string');
   } catch { return []; }
 }
 state.bankHistory = recentBankRuns();
@@ -931,6 +932,92 @@ async function openSynthetic(workspaceId) {
   }
 }
 
+function saveHistory(items) {
+  state.bankHistory = items;
+  try { localStorage.setItem('spectrum-bank-runs',JSON.stringify(items)); } catch {}
+}
+
+async function refreshHistory() {
+  const space = document.getElementById('bc-space');
+  if (!space || state.bankBusy) return;
+  const ids = state.bankHistory.map(item => item.id);
+  const size = bytes => (bytes/1048576).toLocaleString('ru-RU',{maximumFractionDigits:2})+' МиБ';
+  const labels = {success:'Готово', partial_success:'Частично', rejected:'Отклонено'};
+  try {
+    for (let i=0; i<Math.max(ids.length,1); i+=100) {
+      const part = ids.slice(i,i+100);
+      const data = await api('/api/portfolio/history',{body:{ids:part}});
+      if (!space.isConnected) return;
+      state.bankLimit = data.maxUpload;
+      const limit = document.getElementById('bank-limit');
+      if (limit) limit.textContent = size(data.maxUpload);
+      space.textContent = 'Сохранено '+size(data.total)+' · Свободно '+size(data.free);
+      for (const id of part) {
+        const button = document.querySelector('[data-history-id="'+id+'"]');
+        if (!button) continue;
+        const item = data.items.find(entry=>entry.id===id);
+        if (!item) {
+          button.querySelector('small').textContent = 'Расчёт недоступен';
+          continue;
+        }
+        button.querySelector('small').textContent = [new Date(item.created*1000).toLocaleString('ru-RU'),
+          item.report,labels[item.status], 'Рассчитано '+(item.count ?? '—'),
+          'Отклонено '+item.rejected,size(item.size)].filter(Boolean).join(' · ');
+      }
+    }
+  } catch (error) { space.textContent = error.message; }
+}
+
+async function removeBankRun(id,button) {
+  const run = state.bankHistory.find(item=>item.id===id);
+  if (!run || !confirm('Удалить расчёт «'+run.name+'», исходные строки и все результаты с сервера? Восстановить их будет нельзя.')) return;
+  button.disabled = true;
+  try {
+    await api('/api/portfolio/'+id+'/delete',{body:{confirm:id}});
+  } catch (error) {
+    if (error.status !== 404) {
+      button.disabled = false;
+      button.closest('.bc-saved').querySelector('small').textContent = error.message;
+      return;
+    }
+  }
+  saveHistory(state.bankHistory.filter(item=>item.id!==id));
+  button.closest('.bc-saved').remove();
+  if (state.bankResult?.id===id) openBank(null);
+  else void refreshHistory();
+}
+
+function updateExport(box) {
+  if (!box) return;
+  const field = name=>box.querySelector('[name="'+name+'"]');
+  const table = field('table').value;
+  const format = field('format').value;
+  const params = new URLSearchParams();
+  for (const [name,enabled] of Object.entries({rows:format==='zip',scenario:table.startsWith('discounted_'),
+    bucket:table.endsWith('cashflows')})) {
+    const control = field(name);
+    control.disabled = !enabled;
+    control.parentElement.hidden = !enabled;
+    if (enabled && control.value) params.set(name,control.value);
+  }
+  const deal = field('deal');
+  const link = box.querySelector('a');
+  const valid = deal.validity.valid && (!deal.value || BigInt.asIntN(64,BigInt(deal.value))===BigInt(deal.value));
+  box.querySelector('small').textContent = valid ? '' : 'Введите целый ID в диапазоне int64.';
+  if (!valid) return link.removeAttribute('href');
+  if (deal.value) params.set('deal',deal.value);
+  link.href = '/api/portfolio/'+box.dataset.exportId+'/'+table+'.'+format+(params.size?'?'+params:'');
+}
+
+studioScreen.addEventListener('input',event=>updateExport(event.target.closest('.bc-filters')));
+studioScreen.addEventListener('change',event=>updateExport(event.target.closest('.bc-filters')));
+studioScreen.addEventListener('keydown',event=>{
+  if (event.key==='Escape') {
+    const help = document.querySelector('.bc-guide[open]');
+    if (help) { help.open=false; help.querySelector('summary').focus(); }
+  }
+});
+
 function openBank(run) {
   ++bankRevision;
   state.portfolioTab = 'builder';
@@ -963,6 +1050,7 @@ studioScreen.addEventListener('click', event => {
   if (!button || state.bankBusy) return;
   const {bc,historyId,key,curve,side,paymentPage} = button.dataset;
   if (button.dataset.syntheticId) return void openSynthetic(button.dataset.syntheticId);
+  if (button.dataset.removeRun) return void removeBankRun(button.dataset.removeRun,button);
   if (historyId) return openBank(state.bankHistory.find(item => item.id === historyId));
   if (bc === 'new') return openBank(null);
   if (bc === 'sample') {
@@ -1007,14 +1095,17 @@ async function showBank(focus = '') {
   try {
     const data = await api('/api/portfolio/' + id + '/preview', {body: query});
     if (revision !== bankRevision) return;
-    const name = state.bankResult?.id === id ? state.bankResult.name : state.bankHistory.find(r => r.id === id)?.name;
-    if (name && !state.bankHistory.some(r => r.id === id)) {
+    const saved = state.bankHistory.find(item => item.id === id);
+    const name = saved?.name || 'Расчёт ' + id.slice(0, 8);
+    if (!saved) {
       const item = {id, name, count:data.count ?? data.ids.length, date:new Date().toLocaleDateString('ru-RU')};
-      state.bankHistory = [item,...state.bankHistory.filter(r => r.id !== id)].slice(0,5);
-      try { localStorage.setItem('spectrum-bank-runs',JSON.stringify(state.bankHistory)); } catch {}
+      saveHistory([item, ...state.bankHistory]);
     }
-    box.innerHTML = (name ? `<small>${esc(name)}</small>` : '') + bankView(data, query, id);
+    box.innerHTML = `<small>${esc(name)}</small>` + bankView(data, query, id);
     box.closest('.bank-calculator').querySelector('.bc-start').hidden = true;
+    plotObserver?.disconnect();
+    if (data.calculationStatus === 'rejected') return;
+    updateExport(box.querySelector('.bc-filters'));
     if (focus === 'tab') {
       const tabs = box.querySelector('.bc-tabs');
       tabs.querySelector('[aria-pressed=true]').focus({preventScroll:true});
@@ -1026,7 +1117,6 @@ async function showBank(focus = '') {
     for (const field of box.querySelectorAll('[data-col]')) field.onchange = () => {
       for (const cell of box.querySelectorAll('.bc-row > :nth-child('+(Number(field.dataset.col)+1)+')')) cell.hidden = !field.checked;
     };
-    plotObserver?.disconnect();
     const ranking = box.querySelector('.econ-ranking');
     if (ranking) ranking.onclick = event => {
       const target = event.target.closest('[data-rank]');
@@ -1140,11 +1230,18 @@ studioScreen.addEventListener('change', async ({target}) => {
   }
 });
 
-async function calculateBank(form) {
+function pendingBank() {
+  try {
+    const item = JSON.parse(sessionStorage.getItem('spectrum-bank-job'));
+    if (/^[a-f0-9]{32}$/.test(item?.job) && typeof item.name === 'string') return item;
+  } catch {}
+}
+
+async function calculateBank(form, pending = null) {
   if (state.bankBusy || state.generating) return;
-  const file = form.elements.bankfile?.files[0];
+  const file = form?.elements.bankfile?.files[0];
   const work = state.workspace;
-  const flowsOnly = document.getElementById('flows-only').checked;
+  const flowsOnly = document.getElementById('flows-only')?.checked;
   ++bankRevision;
   state.bankProgress = 'Загружаем CSV…';
   state.bankBusy = true;
@@ -1153,14 +1250,25 @@ async function calculateBank(form) {
   state.bankResult = null;
   if (state.route === 'portfolio') history.replaceState(null, '', '#portfolio');
   try {
-    if (form.id === 'bank-upload' && !file?.size) throw new Error('Выберите CSV со сделками.');
-    if (file?.size > 1024 ** 3) throw new Error('Выберите CSV до 1 ГиБ.');
+    if (form?.id === 'bank-upload' && !file?.size) throw new Error('Выберите CSV со сделками.');
+    if (file?.size > state.bankLimit) throw new Error('CSV превышает лимит сервера в '+state.bankLimit+' байт.');
     render();
-    let result = file ? await api('/api/portfolio?flowsOnly=' + flowsOnly, {file}) :
-      await api('/api/portfolio', {body: { workspaceId: work.id, flowsOnly }});
+    const name = pending?.name || file?.name || work?.filename || 'CSV';
+    let result = pending;
+    if (!result) {
+      result = file ? await api('/api/portfolio?flowsOnly=' + flowsOnly, {file}) :
+        await api('/api/portfolio', {body: { workspaceId: work.id, flowsOnly }});
+      if (result.job) {
+        try { sessionStorage.setItem('spectrum-bank-job', JSON.stringify({job:result.job,name})); } catch {}
+      }
+    }
     while (result.job) {
       const job = await api('/api/job/' + result.job);
-      if (job.state === 'failed') throw Object.assign(new Error(job.message), { issues: job.issues });
+      if (job.state === 'failed') {
+        if (!job.archive) throw Object.assign(new Error(job.message), { issues: job.issues });
+        result = {id:job.archive, count:0};
+        break;
+      }
       if (job.state === 'ready') {
         result = job.portfolio;
         break;
@@ -1170,12 +1278,15 @@ async function calculateBank(form) {
       if (feedback) feedback.textContent = job.message;
       await new Promise(resolve => setTimeout(resolve, 600));
     }
-    state.bankResult = { ...result, name: file?.name || work.filename };
+    state.bankResult = { ...result, name };
+    saveHistory([{...state.bankResult,date:new Date().toLocaleDateString('ru-RU')},
+      ...state.bankHistory.filter(item=>item.id!==result.id)]);
     if (state.route === 'portfolio') history.replaceState(null, '', '#portfolio?result=' + result.id);
   } catch (error) {
     state.bankError = error.message;
     state.bankIssues = error.issues ?? [];
   } finally {
+    try { sessionStorage.removeItem('spectrum-bank-job'); } catch {}
     state.bankBusy = false;
     if (state.route === 'portfolio') render();
   }
@@ -2155,6 +2266,8 @@ async function start() {
     if (state.route === 'curves') lastCurveHash = location.hash.slice(1);
     displayedPage = pageKey();
     const job = rememberedJob();
+    const pending = pendingBank();
+    if (pending && !job) void calculateBank(null,pending);
     if (job) {
       state.generating = true;
       if (job.portfolioSettings) {

@@ -1550,7 +1550,64 @@ function issueTable(issues) {
         <td>${esc(issue.field || '—')}</td><td>${esc(issue.reason)} <code>${esc(issue.code)}</code></td></tr>`), 'Ошибки сделок');
 }
 
+function bankHelp() {
+  return `<details class="bc-guide"><summary>Как пользоваться калькулятором</summary>
+    <p>Выберите CSV до <span id="bank-limit">1 ГиБ</span> в UTF-8 (можно с BOM). Разделитель — точка с запятой, запятая или табуляция.
+    Сверьте заголовки с примером. Одна строка — один договор в RUB. У всех договоров одна отчётная дата.
+    ID — уникальное целое число в диапазоне знакового 64-битного числа. 001 и 1 обозначают одну сделку.</p>
+    <p>Обязательные столбцы — deal_id, currency_id, report_dttm, deal_dttm, maturity_dttm, current_principal_amt,
+    discriminator, rate_type_cd, interest_rate и day_convention_cd. Даты указывайте в формате ГГГГ-ММ-ДД.</p>
+    <p>Для SIMPLE, ANN и RGM укажите ставку FIXED или FLOAT. Для FLOAT проверьте индекс и даты пересмотра.
+    Нажмите «Рассчитать CSV». Обычно применяются базовая и шесть стрессовых кривых.
+    Для расчёта без дисконтирования откройте подсказку о недоступности кривых и отметьте режим без PV.</p>
+    <p>Дождитесь итогов. В разделе «Сделки» найдите ID и откройте график и платежи.
+    При частичном расчёте показатели охватывают только принятые сделки. Скачайте ошибки и отклонённые строки,
+    исправьте их и загрузите заново. Номер записи считается с единицы после заголовка.</p>
+    <p>CF — платёж, DF — коэффициент дисконтирования, PV — приведённая стоимость потоков.
+    ΔPV показывает изменение к базе при шоке ставок. WAL — средневзвешенный срок возврата долга.
+    PV01 характеризует чувствительность стоимости к изменению ставки на один базисный пункт.
+    Бакеты группируют платежи по сроку. Гэп ликвидности — разница притоков и оттоков.</p>
+    <p>«Скачать» открывает таблицы Parquet и потоковый CSV. Для Excel разделите большой файл на части в ZIP.
+    CSV защищает текст от запуска формул апострофом. Для точных исходных значений выбирайте Parquet.
+    Результаты сохраняются на сервере до ручного удаления. В этом браузере откройте историю и подтвердите удаление.</p>
+  </details>`;
+}
+
+function diagnostics(data, id) {
+  const groups = Object.entries(data.reasonCounts || {}).map(([code,count]) => esc(code) + ' × ' + n(count));
+  return `<section class="bc-card" role="status">
+    <h3>${data.count ? 'Портфель рассчитан частично' : 'Портфель не рассчитан'}</h3>
+    <p>Загружено ${n(data.totalDeals)} · Рассчитано ${n(data.count)} · Отклонено ${n(data.rejectedDeals)} · Принято ${(100*data.count/data.totalDeals).toLocaleString("ru-RU",{maximumFractionDigits:2})}%</p>
+    <p>${data.count ? 'Финансовые итоги учитывают только рассчитанные сделки.' : 'Исправьте договоры и загрузите CSV повторно.'}</p>
+    ${data.errorCounts ? `<p>Проверка CSV · ${n(data.errorCounts.normalization || 0)} · Расчёт · ${n(data.errorCounts.calculation || 0)}</p>` : ''}
+    <p>${groups.join(' · ')}</p>
+    <a class="button" download href="/api/portfolio/${id}/errors.csv">Скачать ошибки CSV</a>
+    ${data.hasSource ? `<a class="button" download href="/api/portfolio/${id}/rejected.csv">Отклонённые строки CSV</a>
+      <a class="button" download href="/api/portfolio/${id}/rejected.parquet">Отклонённые строки Parquet</a>` : ''}
+    <details ${data.count ? '' : 'open'}><summary>Причины отказов · ${data.issues.length} из ${n(data.rejectedDeals)}</summary>
+    ${issueTable(data.issues)}</details></section>`;
+}
+
+function exportOptions(files, data, id, deal) {
+  const options = entries => entries.map(([value,label]) =>
+    `<option value="${esc(value)}">${esc(label)}</option>`).join('');
+  return `<div class="bc-filters" data-export-id="${id}" data-native-select>
+    <label>Таблица<select name="table">${options(files)}</select></label>
+    <label>Формат<select name="format"><option value="csv">CSV</option><option value="parquet">Parquet</option>
+      <option value="zip">CSV по частям (ZIP)</option></select></label>
+    <label hidden>Строк в части<select name="rows" disabled>${options(['1000000','500000','100000'].map(x=>[x,n(Number(x))]))}</select></label>
+    <label>ID сделки<input name="deal" placeholder="Все" pattern="-?[0-9]{1,19}" value="${esc(deal || '')}"></label>
+    <label hidden>Сценарий<select name="scenario" disabled><option value="">Все</option>
+      ${options(Object.entries({base:'Базовый',...codes}))}</select></label>
+    <label hidden>Бакет<select name="bucket" disabled><option value="">Все</option>
+      ${options((data.exportBuckets || []).map(x=>[x,x]))}</select></label>
+    <a download class="button primary" href="/api/portfolio/${id}/deal_summary.csv">Скачать выборку</a>
+    <small role="status"></small></div>`;
+}
+
 export function bankView(data, query, id) {
+  if (data.calculationStatus === 'rejected') return diagnostics(data,id) +
+    '<button class="button" data-bc="new">Новый расчёт</button>';
   const { deal, scenario } = query;
   const files = bankFiles.slice(0, data.flowsOnly ? 2 : 4);
   const items = data.comparison;
@@ -1569,13 +1626,8 @@ export function bankView(data, query, id) {
     ${detail ? '<button class="button" data-bc="list">← К сделкам</button>' : ''}
     <button class="button primary" data-bc="export">Скачать ↓</button>
     <button class="button" data-bc="new">Новый расчёт</button></div>
-    ${data.rejectedDeals ? `<section class="bc-card" role="status">
-      <h3>Портфель рассчитан частично</h3>
-      <p>Загружено ${n(data.totalDeals)} · Рассчитано ${n(data.count)} · Отклонено ${n(data.rejectedDeals)}</p>
-      <p>Итоги и выгрузки учитывают только рассчитанные сделки.</p>
-      <a class="button" download href="/api/portfolio/${id}/errors.csv">Скачать ошибки CSV</a>
-      <details><summary>Причины отказов · ${data.issues.length} из ${n(data.rejectedDeals)}</summary>
-      ${issueTable(data.issues)}</details></section>` : ''}
+    ${data.elapsedSeconds != null ? `<small>Обработка · ${data.elapsedSeconds.toLocaleString("ru-RU")} с · Рассчитано ${n(data.count)} из ${n(data.totalDeals)}${items.length ? ' · Сценарных строк '+n(data.flows*items.length) : ''}</small>` : ''}
+    ${data.rejectedDeals ? diagnostics(data,id) : ''}
     <div class="bc-metrics">${metrics.map(([k,v]) => `<div>${esc(k)}<strong>${v}</strong></div>`).join('')}</div>
     ${bankNotices(data)}
     <div class="bc-tools" data-native-select><nav class="bc-tabs">${tabs.map(([k,label]) =>
@@ -1599,7 +1651,10 @@ export function bankView(data, query, id) {
     <div class="bank-plot"></div><p class="note">Потяните нижний край графика, чтобы изменить высоту.</p></section>
     ` : ''}
     <details class="bc-export"><summary>Скачать полные таблицы портфеля</summary>
-      <p class="note">Parquet занимает меньше места. CSV загружается по частям. Выгрузка включает весь портфель.</p>
+      ${data.report ? exportOptions(files,data,id,deal) : ''}
+      <p class="note">Полные таблицы без фильтров</p>
+      ${data.hasSource ? `<a class="button" download href="/api/portfolio/${id}/source.parquet">Исходные записи Parquet</a>
+      <a class="button" download href="/api/portfolio/${id}/source.csv">Исходные записи CSV</a>` : ''}
       ${files.map(([key,label]) => `<div class="bank-downloads"><strong>${label}</strong>
         ${(data.report ? ['parquet', 'csv'] : ['csv']).map(ext =>
           `<a class="button" download aria-label="${label} · ${ext === 'csv' ? 'CSV' : 'Parquet'}" href="/api/portfolio/${id}/${key}.${ext}">↓ ${ext === 'csv' ? 'CSV' : 'Parquet'}</a>`).join('')}</div>`).join('')}</details>`;
@@ -1616,6 +1671,7 @@ function bankCalculator(state) {
 
   const disabled = state.bankBusy || state.generating ? 'disabled' : '';
   return `<section class="panel bank-calculator">
+    ${bankHelp()}
     <div class="bc-start" ${state.bankBusy ? 'hidden' : ''}>
     <div class="bc-grid">
       <div class="bc-card">
@@ -1631,11 +1687,13 @@ function bankCalculator(state) {
         </form>
         ${work?.source === 'imported' ? `<form id="bank-current"><button type="submit" class="button" ${disabled}>Рассчитать ${esc(work.filename)}</button></form>` : ''}
       </div>
-      <aside><section class="bc-card"><h3>Последние расчёты</h3>
+      <aside><section class="bc-card bc-recent"><h3>Последние расчёты</h3>
+        <small id="bc-space"></small>
         ${(state.syntheticHistory ?? []).map(item => `<button type="button" class="bc-history" data-synthetic-id="${esc(item.id)}">
           <strong>Тестовый портфель · ${esc(item.id.slice(0, 6))}</strong><small>${day(item.date)} · сделок ${n(item.count)} ›</small></button>`).join('')}
-        ${state.bankHistory?.length ? state.bankHistory.map(item => `<button class="bc-history" data-history-id="${esc(item.id)}">
-          <strong>${esc(item.name)}</strong><small>${esc(item.date)} · сделок ${n(item.count)} ›</small></button>`).join('') :
+        ${state.bankHistory?.length ? state.bankHistory.map(item => `<div class="bc-saved"><button class="bc-history" data-history-id="${esc(item.id)}">
+          <strong>${esc(item.name)}</strong><small>${esc(item.date)} · сделок ${n(item.count)} ›</small></button>
+          <button type="button" class="text-button" data-remove-run="${esc(item.id)}">Удалить</button></div>`).join('') :
           state.syntheticHistory?.length ? '' : '<p class="note">Здесь появятся расчёты из этого браузера.</p>'}
       </section>
       <section class="bc-card"><h3>Как это работает</h3>

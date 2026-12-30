@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from dataclasses import replace
 from decimal import Decimal
 from hashlib import sha256
@@ -43,7 +43,7 @@ from .integration import (CODES, FEATURES, LABELS, ROOT, SCENARIOS, TARGETS, Cur
                           curves_url, market_curve_run, portfolio_history, read_rows, selected_curve_ref, validated_snapshot_curves)
 from .panel import discover, extract_csv, iso_date, number, profile_column, resolve_rows
 from .valuation import actual_pv, analyze_valuation, load_snapshot, report_instruments, verify_snapshot_source
-from . import curve_ui, single_date, bank_store
+from . import curve_ui, single_date, bank_store, bank_archive, bank_export
 
 load_env(ROOT)
 DATA = Path(os.environ.get("SPECTRUM_DATA_DIR", ROOT / ".local" / "runs")).resolve()
@@ -522,8 +522,8 @@ def instrument_page(folder, report, query):
     return {'rows': payload, 'page': page, 'pages': pages, 'total': len(rows)}
 
 
-def start_job(task, initial="Подготовка портфеля", *, bank=False):
-    if not WORKSPACE_WRITE.acquire(blocking=False):
+def start_job(task, initial="Подготовка портфеля", *, bank=False, reserved=False):
+    if not reserved and not WORKSPACE_WRITE.acquire(blocking=False):
         raise ValueError("Дождитесь окончания текущего расчёта.")
     with LOCK:
         ident = uuid4().hex
@@ -543,6 +543,7 @@ def start_job(task, initial="Подготовка портфеля", *, bank=Fal
                 JOBS[ident].update(state="failed", message=str(error))
                 if isinstance(error, single_date.PortfolioRejected):
                     JOBS[ident]["issues"] = error.issues
+                    JOBS[ident]["archive"] = error.archive
         except (OSError, subprocess.TimeoutExpired) as error:
             LOG.error("Local task failed: %s", type(error).__name__)
             with LOCK:
@@ -781,15 +782,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.curve_request("GET", url)
             if path == "/favicon.ico":
                 return self.send_data(204, b"", "image/x-icon")
-            if match := re.fullmatch(r"/api/portfolio/([0-9a-f]{32})/([a-z_]+)[.](csv|parquet)", path):
-                if match[2] == "errors" and match[3] == "csv":
-                    return self.bank_download(DATA / ("portfolio-" + match[1]), "errors", "csv")
-                if match[2] in bank_store.FILES:
-                    folder = DATA / ("portfolio-" + match[1])
+            if match := re.fullmatch(r"/api/portfolio/([0-9a-f]{32})/([a-z_]+)[.](csv|parquet|zip)", path):
+                token, name, fmt = match.groups()
+                if name not in (*bank_store.FILES, "errors", "source", "rejected"):
+                    raise FileNotFoundError
+                with bank_archive.reading(DATA, token, export=True) as folder:
+                    params = bank_export.options(name, fmt, parse_qs(url.query, keep_blank_values=True))
                     if (folder / "portfolio.json").is_file():
-                        return self.bank_download(folder, match[2], match[3])
-                    if match[3] == "csv":
-                        return self.download(folder / (match[2] + ".csv"), match[2] + ".csv")
+                        return self.bank_download(folder, name, fmt, params)
+                    if fmt == "csv" and not params and name in bank_store.FILES:
+                        return self.download(folder / (name + ".csv"), name + ".csv")
+                    raise FileNotFoundError
             if path == "/api/workspace":
                 return self.reply(workspace_view(current()))
             if path == "/api/services":
@@ -853,6 +856,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"error": "Страница не найдена."}, 404)
         except FileNotFoundError:
             self.reply({"error": "Файл или расчёт не найден."}, 404)
+        except bank_archive.Busy as error:
+            self.reply({"error": str(error)}, 409)
         except (ValueError, csv.Error) as error:
             self.reply({"error": str(error)}, 400)
 
@@ -869,7 +874,20 @@ class Handler(BaseHTTPRequestHandler):
             max_body = {'/api/import-history': ARCHIVE_BODY, '/api/explain': 32_768}.get(path, MAX_BODY)
             request = self.payload(max_body)
             if match := re.fullmatch(r"/api/portfolio/([0-9a-f]{32})/preview", path):
-                return self.reply(single_date.preview(DATA / ("portfolio-" + match[1]), request))
+                with bank_archive.reading(DATA, match[1]) as folder:
+                    return self.reply(single_date.preview(folder, request))
+            if path == "/api/portfolio/history":
+                return self.reply(dict(bank_archive.history(DATA, request.get("ids")), maxUpload=single_date.MAX_UPLOAD))
+            if match := re.fullmatch(r"/api/portfolio/([0-9a-f]{32})/delete", path):
+                if request.get("confirm") != match[1]:
+                    raise ValueError("Подтвердите удаление расчёта.")
+                if not WORKSPACE_WRITE.acquire(blocking=False):
+                    raise bank_archive.Busy("Дождитесь окончания расчёта.")
+                try:
+                    removed = bank_archive.remove(DATA, match[1])
+                finally:
+                    WORKSPACE_WRITE.release()
+                return self.reply({"removedBytes": removed})
             if path == "/api/portfolio":
                 if not WORKSPACE_WRITE.acquire(blocking=False):
                     return self.reply({"error": "Дождитесь окончания текущего расчёта."}, 409)
@@ -961,7 +979,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"error": "Страница не найдена."}, 404)
         except FileNotFoundError:
             self.reply({"error": "Рабочий набор не найден."}, 404)
-        except (StaleReport, StaleDialog) as error:
+        except (StaleReport, StaleDialog, bank_archive.Busy) as error:
             self.reply({"error": str(error)}, 409)
         except (ValueError, csv.Error) as error:
             self.reply({"error": str(error)}, 400)
@@ -970,50 +988,77 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"error": "Внутренняя ошибка. Подробности в журнале сервера."}, 500)
 
     def bank_upload(self, flows_only):
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-        except ValueError:
-            length = 0
-        if not 0 < length <= single_date.MAX_UPLOAD or self.headers.get("Transfer-Encoding"):
-            return self.reply({"error": "Выберите CSV в UTF-8 до 1 ГиБ."}, 413)
-        if WORKSPACE_WRITE.locked():
+        self.close_connection = True
+        lengths = self.headers.get_all("Content-Length", [])
+        if len(lengths) != 1 or not re.fullmatch("[0-9]{1,19}", lengths[0]) or "Transfer-Encoding" in self.headers:
+            return self.reply({"error": "Некорректный размер CSV."}, 400)
+        length = int(lengths[0])
+        if not 0 < length <= single_date.MAX_UPLOAD:
+            return self.reply({"error": single_date.UPLOAD_MESSAGE}, 413)
+        if not WORKSPACE_WRITE.acquire(blocking=False):
             return self.reply({"error": "Дождитесь окончания текущего расчёта."}, 409)
-        with NamedTemporaryFile(dir=DATA, suffix=".csv", delete=False) as upload:
-            path = Path(upload.name)
+        resources = ExitStack()
         try:
-            with path.open("wb") as stream:
+            bank_archive.check_space(DATA, length)
+            stage, leases = resources.enter_context(bank_archive.staging(DATA))
+            path = stage / "input.csv"
+            with path.open("xb") as upload:
                 while length:
                     block = self.rfile.read(min(length, 1024 * 1024))
                     if not block:
                         raise ValueError("CSV загружен не полностью.")
-                    stream.write(block)
+                    upload.write(block)
                     length -= len(block)
+                    if length % (64 * 1024**2) < len(block):
+                        bank_archive.check_space(DATA, length)
+        except Exception as error:
+            WORKSPACE_WRITE.release()
+            resources.close()
+            if isinstance(error, (TimeoutError, ConnectionError)):
+                raise ValueError("Загрузка прервалась. Отправьте CSV повторно.") from error
+            if isinstance(error, OSError):
+                return self.reply({"error": "Не удалось записать CSV. Проверьте место на диске."}, 507)
+            raise
 
-            def task(update):
-                try:
-                    return single_date.calculate_file(path, DATA, flows_only=flows_only, progress=update)
-                finally:
-                    path.unlink(missing_ok=True)
+        def task(update):
+            try:
+                return single_date.calculate_file(path, DATA, flows_only=flows_only, progress=update,
+                                                  retain_failure=True, staging=stage, leases=leases)
+            finally:
+                resources.close()
 
-            job = start_job(task, "CSV загружен", bank=True)
+        try:
+            job = start_job(task, "CSV загружен", bank=True, reserved=True)
         except Exception:
-            path.unlink(missing_ok=True)
+            resources.close()
             raise
         self.reply({"job": job}, 202)
 
-    def bank_download(self, folder, name, fmt):
+    def bank_download(self, folder, name, fmt, params):
         meta = bank_store.read_meta(folder)
         if meta["flowsOnly"] and name.startswith("discounted_"):
             raise FileNotFoundError
-        path = folder / ("errors.csv" if name == "errors" else name + ".parquet")
-        direct = name == "errors" or (fmt == "parquet" and name != "discounted_cashflows")
+        legacy_errors = name == "errors" and not (folder / "errors.parquet").exists()
+        if legacy_errors and fmt != "csv":
+            raise FileNotFoundError
+        path = folder / ("errors.csv" if legacy_errors else name + ".parquet")
+        if name == "rejected":
+            if not (folder / "errors.parquet").is_file() or not (folder / "source.parquet").is_file():
+                raise FileNotFoundError
+        elif name == "discounted_cashflows":
+            if not (folder / "curves.json").is_file():
+                raise FileNotFoundError
+        elif not path.is_file():
+            raise FileNotFoundError
+        direct = legacy_errors or (fmt == "parquet" and not params and name not in ("discounted_cashflows", "rejected"))
         size = path.stat().st_size if direct else None
         self.close_connection = True
         chunked = not direct and self.request_version == "HTTP/1.1"
         if chunked:
             self.protocol_version = "HTTP/1.1"
         self.send_response(200)
-        self.send_header("Content-Type", "application/vnd.apache.parquet" if fmt == "parquet" else "text/csv; charset=utf-8")
+        self.send_header("Content-Type", {"zip": "application/zip", "parquet": "application/vnd.apache.parquet",
+                                          "csv": "text/csv; charset=utf-8"}[fmt])
         self.send_header("Content-Disposition", f'attachment; filename="{name}.{fmt}"')
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -1029,10 +1074,7 @@ class Handler(BaseHTTPRequestHandler):
                     shutil.copyfileobj(source, self.wfile, length=1024 * 1024)
             else:
                 stream = ChunkStream(self.wfile) if chunked else self.wfile
-                if fmt == "csv":
-                    bank_store.write_csv(folder, name, stream)
-                else:
-                    bank_store.write_discounted_parquet(folder, stream)
+                bank_export.write(folder, name, fmt, stream, params)
                 if chunked:
                     self.wfile.write(b"0\r\n\r\n")
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
@@ -1133,6 +1175,7 @@ class SpectrumHTTPServer(ThreadingHTTPServer):
 def serve(bind, port):
     DATA.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    bank_archive.clean_interrupted(DATA)
     available_backup()
     with SpectrumHTTPServer((bind, port), Handler) as application:
         print(f"Спектр открыт на http://127.0.0.1:{application.server_port}", flush=True)

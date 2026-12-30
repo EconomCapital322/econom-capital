@@ -1,0 +1,11 @@
+﻿deal_id;currency_id;report_dttm;deal_dttm;maturity_dttm;current_principal_amt;discriminator;rate_type_cd;interest_rate;day_convention_cd;accrued_interest;side;principal_payment;regular_payment_rule_period_cd;regular_payment_rule_start_dttm;base_indicator;interest_payment;sub_rate_type_cd;sub_interest_rate;sub_float_indicator;sub_base_indicator_rate;sub_payment_rule_period_cd;sub_repricing_rule_start_dttm;sub_repricing_rule_period_cd;prepayment_schedule;repricing_dttm_schedule
+001;RUB;2026-09-30;2026-09-01;2027-01-30;36500;SIMPLE;FIXED;0.1;ACT/365;0;ASSET;;;;;;;;;;;;;;
+2;RUB;2026-09-30;2026-09-01;2027-01-30;36500;SIMPLE;FIXED;0;ACT/365;0;LIABILITY;;;;;;;;;;;;;;
+3;RUB;2026-09-30;2026-09-01;2027-01-30;36500;ANN;FIXED;0.1;ACT/365;0;ASSET;;1M;2026-10-30;;;;;;;;;;;
+4;RUB;2026-09-30;2026-09-01;2027-01-30;36500;RGM;FIXED;0.1;ACT/365;0;ASSET;;1M;2026-10-30;;;;;;;;;;;
+8;USD;2026-09-30;2026-09-01;2027-01-30;36500;SIMPLE;FIXED;0.1;ACT/365;0;ASSET;;;;;;;;;;;;;;
+9;RUB;2026-09-30;2026-09-01;2027-02-30;36500;SIMPLE;FIXED;0.1;ACT/365;0;ASSET;;;;;;;;;;;;;;
+10;RUB;2026-09-30;2026-09-01;2027-01-30;36500;SIMPLE;FIXED;0.1;ACT/365;0;ASSET;2027-01-30,40000;;;;;;;;;;;;;
+11;RUB;2026-09-30;2026-09-01;2027-01-30;36500;SIMPLE;FIXED;0.1;ACT/365;0;ASSET;;;;;;;;;;;;;;
+011;RUB;2026-09-30;2026-09-01;2027-01-30;36500;SIMPLE;FIXED;0.1;ACT/365;0;ASSET;;;;;;;;;;;;;;
+;RUB;2026-09-30;2026-09-01;2027-01-30;36500;SIMPLE;FIXED;0.1;ACT/365;0;ASSET;;;;;;;;;;;;;;
