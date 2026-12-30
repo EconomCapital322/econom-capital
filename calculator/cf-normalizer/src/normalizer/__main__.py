@@ -10,6 +10,7 @@ import shutil
 from pathlib import Path
 import subprocess
 import sys
+from time import perf_counter
 
 import polars as pl
 import pyarrow as pa
@@ -35,7 +36,13 @@ def write_errors(output_dir, quarantine, kernel=None):
     with path.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(("deal_id", "stage", "error_code"))
-        writer.writerows((key, "normalization", code) for key, code in quarantine.iter_rows())
+        if isinstance(quarantine, Path):
+            with quarantine.open(encoding="utf-8", newline="") as inp:
+                rows = csv.reader(inp)
+                next(rows)
+                writer.writerows((key, "normalization", code) for key, code in rows)
+        else:
+            writer.writerows((key, "normalization", code) for key, code in quarantine.iter_rows())
         if kernel is not None:
             with kernel.open(encoding="utf-8", newline="") as inp:
                 writer.writerows((r["instrument_id"], "calculation", r["error_code"])
@@ -185,109 +192,139 @@ def main(argv: list[str] | None = None) -> int:
             args.output_dir.mkdir(parents=True, exist_ok=True)
             integration_status = args.output_dir / 'integration-status.json'
             set_integration_status('preparing')
-        source, manual_policy = read_manual_deal_with_policy(args.input) if args.manual else (read_csv(args.input), None)
-        field_sources = None
-        if args.deal_base is not None:
-            reference_path = args.deal_base.resolve()
-            if reference_path.suffix.lower() == ".xlsx":
-                reference, locations = read_assumptions(reference_path)
-            else:
-                reference, locations = read_csv(reference_path), None
-            source, field_sources = complete_from_reference(
-                source, reference, reference_path, strict_match=args.strict_deal_match, locations=locations
-            )
-        cli_policy = "legacy-excel" if args.excel_etalon else args.policy
-        if manual_policy is not None and manual_policy not in POLICIES:
-            raise ValueError(f"Неизвестная расчётная политика: {manual_policy}")
-        if cli_policy is not None and manual_policy is not None and cli_policy != manual_policy:
-            raise ValueError("Политики в JSON и CLI должны совпадать")
-        policy = cli_policy or manual_policy
-        if args.projection and (policy not in (None, "base") or not args.cfcore or not args.projection.is_file()):
-            parser.error("--projection требует файл, --cfcore и базовую политику")
-        if args.fixings and "base_indicator" in source.columns:
-            indices = {str(r["base_indicator"]).strip().upper() for r in source.iter_rows(named=True)
-                       if str(r.get("rate_type_cd")).strip().upper() == "FLOAT" and r["base_indicator"]}
-            if len(indices - {""}) > 1:
-                raise ValueError("Для --fixings разделите сделки по базовым индикаторам")
-        separate_report = args.risk_buckets or args.prepayment_model == "bvdpk"
-        extended = policy in (None, "base") and not separate_report
-        if args.projection and separate_report:
-            parser.error("--projection несовместим с отдельными отчётами 8-МР и БВДПК")
-        if args.product_rules and not extended:
-            parser.error("--product-rules требует расширенного расчёта v3")
-        if args.scenario_mode and (not extended or args.risk_coupons or
-                                   any(value is not None for _, value in prepayment_options)):
-            parser.error("--scenario-mode требует v3 и несовместим с отдельными расчётами 8-МР и БВДПК")
+        from normalizer import native
+
+        started = perf_counter()
+        metrics = {}
         rules = parse_product_rules(read_csv(args.product_rules)) if args.product_rules else None
-        rejected_positions = [] if args.web_portfolio else None
-        result = normalize_deals(source, use_external_fixings=args.fixings is not None,
-                                 rejected_positions=rejected_positions,
-                                 contractual_v2=policy == "contractual-v2",
-                                 contractual_v3=extended,
-                                 use_default_key_rate=args.fallback_fixings is not None,
-                                 product_rules=rules)
-        if args.scenario_mode:
-            from normalizer.scenarios import run_scenarios
-
-            if args.manual and not result.deals.is_empty():
-                instrument_id = int(result.deals["deal_id"][0])
-                if args.trace_deal is not None and args.trace_deal != instrument_id:
-                    raise ValueError("--trace-deal должен совпадать с instrument_id ручной сделки")
-                args.trace_deal = instrument_id
-            return run_scenarios(args, result, field_sources, flows_format=flows_format, write_errors=write_errors)
         output_dir = args.output_dir
-        output_dir.mkdir(parents=True, exist_ok=True)
-
-        if args.format in {"csv", "both"}:
-            path = write_csv(result.deals, output_dir / "normalized_deals.csv")
-            print(f"CSV: {path}")
-        if args.format in {"parquet", "both"}:
-            path = write_parquet(result.deals, output_dir / "normalized_deals.parquet")
-            print(f"Parquet: {path}")
-
-        if args.format == "arrow":
-            path = write_arrow(result.deals, output_dir / "normalized_deals.arrow")
-            print(f"Arrow IPC: {path}")
-
-        quarantine_path = write_quarantine(result.quarantine, output_dir / "quarantine.csv")
-        result.warnings.write_csv(output_dir / "warnings.csv")
-        if result.warnings.height:
-            print(f"Предупреждения: {result.warnings.height}. См. {output_dir / 'warnings.csv'}", file=sys.stderr)
-        write_errors(output_dir, result.quarantine)
-        if field_sources is not None:
-            field_sources_path = output_dir / "field_sources.csv"
-            field_sources.write_csv(field_sources_path)
-            print(f"Поля из базы: {field_sources.height}. Источники: {field_sources_path}")
-        print(f"Карантин: {quarantine_path}")
-        print(f"Обработано: {source.height}; принято: {result.deals.height}; отклонено: {result.quarantine.height}")
-
-        if args.web_portfolio:
-            if source.is_empty():
-                raise ValueError("CSV не содержит сделок. Добавьте строки после заголовка.")
-            source.write_parquet(output_dir / "source.parquet", compression="zstd", row_group_size=16384)
-            if rejected_positions:
-                pl.DataFrame({"position": rejected_positions}).write_parquet(output_dir / "positions.parquet")
-            if source.height != result.deals.height + result.quarantine.height:
-                raise ValueError("Не совпадает количество договоров после нормализации.")
-            if not result.deals.height:
+        if native.selected(args, rules):
+            bank = native.run(args.input, output_dir, args.cfcore, bool(rules))
+            metrics = bank.metrics
+            accepted, rejected = bank.count, bank.rejected
+            quarantine = bank.path
+            write_errors(output_dir, quarantine)
+            if not accepted:
                 return 2
-            dates = result.deals["report_dttm"].unique().to_list()
+            dates = bank.deals.select(pl.col("report_dttm").unique().head(2)).collect().to_series().to_list()
             if len(dates) != 1:
                 raise ValueError("Нужна единая отчётная дата портфеля.")
-            report_date = date.fromisoformat(str(dates[0]))
-            (output_dir / "input_count.txt").write_text(str(source.height), encoding="ascii")
+            report_date = date.fromisoformat(dates[0])
+            (output_dir / "input_count.txt").write_text(str(accepted + rejected), encoding="ascii")
+            projection_input = bank.deals
+            extended, policy = True, args.policy
+        else:
+            source, manual_policy = read_manual_deal_with_policy(args.input) if args.manual else (read_csv(args.input), None)
+            metrics["csv"] = perf_counter() - started
+            field_sources = None
+            if args.deal_base is not None:
+                reference_path = args.deal_base.resolve()
+                if reference_path.suffix.lower() == ".xlsx":
+                    reference, locations = read_assumptions(reference_path)
+                else:
+                    reference, locations = read_csv(reference_path), None
+                source, field_sources = complete_from_reference(
+                    source, reference, reference_path, strict_match=args.strict_deal_match, locations=locations
+                )
+            cli_policy = "legacy-excel" if args.excel_etalon else args.policy
+            if manual_policy is not None and manual_policy not in POLICIES:
+                raise ValueError(f"Неизвестная расчётная политика: {manual_policy}")
+            if cli_policy is not None and manual_policy is not None and cli_policy != manual_policy:
+                raise ValueError("Политики в JSON и CLI должны совпадать")
+            policy = cli_policy or manual_policy
+            if args.projection and (policy not in (None, "base") or not args.cfcore or not args.projection.is_file()):
+                parser.error("--projection требует файл, --cfcore и базовую политику")
+            if args.fixings and "base_indicator" in source.columns:
+                indices = {str(r["base_indicator"]).strip().upper() for r in source.iter_rows(named=True)
+                           if str(r.get("rate_type_cd")).strip().upper() == "FLOAT" and r["base_indicator"]}
+                if len(indices - {""}) > 1:
+                    raise ValueError("Для --fixings разделите сделки по базовым индикаторам")
+            separate_report = args.risk_buckets or args.prepayment_model == "bvdpk"
+            extended = policy in (None, "base") and not separate_report
+            if args.projection and separate_report:
+                parser.error("--projection несовместим с отдельными отчётами 8-МР и БВДПК")
+            if args.product_rules and not extended:
+                parser.error("--product-rules требует расширенного расчёта v3")
+            if args.scenario_mode and (not extended or args.risk_coupons or
+                                       any(value is not None for _, value in prepayment_options)):
+                parser.error("--scenario-mode требует v3 и несовместим с отдельными расчётами 8-МР и БВДПК")
+            rejected_positions = [] if args.web_portfolio else None
+            validating = perf_counter()
+            result = normalize_deals(source, use_external_fixings=args.fixings is not None,
+                                     rejected_positions=rejected_positions,
+                                     contractual_v2=policy == "contractual-v2",
+                                     contractual_v3=extended,
+                                     use_default_key_rate=args.fallback_fixings is not None,
+                                     product_rules=rules)
+            metrics["validate"] = perf_counter() - validating
+            if args.scenario_mode:
+                from normalizer.scenarios import run_scenarios
+
+                if args.manual and not result.deals.is_empty():
+                    instrument_id = int(result.deals["deal_id"][0])
+                    if args.trace_deal is not None and args.trace_deal != instrument_id:
+                        raise ValueError("--trace-deal должен совпадать с instrument_id ручной сделки")
+                    args.trace_deal = instrument_id
+                return run_scenarios(args, result, field_sources, flows_format=flows_format, write_errors=write_errors)
+            output_dir.mkdir(parents=True, exist_ok=True)
+
+            if args.format in {"csv", "both"}:
+                path = write_csv(result.deals, output_dir / "normalized_deals.csv")
+                print(f"CSV: {path}")
+            if args.format in {"parquet", "both"}:
+                path = write_parquet(result.deals, output_dir / "normalized_deals.parquet")
+                print(f"Parquet: {path}")
+
+            if args.format == "arrow":
+                path = write_arrow(result.deals, output_dir / "normalized_deals.arrow")
+                print(f"Arrow IPC: {path}")
+
+            quarantine_path = write_quarantine(result.quarantine, output_dir / "quarantine.csv")
+            result.warnings.write_csv(output_dir / "warnings.csv")
+            if result.warnings.height:
+                print(f"Предупреждения: {result.warnings.height}. См. {output_dir / 'warnings.csv'}", file=sys.stderr)
+            write_errors(output_dir, result.quarantine)
+            if field_sources is not None:
+                field_sources_path = output_dir / "field_sources.csv"
+                field_sources.write_csv(field_sources_path)
+                print(f"Поля из базы: {field_sources.height}. Источники: {field_sources_path}")
+            print(f"Карантин: {quarantine_path}")
+            print(f"Обработано: {source.height}; принято: {result.deals.height}; отклонено: {result.quarantine.height}")
+
+            if args.web_portfolio:
+                if source.is_empty():
+                    raise ValueError("CSV не содержит сделок. Добавьте строки после заголовка.")
+                source.write_parquet(output_dir / "source.parquet", compression="zstd", row_group_size=16384)
+                if rejected_positions:
+                    pl.DataFrame({"position": rejected_positions}).write_parquet(output_dir / "positions.parquet")
+                if source.height != result.deals.height + result.quarantine.height:
+                    raise ValueError("Не совпадает количество договоров после нормализации.")
+                if not result.deals.height:
+                    return 2
+                dates = result.deals["report_dttm"].unique().to_list()
+                if len(dates) != 1:
+                    raise ValueError("Нужна единая отчётная дата портфеля.")
+                report_date = date.fromisoformat(str(dates[0]))
+                (output_dir / "input_count.txt").write_text(str(source.height), encoding="ascii")
+            accepted, rejected = result.deals.height, result.quarantine.height
+            quarantine = result.quarantine
+            projection_input = result.deals.lazy()
+        if args.web_portfolio and os.getenv("SPECTRUM_PROFILE_NORMALIZER") == "1":
+            metrics["normalize"] = perf_counter() - started
+            (output_dir / "timings.json").write_text(json.dumps(metrics), encoding="utf-8")
         client = None
         curve_result = None
         curve_reference = None
         if args.curves_url:
-            if result.quarantine.height and not args.web_portfolio:
-                set_integration_status('failed', reason='NORMALIZER_QUARANTINE', rejected=result.quarantine.height)
+            if rejected and not args.web_portfolio:
+                set_integration_status('failed', reason='NORMALIZER_QUARANTINE', rejected=rejected)
                 print(f"Для оценки нужен полный портфель. См. {quarantine_path}", file=sys.stderr)
                 return 2
-            dates = result.deals['report_dttm'].unique().to_list()
-            if len(dates) != 1:
-                raise ValueError('Для получения кривых нужен непустой набор сделок с одной отчётной датой.')
-            report_date = date.fromisoformat(str(dates[0]))
+            if not args.web_portfolio:
+                dates = result.deals['report_dttm'].unique().to_list()
+                if len(dates) != 1:
+                    raise ValueError('Для получения кривых нужен непустой набор сделок с одной отчётной датой.')
+                report_date = date.fromisoformat(str(dates[0]))
             client = CurvesClient(args.curves_url, wait_seconds=args.curves_wait)
             curve_result, raw = client.result(report_date)
             curve_reference = save_curves(output_dir / 'curves', curve_result, raw, args.curve_scenario)
@@ -304,7 +341,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("--trace-deal должен совпадать с instrument_id ручной сделки")
             trace_deal = instrument_id
 
-        if (args.risk_buckets or args.prepayment_model == "bvdpk") and result.quarantine.height:
+        if (args.risk_buckets or args.prepayment_model == "bvdpk") and rejected:
             raise ValueError("Для расчёта риск-бакетов или БВДПК вход должен быть без карантина")
         if args.cfcore is not None:
             core_dir = output_dir / "core"
@@ -323,7 +360,7 @@ def main(argv: list[str] | None = None) -> int:
                 command.extend(["--parquet-compression", args.parquet_compression])
             projection, forecast = args.projection, None
             if extended and projection is None:
-                projection, forecast = prepare_projection(result.deals.lazy(), output_dir / "curves", client)
+                projection, forecast = prepare_projection(projection_input, output_dir / "curves", client)
             if projection:
                 command.extend(["--projection", str(projection.resolve())])
             if args.fixings is not None:
@@ -364,7 +401,7 @@ def main(argv: list[str] | None = None) -> int:
             if not returncode and forecast is not None:
                 record_projection(core_dir, forecast)
             if not returncode and (core_dir / "errors.csv").is_file():
-                write_errors(output_dir, result.quarantine, core_dir / "errors.csv")
+                write_errors(output_dir, quarantine, core_dir / "errors.csv")
             kernel_warnings = core_dir / "warnings.csv"
             if extended and not returncode and kernel_warnings.is_file():
                 with kernel_warnings.open("rb") as src:
@@ -382,7 +419,7 @@ def main(argv: list[str] | None = None) -> int:
                     set_integration_status('failed', reason='CFCORE_NO_VALID_DEALS')
                     return 2
                 if (manifest['deals_failed'] and not args.web_portfolio) or (
-                        manifest['deals_ok'] + manifest['deals_failed'] != result.deals.height):
+                        manifest['deals_ok'] + manifest['deals_failed'] != accepted):
                     set_integration_status('failed', reason='CFCORE_INCOMPLETE', rejected=manifest['deals_failed'])
                     print(f"Оценка отменена. См. {core_dir / 'errors.csv'}", file=sys.stderr)
                     return 2

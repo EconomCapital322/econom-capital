@@ -1,4 +1,7 @@
 #include "cfcore/portfolio.hpp"
+#ifdef CFCORE_PORTFOLIO
+#include "bank.hpp"
+#endif
 #include <algorithm>
 #include <charconv>
 #include <cctype>
@@ -399,13 +402,16 @@ bool write_risk_allocation(FILE* file, const RiskAllocation& row, Accumulator& t
 }
 
 int run_cli(std::span<const std::string> argv) {
+#ifdef CFCORE_PORTFOLIO
+    if (argv.size() >= 2 && argv[1] == "--normalize-bank") return bank::run(argv.subspan(2));
+#endif
     if (argv.size() == 2 && argv[1] == "--features") {
 #ifdef CFCORE_PORTFOLIO
         constexpr auto has_portfolio = "true";
 #else
         constexpr auto has_portfolio = "false";
 #endif
-        std::printf("{\"portfolio\":%s,\"arrow\":%s,\"parquet\":%s,\"arrow_stream\":%s}\n",
+        std::printf("{\"bank_v3\":%s,\"portfolio\":%s,\"arrow\":%s,\"parquet\":%s,\"arrow_stream\":%s}\n", has_portfolio,
                     has_portfolio, columnar_available() ? "true" : "false", columnar_available() ? "true" : "false",
                     columnar_available() ? "true" : "false");
         return 0;

@@ -50,6 +50,14 @@ elseif(CFCORE_REQUIRE_PORTFOLIO)
 endif()
 
 add_executable(cfcore_cli cli/main.cpp cli/prepayment_cli.cpp)
+if(CFCORE_WITH_ARROW AND MPDEC_INCLUDE AND MPDEC_CPP AND MPDEC_C)
+  set(BANK_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../cf-normalizer/native)
+  add_library(cf_bank STATIC ${BANK_DIR}/bank.cpp ${BANK_DIR}/pipeline.cpp)
+  target_include_directories(cf_bank PUBLIC ${BANK_DIR} PRIVATE include)
+  target_include_directories(cf_bank SYSTEM PRIVATE ${MPDEC_INCLUDE})
+  target_link_libraries(cf_bank PRIVATE cfcore_options ${CFCORE_COLUMNAR_LIBRARIES} ${MPDEC_CPP} ${MPDEC_C})
+  target_link_libraries(cfcore_cli PRIVATE cf_bank)
+endif()
 set_target_properties(cfcore_cli PROPERTIES OUTPUT_NAME cfcore)
 target_link_libraries(cfcore_cli PRIVATE cfcore)
 if(MINGW)
@@ -58,6 +66,13 @@ endif()
 
 if(NOT BUILD_TESTING)
   return()
+endif()
+
+if(TARGET cf_bank)
+  add_executable(cf_bank_test ${BANK_DIR}/test_bank.cpp)
+  target_include_directories(cf_bank_test PRIVATE include)
+  target_link_libraries(cf_bank_test PRIVATE cf_bank cfcore_options)
+  add_test(NAME Bank.Terms COMMAND cf_bank_test)
 endif()
 
 # Сначала ищем установленный GoogleTest, иначе скачиваем.

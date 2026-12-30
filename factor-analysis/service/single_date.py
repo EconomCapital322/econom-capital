@@ -79,6 +79,32 @@ def calculate(text, data, *, flows_only=False, progress=lambda *_: None):
         return calculate_file(source, data, flows_only=flows_only, progress=progress)
 
 
+def wait_for_bank(proc, out, progress, native):
+    deadline = monotonic() + 7200
+    last = None
+    while True:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(proc.args, 7200)
+        try:
+            return proc.communicate(timeout=min(remaining, 1) if native else remaining)
+        except subprocess.TimeoutExpired:
+            if not native:
+                raise
+        # These markers are written only after the preceding stage has succeeded.
+        if (out / "core").is_dir():
+            stage = "Рассчитываем денежные потоки"
+        elif (out / "input_count.txt").exists():
+            stage = "Подготавливаем ставки и параметры расчёта"
+        elif (out / "source.parquet").exists():
+            stage = "Проверяем договоры и формируем карантин"
+        else:
+            stage = "Читаем CSV и сохраняем исходные строки"
+        if stage != last:
+            progress(0, 1, stage)
+            last = stage
+
+
 def calculate_file(source, data, *, flows_only, progress=lambda *_: None, retain_failure=False,
                    staging=None, leases=()):
     start = monotonic()
@@ -95,7 +121,9 @@ def calculate_file(source, data, *, flows_only, progress=lambda *_: None, retain
                 "--product-rules", str(ROOT.parent / "calculator/examples/independent-subsidy.csv"),
                 "--fallback-fixings", str(ROOT.parent / "calculator/data/input/key_rate.csv")]
         args.append("--web-portfolio")
-        if threads := os.environ.get("SPECTRUM_CFCORE_THREADS"):
+        mode = os.getenv("SPECTRUM_NORMALIZER", "cpp") if features.get("bank_v3") else "python"
+        threads = os.getenv("SPECTRUM_CFCORE_THREADS") or ("4" if mode == "cpp" else None)
+        if threads:
             args.extend(["--threads", threads])
         accelerated = bool(features.get("portfolio"))
         if accelerated:
@@ -105,13 +133,18 @@ def calculate_file(source, data, *, flows_only, progress=lambda *_: None, retain
         if not flows_only:
             args += ["--curves-url", curves_url(), "--curve-scenario", "all", "--curves-wait", "70",
                      "--defer-discounting"]
-        env = {**os.environ, "PYTHONPATH": str(NORMALIZER)}
+        env = {**os.environ, "PYTHONPATH": str(NORMALIZER), "SPECTRUM_NORMALIZER": mode}
+        if mode == "cpp":
+            workers = int(env.get("SPECTRUM_NORMALIZER_THREADS") or threads)
+            if not 1 <= workers <= 64:
+                raise ValueError("Укажите от 1 до 64 потоков нормализации.")
+            env.setdefault("POLARS_MAX_THREADS", str(workers))
         env.pop("CURVES_API_URL", None)
         progress(0, 1, "Проверяем договоры и рассчитываем платежи")
         with subprocess.Popen(args, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
                               start_new_session=True, pass_fds=leases) as proc:
             try:
-                _, error = proc.communicate(timeout=7200)
+                _, error = wait_for_bank(proc, out, progress, mode == "cpp")
             except subprocess.TimeoutExpired:
                 if os.name == "nt":
                     proc.kill()
