@@ -1666,6 +1666,31 @@ const bankSample = 'deal_id;currency_id;report_dttm;deal_dttm;maturity_dttm;curr
     return `${id};RUB;2026-04-30;2025-01-01;${2027+id%4}-${String(id%12+1).padStart(2,'0')}-15;${50000+id*8200};SIMPLE;FIXED;${(.1+id%7/100).toFixed(2)};ACT/365;0;${id%5 ? 'ASSET' : 'LIABILITY'}`;
   }).join('\n');
 
+export function bankElapsed(started) {
+  const seconds = Math.max(0, Math.floor((Date.now() - started) / 1000));
+  return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+}
+
+export function bankProgress(run) {
+  const steps = [['upload', run.upload ? 'Загрузка' : 'Подготовка'], ['validate', 'Проверка']];
+  if (!run.flowsOnly) steps.push(['curves', 'Кривые']);
+  steps.push(['compute', run.flowsOnly ? 'Платежи' : 'Платежи и PV'], ['index', 'Итоги']);
+  const { phase, done, total, message } = run;
+  const current = steps.findIndex(([key]) => key === phase);
+  const measured = Number.isSafeInteger(total) && total > 0 && Number.isSafeInteger(done) && done >= 0 && done <= total;
+  return `<section class="integration-progress bc-progress" aria-label="Ход расчёта портфеля">
+    <div class="progress-caption"><strong>Этап ${current + 1} из ${steps.length}</strong>
+      <span role="timer">Прошло <b data-bank-time>${bankElapsed(run.started)}</b></span></div>
+    <h2>${esc(message)}</h2>
+    <ol>${steps.map(([, title], i) => `<li class="${i < current ? 'done' : i === current ? 'active' : ''}"
+      ${i === current ? 'aria-current="step"' : ''}><span>${i < current ? icon('check') : i + 1}</span>${title}</li>`).join('')}</ol>
+    <progress aria-label="Готовность текущего этапа" ${measured ? `max="${total}" value="${done}"` : ''}></progress>
+    ${measured ? `<div class="progress-caption"><span>${phase === 'validate' ? 'Строк' : 'Сделок'} обработано ${n(done)} из ${n(total)}</span>
+      <strong>${Math.floor(100 * done / total)}% этапа</strong></div>` : ''}
+    ${run.reconnecting ? '<p class="note">Связь прервалась. Восстанавливаем статус. Повторно загружать файл не нужно.</p>' : ''}
+  </section>`;
+}
+
 function bankCalculator(state) {
   const work = state.workspace;
 
@@ -1703,7 +1728,7 @@ function bankCalculator(state) {
         </details>
       </section></aside>
     </div></div>
-    <div id="bank-feedback" role="status">${state.bankBusy ? esc(state.bankProgress || 'Рассчитываем потоки…') : esc(state.bankError || '')}
+    <div id="bank-feedback" role="status">${state.bankBusy ? bankProgress(state.bankRun) : esc(state.bankError || '')}
       ${state.bankIssues?.length ? issueTable(state.bankIssues) : ''}
     </div>
 

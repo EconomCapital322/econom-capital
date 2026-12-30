@@ -5,6 +5,7 @@
 """
 
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 import re
 
@@ -455,6 +456,7 @@ def normalize_deals(
     use_default_key_rate: bool = False, contractual_v3: bool = False,
     product_rules: dict[tuple[str, str], tuple[str, str, str]] | None = None,
     rejected_positions: list[int] | None = None,
+    progress: Callable[[int, int], None] | None = None,
 ) -> NormalizationResult:
     """Нормализовать таблицу reader.read_csv в память, не вычисляя CF.
 
@@ -511,6 +513,9 @@ def normalize_deals(
             if rejected_positions is not None:
                 rejected_positions.append(position)
             rejected.append({"deal_id": _cell(row, "deal_id") or None, "reason_code": exc.code})
+
+        if progress and ((position + 1) % 8192 == 0 or position + 1 == deals.height):
+            progress(position + 1, deals.height)
 
     if accepted or not batches:
         batches.append(pl.DataFrame(accepted, schema=text_schema))

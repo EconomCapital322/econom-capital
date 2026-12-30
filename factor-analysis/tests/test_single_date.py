@@ -53,6 +53,21 @@ class SingleDateTest(unittest.TestCase):
             self.assertEqual({row[1]: Decimal(row[2]) for row in rows},
                              {'INTEREST': sign * 320, 'CLOSE': sign * 36500})
 
+    def test_progress_counts_input_then_valid_contracts_then_index(self):
+        updates = []
+        text = HEADER + ''.join(f"{i};{FIXED}ASSET;\n" for i in range(1, 16386))
+        text += f"16386;{FIXED.replace('RUB', 'USD')}ASSET;\n"
+        result = bank.calculate(text, self.root, flows_only=True,
+                                progress=lambda done, total, msg, phase: updates.append((phase, done, total)))
+        self.assertEqual(result["rejectedDeals"], 1)
+        self.assertEqual(list(dict.fromkeys(u[0] for u in updates)), ["validate", "compute", "index"])
+        self.assertIn(("validate", 8192, 16386), updates)
+        self.assertIn(("validate", 16386, 16386), updates)
+        self.assertIn(("compute", 16384, 16385), updates)
+        self.assertIn(("compute", 16385, 16385), updates)
+        self.assertEqual(updates[-1], ("index", 16385, 16385))
+        self.assertFalse(list(self.root.rglob("progress.log")))
+
     def test_legacy_unsided_snapshot_requires_recalculation(self):
         (self.root / 'deal_summary.csv').write_text('instrument_id\n1\n')
         (self.root / 'dates.json').write_text('{"1":"2023-12-31"}')

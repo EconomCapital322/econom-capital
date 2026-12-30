@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import { bars, displayNumber, gapAmount, lineChart, numberMarkup, signedDecimal, waterfall } from '../src/studio/charts.mjs';
-import { dateCountLabel, driverReading } from '../src/studio/views.mjs';
+import { bankProgress, dateCountLabel, driverReading } from '../src/studio/views.mjs';
 import { structurePanel } from '../src/studio/balance.mjs';
 
 const read = (file) => readFileSync(new URL('../' + file, import.meta.url), 'utf8');
@@ -197,4 +197,15 @@ test('overview distinguishes offsets, uploaded observations and unexplained ML c
   const ml = { ...report, mode: 'ml', residual: 0, factors: [{ key: '<rate>', value: -40 }] };
   assert.match(driverReading({ report: ml }), /Новые наблюдения .*Фактор «&lt;rate&gt;»/);
   assert.match(driverReading({ report: { ...ml, change: 280, residual: 200 } }), /Необъяснённый остаток/);
+});
+
+test('bank progress counts only applicable stages and never guesses a percentage', () => {
+  const run = { started: Date.now(), upload: true, phase: 'curves', message: 'Кривые', done: 0, total: 0 };
+  const full = bankProgress(run);
+  assert.match(full, /Этап 3 из 5/);
+  assert.doesNotMatch(full, /<progress[^>]*value=|% этапа/);
+  const flows = bankProgress({...run, flowsOnly: true, phase: 'compute', message: 'Платежи', done: 2, total: 3});
+  assert.match(flows, /Этап 3 из 4/);
+  assert.match(flows, /66% этапа/);
+  assert.doesNotMatch(flows, /Кривые|PV/);
 });

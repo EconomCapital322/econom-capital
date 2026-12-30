@@ -1100,6 +1100,20 @@ dialog[data-closing]::backdrop { opacity: 0; transition: opacity var(--motion-ex
   font-variant-numeric: tabular-nums;
 }
 .bank-calculator [hidden] {display:none!important}
+.bc-progress {display:grid;gap:12px;padding:clamp(16px,3vw,26px);border-radius:18px;margin:0}
+.bc-progress h2 {margin:0;font-size:clamp(18px,2vw,24px)}
+.bc-progress ol {margin:4px 0;gap:10px 24px}
+.bc-progress li,.bc-progress .progress-caption {font-size:14px}
+.bc-progress li.active {color:var(--ink);font-weight:700}
+.bc-progress progress {height:9px}
+.bc-progress .note {margin:0}
+@container bank (max-width: 520px) {
+  .bc-progress ol {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .bc-progress li,.bc-progress .progress-caption {font-size:13px}
+}
+@media (prefers-reduced-motion: reduce) {
+  .bc-progress progress:indeterminate {animation:none}
+}
 .bc-grid {display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:18px}
 .bc-overview {grid-template-columns:minmax(0,2fr) minmax(260px,1fr)}
 .bc-grid > *, .bc-tools > *, .bc-start {min-width:0}

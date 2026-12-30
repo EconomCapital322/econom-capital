@@ -7,6 +7,7 @@ from datetime import date
 from pathlib import Path
 import os
 import signal
+import time
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -79,6 +80,53 @@ def calculate(text, data, *, flows_only=False, progress=lambda *_: None):
         return calculate_file(source, data, flows_only=flows_only, progress=progress)
 
 
+def _run_normalizer(args, env, folder, flows_only, progress, leases):
+    # Both processes flush count-only markers to stdout. Tail a separate file
+    # descriptor so a slow observer cannot fill a pipe and stall the calculator.
+    trace = folder / "progress.log"
+    count = 0
+    compute = "Рассчитываем платежи" if flows_only else "Рассчитываем платежи и PV по 7 кривым"
+
+    def drain(reader):
+        nonlocal count
+        while True:
+            pos = reader.tell()
+            line = reader.readline()
+            if not line.endswith(b"\n"):
+                reader.seek(pos)
+                return
+            match line.split():
+                case [b"SPECTRUM_VALIDATE", done, total] if done.isdigit() and total.isdigit():
+                    progress(int(done), int(total), "Проверяем и нормализуем сделки", "validate")
+                case [b"SPECTRUM_CURVES"]:
+                    progress(0, 0, "Загружаем кривые и готовим ставки", "curves")
+                case [b"SPECTRUM_COMPUTE", total] if total.isdigit():
+                    count = int(total)
+                    progress(0, count, compute, "compute")
+                case [b"SPECTRUM_BATCH", done] if count and done.isdigit() and int(done) <= count:
+                    progress(int(done), count, compute if int(done) < count else "Завершаем запись платежей", "compute")
+
+    env["SPECTRUM_JOB_PROGRESS"] = "1"
+    with trace.open("wb") as writer, trace.open("rb") as reader, subprocess.Popen(
+            args, env=env, stdout=writer, stderr=subprocess.PIPE, text=True, start_new_session=True, pass_fds=leases) as proc:
+        deadline = time.monotonic() + 7200
+        while True:
+            try:
+                _, error = proc.communicate(timeout=0.4)
+            except subprocess.TimeoutExpired:
+                if time.monotonic() >= deadline:
+                    if os.name == "nt":
+                        proc.kill()
+                    else:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    proc.communicate()
+                    raise ValueError("Расчёт превысил два часа. Проверьте кривые или уменьшите файл.") from None
+                drain(reader)
+            else:
+                drain(reader)
+                return proc.returncode, error
+
+
 def calculate_file(source, data, *, flows_only, progress=lambda *_: None, retain_failure=False,
                    staging=None, leases=()):
     start = monotonic()
@@ -107,18 +155,8 @@ def calculate_file(source, data, *, flows_only, progress=lambda *_: None, retain
                      "--defer-discounting"]
         env = {**os.environ, "PYTHONPATH": str(NORMALIZER)}
         env.pop("CURVES_API_URL", None)
-        progress(0, 1, "Проверяем договоры и рассчитываем платежи")
-        with subprocess.Popen(args, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-                              start_new_session=True, pass_fds=leases) as proc:
-            try:
-                _, error = proc.communicate(timeout=7200)
-            except subprocess.TimeoutExpired:
-                if os.name == "nt":
-                    proc.kill()
-                else:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                proc.communicate()
-                raise ValueError("Расчёт превысил два часа. Проверьте кривые или уменьшите файл.") from None
+        progress(0, 0, "Читаем CSV и проверяем столбцы", "validate")
+        returncode, error = _run_normalizer(args, env, folder, flows_only, progress, leases)
         errors = out / "errors.csv"
         rejection = PortfolioRejected(errors) if errors.exists() else None
         manifest_path = out / "core/run_manifest.json"
@@ -137,7 +175,7 @@ def calculate_file(source, data, *, flows_only, progress=lambda *_: None, retain
                     bank_archive.publish(out, result, destination, meta, rejection, records, REASONS, start)
                     rejection.archive = token
                 raise rejection
-        if proc.returncode:
+        if returncode:
             detail = next((line for line in error.splitlines() if line.startswith("Ошибка:")), "")
             if "No space left" in error:
                 raise ValueError("Недостаточно места для расчёта. Удалите ненужные результаты.")
@@ -156,9 +194,13 @@ def calculate_file(source, data, *, flows_only, progress=lambda *_: None, retain
             raise ValueError("Не совпадает количество рассчитанных и отклонённых договоров.")
         result = folder / "result"
         result.mkdir()
-        progress(0, manifest["deals_ok"], "Собираем сводку и индексируем платежи")
+
+        def index_progress(done, total, _message=None):
+            progress(done, total, "Собираем сводку и индексируем сделки", "index")
+
+        index_progress(0, manifest["deals_ok"])
         bank_archive.check_space(data)
-        bank_store.create(out, result, manifest, flows_only, progress, accelerated=accelerated)
+        bank_store.create(out, result, manifest, flows_only, index_progress, accelerated=accelerated)
         bank_archive.check_space(data)
         meta = bank_store.read_meta(result)
         meta.update(totalDeals=total, rejectedDeals=rejected, issues=rejection.issues,

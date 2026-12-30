@@ -605,6 +605,10 @@ int run_cli(std::span<const std::string> argv) {
             output_seconds += std::chrono::duration<double>(
                 std::chrono::steady_clock::now() - output_started).count();
         };
+        // Only the web subprocess opts into these flushed, count-only records.
+        const char* progress = std::getenv("SPECTRUM_JOB_PROGRESS");
+        const bool report_progress = progress && std::strcmp(progress, "1") == 0;
+        size_t processed = 0;
         std::future<std::unique_ptr<InputBatch>> next_input;
         std::future<void> output;
         try {
@@ -625,6 +629,11 @@ int run_cli(std::span<const std::string> argv) {
                 auto result = run_portfolio(current->deals, current->arena, policy, options);
                 compute_seconds += std::chrono::duration<double>(
                     std::chrono::steady_clock::now() - compute_started).count();
+                if (report_progress) {
+                    processed += current->deals.size() + current->errors.size();
+                    std::printf("SPECTRUM_BATCH %zu\n", processed);
+                    std::fflush(stdout);
+                }
                 // At most one output batch and one next input may be in flight.
                 // Waiting here bounds retained results even if the disk is slow.
                 if (output.valid()) output.get();

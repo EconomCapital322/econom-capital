@@ -2032,9 +2032,35 @@ test('bank CSV shows signed cash flows, per-deal rejection reasons and the disco
       assert.equal(await page.locator('#demo-builder[open]').count(), 0);
       await page.locator('#bank-upload button[type=submit]').click();
     };
+    // Hold the first status on a known batch, then resume the real job across
+    // a reload and a transient connection failure. The POST must be unique.
+    let uploads = 0;
+    page.on('request', request => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/portfolio') uploads++;
+    });
+    let reconnect = false;
+    await page.route('**/api/job/*', route => {
+      if (!reconnect) return route.fulfill({ json: {
+        state: 'running', phase: 'compute', message: 'Рассчитываем платежи и PV по 7 кривым',
+        done: 16384, total: 65536,
+      }});
+      return route.abort();
+    });
     await upload(csv.replace('2;RUB', '2;USD'));
+    const status = page.locator('#bank-feedback');
+    await status.getByText('Этап 4 из 5').waitFor();
+    assert.equal(await status.locator('progress').getAttribute('value'), '16384');
+    assert.match(await status.innerText(), /25% этапа/);
+    await page.reload();
+    await status.getByText('Этап 4 из 5').waitFor();
+    reconnect = true;
+    await status.getByText(/Связь прервалась/).waitFor();
+    await page.unroute('**/api/job/*');
     const issues = page.getByRole('table', {name: 'Ошибки сделок'});
     await page.getByText('Портфель рассчитан частично').waitFor();
+    assert.equal(uploads, 1);
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('spectrum-bank-job')), null);
+    assert.equal(await status.locator('progress').count(), 0);
     await page.getByText(/Причины отказов/).click();
     const errors = await page.request.get(await page.locator('#bank-results a[href$="errors.csv"]').getAttribute('href')
       .then(path => origin + path));

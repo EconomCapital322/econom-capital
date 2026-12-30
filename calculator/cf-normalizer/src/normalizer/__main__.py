@@ -172,6 +172,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.cfcore is not None and not args.cfcore.is_file():
         parser.error(f"исполняемый файл cfcore не найден: {args.cfcore}")
 
+    report_progress = args.web_portfolio and os.getenv("SPECTRUM_JOB_PROGRESS") == "1"
+
+    def validation_progress(done, total):
+        print(f"SPECTRUM_VALIDATE {done} {total}", flush=True)
+
     integration_status = None
 
     def set_integration_status(status, **fields):
@@ -220,12 +225,15 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--scenario-mode требует v3 и несовместим с отдельными расчётами 8-МР и БВДПК")
         rules = parse_product_rules(read_csv(args.product_rules)) if args.product_rules else None
         rejected_positions = [] if args.web_portfolio else None
+        if report_progress:
+            validation_progress(0, source.height)
         result = normalize_deals(source, use_external_fixings=args.fixings is not None,
                                  rejected_positions=rejected_positions,
                                  contractual_v2=policy == "contractual-v2",
                                  contractual_v3=extended,
                                  use_default_key_rate=args.fallback_fixings is not None,
-                                 product_rules=rules)
+                                 product_rules=rules,
+                                 progress=validation_progress if report_progress else None)
         if args.scenario_mode:
             from normalizer.scenarios import run_scenarios
 
@@ -288,6 +296,8 @@ def main(argv: list[str] | None = None) -> int:
             if len(dates) != 1:
                 raise ValueError('Для получения кривых нужен непустой набор сделок с одной отчётной датой.')
             report_date = date.fromisoformat(str(dates[0]))
+            if report_progress:
+                print("SPECTRUM_CURVES", flush=True)
             client = CurvesClient(args.curves_url, wait_seconds=args.curves_wait)
             curve_result, raw = client.result(report_date)
             curve_reference = save_curves(output_dir / 'curves', curve_result, raw, args.curve_scenario)
@@ -347,6 +357,8 @@ def main(argv: list[str] | None = None) -> int:
                     command.extend([name, str(value.resolve() if isinstance(value, Path) else value)])
             if policy is not None:
                 command.extend(["--policy", policy])
+            if report_progress:
+                print(f"SPECTRUM_COMPUTE {result.deals.height}", flush=True)
             print(f"Запуск cfcore; результаты: {core_dir}", flush=True)
             if args.arrow_stream:
                 process = subprocess.Popen(command, stdin=subprocess.PIPE)

@@ -531,9 +531,11 @@ def start_job(task, initial="Подготовка портфеля", *, bank=Fal
             del JOBS[item]
         JOBS[ident] = {"id": ident, "state": "running", "done": 0, "total": 1, "message": initial}
 
-    def update(done, total, message):
+    def update(done, total, message, phase=None):
         with LOCK:
             JOBS[ident].update(done=done, total=total, message=message)
+            if bank and phase:
+                JOBS[ident]["phase"] = phase
 
     def work():
         try:
@@ -889,16 +891,24 @@ class Handler(BaseHTTPRequestHandler):
                     WORKSPACE_WRITE.release()
                 return self.reply({"removedBytes": removed})
             if path == "/api/portfolio":
-                if not WORKSPACE_WRITE.acquire(blocking=False):
-                    return self.reply({"error": "Дождитесь окончания текущего расчёта."}, 409)
-                try:
+                def calculate_bank(update):
                     text = request.get("text")
                     if request.get("workspaceId"):
                         folder = run_folder(request["workspaceId"])
                         if load(folder)["source"] != "imported":
                             raise ValueError("Выберите банковский CSV.")
                         text = text_of(folder)
-                    return self.reply(single_date.calculate(text, DATA, flows_only=request.get("flowsOnly") is True))
+                    return single_date.calculate(text, DATA, flows_only=request.get("flowsOnly") is True,
+                                                 progress=update)
+
+                if request.get("background") is True:
+                    if WORKSPACE_WRITE.locked():
+                        return self.reply({"error": "Дождитесь окончания текущего расчёта."}, 409)
+                    return self.reply({"job": start_job(calculate_bank, bank=True)}, 202)
+                if not WORKSPACE_WRITE.acquire(blocking=False):
+                    return self.reply({"error": "Дождитесь окончания текущего расчёта."}, 409)
+                try:
+                    return self.reply(calculate_bank(lambda *_: None))
                 except single_date.PortfolioRejected as error:
                     return self.reply({"error": str(error), "issues": error.issues}, 400)
                 finally:

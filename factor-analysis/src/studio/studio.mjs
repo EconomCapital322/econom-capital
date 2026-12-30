@@ -7,7 +7,7 @@ import { installSelectMenus } from './select-menu.mjs';
 import { commandPalette } from './command-palette.mjs';
 import { animateContent, animatePage, captureIndicators, installPanels, motionAllowed, openPanel, requestClose, syncIndicators, transitionChart } from './motion.mjs';
 import { analysisChart, analysisPage, analysisTab, assistantConversation, assistantPanel, assistantStatus, researchStageLabel, comparisonPanel,
-  gapDetail, paymentChart, bankView, bucketView, bankPlot, codes, dataPage, defaultPortfolio, dealTable, driverReading, factorDetails, flowDialog, holdingsDateNote, holdingsOverview, instrumentResults, methodologyContent, metricName, pages, portfolioCurveNote, portfolioPage, reportChartTitles,
+  gapDetail, paymentChart, bankElapsed, bankProgress, bankView, bucketView, bankPlot, codes, dataPage, defaultPortfolio, dealTable, driverReading, factorDetails, flowDialog, holdingsDateNote, holdingsOverview, instrumentResults, methodologyContent, metricName, pages, portfolioCurveNote, portfolioPage, reportChartTitles,
   portfolioPreview, portfolioProgress, reportTabs, scenarioPage, snapshotUrl, servicesList, titleOf, uploadBox, deepSeekState } from './views.mjs';
 
 const main = document.querySelector('#content');
@@ -77,7 +77,7 @@ async function api(path, { body, signal, file } = {}) {
     if (signal?.aborted) throw error;
     if (timeout.aborted) throw new Error('Время ожидания ответа истекло. Проверьте соединение с сервером.');
     if (!response) throw new Error('Не удалось связаться с сервером «Спектра». Проверьте подключение.');
-    throw new Error(response.ok ? 'Сервер вернул некорректный ответ.' : `Сервис недоступен (HTTP ${response.status}). Повторите попытку.`);
+    throw Object.assign(new Error(response.ok ? 'Сервер вернул некорректный ответ.' : `Сервис недоступен (HTTP ${response.status}). Повторите попытку.`), { status: response.status });
   }
   if (!response.ok) {
     const error = new Error(result?.error || 'Сервер не выполнил запрос.');
@@ -1230,64 +1230,106 @@ studioScreen.addEventListener('change', async ({target}) => {
   }
 });
 
-function pendingBank() {
+const bankJobKey = 'spectrum-bank-job';
+
+function savedBankJob() {
   try {
-    const item = JSON.parse(sessionStorage.getItem('spectrum-bank-job'));
-    if (/^[a-f0-9]{32}$/.test(item?.job) && typeof item.name === 'string') return item;
-  } catch {}
+    const run = JSON.parse(sessionStorage.getItem(bankJobKey));
+    if (/^[a-f0-9]{32}$/.test(run?.id) && Number.isFinite(run.started)) {
+      const {id, started, flowsOnly, upload, name} = run;
+      return {id, started, flowsOnly, upload, name};
+    }
+  } catch { /* Storage is optional. */ }
+  return null;
 }
 
-async function calculateBank(form, pending = null) {
+function calculateBank(form) {
   if (state.bankBusy || state.generating) return;
-  const file = form?.elements.bankfile?.files[0];
-  const work = state.workspace;
-  const flowsOnly = document.getElementById('flows-only')?.checked;
+  const file = form.elements.bankfile?.files[0];
+  const upload = form.id === 'bank-upload';
+  const flowsOnly = document.getElementById('flows-only').checked;
+  return trackBank({ started: Date.now(), upload, flowsOnly, name: file?.name || state.workspace?.filename }, file);
+}
+
+async function trackBank(run, file) {
   ++bankRevision;
-  state.bankProgress = 'Загружаем CSV…';
   state.bankBusy = true;
   state.bankIssues = [];
   state.bankError = '';
   state.bankResult = null;
+  state.bankRun = run;
+  run.phase = run.id ? 'validate' : 'upload';
+  run.message = run.id ? 'Обновляем статус расчёта' : run.upload ? 'Загружаем CSV' : 'Открываем портфель';
+  const update = () => {
+    const feedback = document.getElementById('bank-feedback');
+    if (feedback) feedback.innerHTML = bankProgress(run);
+  };
+  const timer = setInterval(() => {
+    const clock = document.querySelector('[data-bank-time]');
+    if (clock) clock.textContent = bankElapsed(run.started);
+  }, 1000);
   if (state.route === 'portfolio') history.replaceState(null, '', '#portfolio');
   try {
-    if (form?.id === 'bank-upload' && !file?.size) throw new Error('Выберите CSV со сделками.');
-    if (file?.size > state.bankLimit) throw new Error('CSV превышает лимит сервера в '+state.bankLimit+' байт.');
-    render();
-    const name = pending?.name || file?.name || work?.filename || 'CSV';
-    let result = pending;
-    if (!result) {
-      result = file ? await api('/api/portfolio?flowsOnly=' + flowsOnly, {file}) :
-        await api('/api/portfolio', {body: { workspaceId: work.id, flowsOnly }});
-      if (result.job) {
-        try { sessionStorage.setItem('spectrum-bank-job', JSON.stringify({job:result.job,name})); } catch {}
-      }
+    if (!run.id) {
+      if (run.upload && !file?.size) throw new Error('Выберите CSV со сделками.');
+      if (file?.size > state.bankLimit) throw new Error('CSV превышает лимит сервера в '+state.bankLimit+' байт.');
+      render();
+      const { flowsOnly, started, upload, name } = run;
+      const response = upload ? await api('/api/portfolio?flowsOnly=' + flowsOnly, {file}) :
+        await api('/api/portfolio', {body: { workspaceId: state.workspace.id, flowsOnly, background: true }});
+      run.id = response.job;
+      if (!run.id) throw new Error('Сервер не вернул номер расчёта.');
+      try {
+        sessionStorage.setItem(bankJobKey, JSON.stringify({id: run.id, flowsOnly, started, upload, name}));
+      } catch { /* Polling still works with storage disabled. */ }
+      run.phase = 'validate';
+      run.message = 'Читаем CSV';
+      update();
     }
-    while (result.job) {
-      const job = await api('/api/job/' + result.job);
-      if (job.state === 'failed') {
-        if (!job.archive) throw Object.assign(new Error(job.message), { issues: job.issues });
-        result = {id:job.archive, count:0};
+    for (;;) {
+      let job;
+      try {
+        job = await api('/api/job/' + run.id);
+      } catch (error) {
+        if (error.status === 404) throw new Error('Статус расчёта больше недоступен. Проверьте последние расчёты.');
+        if (error.status && error.status < 500 && error.status !== 429) throw error;
+        if (!run.reconnecting) {
+          run.reconnecting = true;
+          update();
+        }
+        await pause(2500);
+        continue;
+      }
+      if (job.state === 'failed' && job.archive) {
+        state.bankResult = {id: job.archive, count: 0, name: run.name};
         break;
       }
+      if (job.state === 'failed') throw Object.assign(new Error(job.message), { issues: job.issues });
       if (job.state === 'ready') {
-        result = job.portfolio;
+        state.bankResult = { ...job.portfolio, name: run.name };
+        if (state.route === 'portfolio') history.replaceState(null, '', '#portfolio?result=' + job.portfolio.id);
         break;
       }
-      state.bankProgress = job.message;
-      const feedback = document.getElementById('bank-feedback');
-      if (feedback) feedback.textContent = job.message;
-      await new Promise(resolve => setTimeout(resolve, 600));
+      if (job.phase && (run.reconnecting || run.phase !== job.phase || run.done !== job.done ||
+          run.total !== job.total || run.message !== job.message)) {
+        const {phase, message, done, total} = job;
+        Object.assign(run, {phase, message, done, total, reconnecting: false});
+        update();
+      }
+      await pause(600);
     }
-    state.bankResult = { ...result, name };
-    saveHistory([{...state.bankResult,date:new Date().toLocaleDateString('ru-RU')},
+    const result = state.bankResult;
+    saveHistory([{...result,date:new Date().toLocaleDateString('ru-RU')},
       ...state.bankHistory.filter(item=>item.id!==result.id)]);
     if (state.route === 'portfolio') history.replaceState(null, '', '#portfolio?result=' + result.id);
   } catch (error) {
     state.bankError = error.message;
     state.bankIssues = error.issues ?? [];
   } finally {
-    try { sessionStorage.removeItem('spectrum-bank-job'); } catch {}
+    clearInterval(timer);
+    try { sessionStorage.removeItem(bankJobKey); } catch { /* Storage is optional. */ }
     state.bankBusy = false;
+    state.bankRun = null;
     if (state.route === 'portfolio') render();
   }
 }
@@ -2266,8 +2308,10 @@ async function start() {
     if (state.route === 'curves') lastCurveHash = location.hash.slice(1);
     displayedPage = pageKey();
     const job = rememberedJob();
-    const pending = pendingBank();
-    if (pending && !job) void calculateBank(null,pending);
+    const bank = savedBankJob();
+    if (bank && !job && !new URLSearchParams(location.hash.split('?')[1]).has('result')) {
+      void trackBank(bank);
+    }
     if (job) {
       state.generating = true;
       if (job.portfolioSettings) {
