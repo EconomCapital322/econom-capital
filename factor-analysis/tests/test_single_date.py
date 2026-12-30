@@ -278,8 +278,10 @@ class SingleDateTest(unittest.TestCase):
         mixed.extend(f"{i};{day.replace('RUB', 'USD')}ASSET;\n" for i in range(2000, 2055))
         flags = json.loads(bank.subprocess.check_output([str(bank.core_path()), "--features"]))
         with patch.dict(os.environ, {"SPECTRUM_CURVES_URL": f"http://127.0.0.1:{server.server_port}"}):
-            result = bank.calculate(HEADER + ''.join(mixed), self.root)
-            with patch.object(bank.subprocess, "check_output", return_value=json.dumps(dict(flags, portfolio=False))):
+            with patch.dict(os.environ, {"SPECTRUM_NORMALIZER": "cpp" if flags.get("bank_v3") else "python"}):
+                result = bank.calculate(HEADER + ''.join(mixed), self.root)
+            with patch.dict(os.environ, {"SPECTRUM_NORMALIZER": "python"}), \
+                    patch.object(bank.subprocess, "check_output", return_value=json.dumps(dict(flags, portfolio=False))):
                 ref = bank.calculate(HEADER + ''.join(clean), self.root)
         self.assertEqual((result["totalDeals"], result["count"], result["rejectedDeals"]), (1087, 1030, 57))
         self.assertEqual(result["calculationStatus"], "partial_success")

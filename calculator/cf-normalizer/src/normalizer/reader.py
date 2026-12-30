@@ -7,8 +7,7 @@ import polars as pl
 _DELIMITERS = (";", ",", "\t")
 
 
-def read_csv(path: str | Path) -> pl.DataFrame:
-    """Загрузить UTF-8 CSV со строковыми ячейками и нормализовать заголовки."""
+def csv_options(path: str | Path) -> dict:
     path = Path(path)
     with path.open(encoding="utf-8-sig", newline="") as stream:
         header = stream.readline()
@@ -24,8 +23,7 @@ def read_csv(path: str | Path) -> pl.DataFrame:
     columns = [name.strip().lower() for name in names]
     if len(set(columns)) != len(columns):
         raise ValueError("В CSV повторяются имена колонок")
-    return pl.read_csv(
-        path,
+    return dict(
         separator=separator,
         skip_rows=skip_rows,
         new_columns=columns,
@@ -33,3 +31,8 @@ def read_csv(path: str | Path) -> pl.DataFrame:
         encoding="utf8",
         glob=False,
     )
+
+
+def read_csv(path: str | Path) -> pl.DataFrame:
+    """Загрузить UTF-8 CSV со строковыми ячейками и нормализовать заголовки."""
+    return pl.read_csv(path, **csv_options(path))
